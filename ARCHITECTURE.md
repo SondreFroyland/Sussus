@@ -4432,4 +4432,18 @@ Fixed in the lab:
 - **A schedule that logs in at level `config` must be confirmed again.** Until now that level did nothing on Windows. The file does not say which hosts are Windows, so a schedule for Linux hosts only is stopped too. `schedule add` now shows what each host will be asked.
 - **Diff rule SW1**: a finding closes when the newer login read that the setting is no longer weak, or that the value is gone, which has a reason of its own. The login's and the network's finding of one weakness count as one.
 
-**Checked.** Unit tests on recordings from three real machines, and a table of what an untouched host has, per release. A real `asyncssh` server for the error texts.
+**Checked.** Unit tests on recordings from three real machines, and a table of what an untouched host has, per release. A real `asyncssh` server for the error texts. The Windows part of the weekly check, 2026-12-29, on GitHub's Server 2022 and Server 2025: all ten values read, nothing weak at first, and `windows-nla-off` and `windows-lsa-protection-off` found after both were made weak.
+
+**Reviewed adversarially** before the merge: 39 reports, 38 of them held (several twice). What changed:
+
+- **A scan that ended before its last step closed every finding of a setting** as "the server refuses", LSA protection included, which has no network check. Such a finding is now "not re-tested".
+- **An unreadable vulnerability database cost the settings' findings**, which do not rest on it.
+- **Two empty lines from a shell made a refused key look like an absent value**, and for `SMB1` that means on. An absent value now counts only in a login where every value begins the way `reg.exe` begins it.
+- **The advice on LSA protection named a policy that Server 2019 and 2022 do not read.** It names the registry value first now, and says so.
+- **One setting stood for the network's finding on every port**: a second Remote Desktop server without NLA was new in the diff and missing from the notice.
+- **What is not known says why and where**: the host's row names each value that was not read, the change table no longer says that a check did not run when it did, and a setting that broke off no longer hides that the host's updates are open.
+- **The weekly check passed when only LSA protection was weak**, which both sides read from the same registry value.
+
+One report was refuted: a triage decision on the login's finding also keeps the network's finding out of the next notice. That follows from counting the two as one weakness, and `windows-eol` works the same way. The report still lists the network's finding as open.
+
+**Not verified.** A real machine with the SMBv1 server: GitHub's do not have its files. Windows Server 2016 and 2019, Windows 10, a domain member, settings from Intune, and a shell with a profile that prints.

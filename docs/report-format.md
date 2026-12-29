@@ -306,6 +306,9 @@ The diff decides them by the SSH rules S1-S5, SM, SU, SC, SW, SW1, WU and SE in
 `report/diff.py` (reasons `ssh_not_run`, `login_failed`, `host_key_unverified`,
 `command_failed`, `no_database`, `support_not_judged`, `kernel_not_matched`, `module_not_checked`,
 `upstream_not_checked`, `superseded_by_distribution`, `config_not_checked`, `updates_not_judged`,
+`setting_not_read` (with the values as detail), `setting_unclear` (the values contradict each other),
+`setting_not_judged` (still weak, but the new scan ended before its findings were made),
+`setting_other_machine` (the new login reached another machine),
 `setting_not_set` (the value is no longer there), `server_refuses` (the setting is as weak as before, and
 the server refused the network check), `replaced`). Under SC an
 sshd finding closes when the files or `sshd -T` were checked, and `sudo-nopasswd-all` only

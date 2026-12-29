@@ -465,12 +465,20 @@ What the build settled:
 - **A network answer must cover every port the check ran on.** A refusal on one port and silence on
   another is no refusal.
 - **"Not set" closes a finding** with a reason of its own, which says that it is no proof that the host
-  is safe.
-- **A scheduled scan** does not tell of a weakness as new when an earlier night's login had read the same
-  weak setting and only the server's refusal had kept it out of the findings.
+  is safe. A value that was not read, two that contradict each other, a login that reached another machine
+  and a scan that ended before its findings were made each have a reason too, and close nothing.
+- **A shell that prints something first**, empty lines included, leaves every absent value and key
+  unread. Two empty lines before the answer to a refused key look like an absent value, and for `SMB1`
+  that means on.
+- **A setting is one finding, the network check can have one for each port.** The login's finding is the
+  same as the one on 445 or 3389, else on the lowest port. The others are findings of their own.
+- **A scheduled scan** does not tell a weakness again after a night when the server refused the network
+  check. One that only the server's refusal had kept out of the findings is told once, on the first night
+  without that refusal.
 
 The lab host .188 has the three weak settings while it is `behind`. The driver of the SMBv1 server and
 the LSA value are typed in; the rest was recorded on Server 2022 with weak values set.
 
 The weekly check on GitHub's Windows machines compares Sussus with Windows' own tools
-(`docs/realworld-check.md`, "Windows").
+(`docs/realworld-check.md`, "Windows"). Those machines do not have the files of the SMBv1 server, so
+`windows-smb1-on` has not been seen on a real machine that has it.

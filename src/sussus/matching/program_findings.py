@@ -523,9 +523,10 @@ class _Installation:
             "not_settled_exploited": [cve for cve in j.not_settled if cve in j.exploited],
             "outdated": self.outdated,
             "only_support": self._only_support,
-            # The last release of a .NET line that has ended, and the kinds of processor that
-            # another one is newer for.
+            # The last release of a .NET line that has ended, how many of the exploited flaws it
+            # may have too, and the kinds of processor that another one is newer for.
             "last_of_line": self._last_of_line,
+            "last_of_line_exploited": self._left_in_the_last,
             "old_processors": [] if advice is None else self._old_processors(advice),
             "ports": {
                 str(port): {"version": self.program.show(version), "listed": same}
@@ -605,6 +606,13 @@ class _Installation:
         if self.program.key != "dotnet" or self.support != "ended" or not last:
             return ""
         return last if compare(last, self.lowest.version) == 1 else ""
+
+    @property
+    def _left_in_the_last(self) -> int:
+        if not (last := self._last_of_line):
+            return 0
+        used = frozenset(self.judged.in_use)
+        return len(self.data.advisor(self.program).may_have(at(self.program, last), used))
 
     # The findings.
 

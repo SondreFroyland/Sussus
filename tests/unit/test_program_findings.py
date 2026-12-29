@@ -663,6 +663,7 @@ def test_the_parts_of_dotnet_are_named_when_they_differ(db: VulnDb) -> None:
     for old, last in (("8.0.20", "8.0.34"), ("8.0.34", "")):
         (judged,) = match(db, [(runtime.format(old), "64.80.1")]).record["judged"]
         assert judged["last_of_line"] == last
+        assert judged["last_of_line_exploited"] == 0 and (not last or judged["exploited"] == 1)
     (judged,) = match(db, [(runtime.format("10.0.4"), "80.16.1")]).record["judged"]
     assert judged["last_of_line"] == ""  # still supported
     # A flaw of the part that is up to date is not one of the other part's.

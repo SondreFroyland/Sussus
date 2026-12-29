@@ -420,8 +420,8 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   releases".
 - Installed programs on Windows (2026-12-29; design `docs/ssh-windows-programs.md`, a **proposal, nothing built**; the
   owner has said yes to reading names and versions; decision log "Installed programs on Windows: design note"). First
-  in the build: today's network scan misses 89 PostgreSQL flaws (rows marked `rpm`) and gives false hits on updated
-  MySQL, nginx and Jenkins. Facts: `docs/data-sources.md`, "Installed programs on Windows".
+  in the build: today's network scan misses 89 PostgreSQL flaws on some or all versions (rows marked `rpm`) and gives
+  false hits on updated MySQL, nginx and Jenkins. The trial's cases and known faults: `tests/cases/windows_programs/`. Facts: `docs/data-sources.md`, "Installed programs on Windows".
 - Web products, P1 (2026-12-26, branch `claude/blissful-sagan-gnr6uj`, PR #42; design
   `docs/web-products.md`, approved): `web-product` (57 checks) names the program behind a web
   port from `/` and its icon. Library `recognition/library.jsonl`, made by

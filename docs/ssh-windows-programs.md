@@ -1,33 +1,50 @@
 # Authenticated SSH: installed programs on Windows hosts (design note)
 
-Status: **proposal, nothing built**. The owner has said yes to reading the names and versions of installed
-programs, and to building both phases once this note is merged. Section 11 has the questions that are left.
+Status: **proposal, nothing built.** You have said yes to reading the names and versions of installed programs,
+and to building both phases once this note is merged (phase 1: 35 programs from other vendors, phase 2:
+Microsoft's own). So the merge starts the build. Five questions are left. To answer them, read sections 1, 2,
+8 and 11.
 
-Phases W1 to W4 read which Windows a host runs, which updates it lacks and some of its settings. They say
-nothing about the other programs on it. This note adds them: the same login reads Windows' own list of
-installed programs, and Sussus compares the ones it knows with its local vulnerability data.
+**What changes for you**
 
-"Measured" means run on GitHub's Windows Server 2022, Server 2025 and Windows 11 machines. "The prototype"
-is a trial version of the comparison, run on the real data of 2026-12-29. Facts and sources:
-`docs/data-sources.md`, "Installed programs on Windows". Section 10 lists what was not checked.
+- A scan that logs in to a Windows host also says which known programs on it are old, for example "WinRAR
+  6.22: 7 known flaws, 3 of them exploited". More hosts will be called "most likely vulnerable" (question 4).
+- The network scan is repaired first (5.1). Its results for PostgreSQL, MySQL, nginx, Jenkins and Grafana
+  change, also where nothing was updated.
+- Every schedule that logs in must be confirmed again, Linux ones too (question 1).
+
+"Measured" means run on GitHub's Windows machines. "The trial" is a prototype of the comparison, run on the
+real data of 2026-12-28. Facts and sources: `docs/data-sources.md`, "Installed programs on Windows". Section 10
+lists what was not checked.
+
+Words used below:
+
+- **NVD** is the US public database of known flaws and the versions they are in. The **CVE List** has the same
+  flaws as the vendors themselves record them. **KEV** is CISA's list of flaws that are used in attacks.
+  **EPSS** is the estimated chance that a flaw will soon be used.
+- A **version line** is a series of versions that the vendor keeps up on its own, such as Python 3.12 or
+  PostgreSQL 16. **ESR** is Firefox's slower edition for companies.
+- A **hit** is a flaw that the comparison says a version has. A **false hit** is one that it does not have.
+- An **entry** is what stands in Windows' list. A **record** is what stands in NVD or the CVE List.
 
 ## 1. Why
 
-A host with every Windows update can still be broken into through an old program. CISA's catalogue of
-exploited flaws (KEV) had 1870 entries on 2026-12-28:
+A host with every Windows update can still be broken into through an old program. KEV had 1870 flaws on
+2026-12-28:
 
-| Where the flaw is | Entries | Added 2025 and 2026 | Used by ransomware |
+| Where the flaw is | Flaws | Added 2025 and 2026 | Used by ransomware |
 |---|---|---|---|
-| Windows itself | 288 | | |
-| Programs from others than Microsoft that normally stand in the list of installed programs | 368 | 109 | 84 |
+| Windows itself | 288 | 53 | 85 |
+| Programs from other vendors that normally stand in the list of installed programs | 368 | 109 | 84 |
 | Microsoft's programs besides Windows (Office, Exchange, SharePoint ...) | 101 | 29 | 32 |
 
-So for a Windows host, more of what is exploited lies in the programs than in Windows, and Sussus is blind to
-it today. (The rest is network devices, web applications, and server programs that are unpacked instead of
-installed. The grouping was done by hand.)
+Sussus sees the first group and is blind to the other two. Phase 1 covers 147 of the 368. Nine more programs,
+with 33, wait for one real entry (section 4). The other 188 stay unseen; Adobe Flash Player, which ended in
+2020, has 35 of them. (The rest of KEV is network devices, web applications, and programs that are unpacked
+instead of installed. The grouping was done by hand.)
 
-**The work also found faults in today's network scan** (section 5.1). The worst: Sussus misses about two
-thirds of PostgreSQL's known flaws without saying so. They are repaired first.
+**The work also found faults in today's network scan** (5.1). The worst: on a supported version of PostgreSQL,
+Sussus misses a little under half of the known flaws without saying so, and more on older ones.
 
 ## 2. What you see
 
@@ -36,49 +53,60 @@ nobody.
 
 | Finding | When | Confidence |
 |---|---|---|
-| `windows-program-outdated` | the installed version has at least one known flaw | probable, or possible (below) |
-| `windows-program-eol` | the vendor no longer supports this version, by the end-of-life data Sussus already has | probable |
+| `windows-program-outdated` | a newer release fixes at least one known flaw of the installed version | probable, or possible (below) |
+| `windows-program-eol` | the end-of-life data that Sussus already has gives an end date for the version line, and it has passed | probable, or possible where the vendor sells longer support |
 
-An example, with the numbers the prototype gave (`High`, port none):
+An example, with the trial's numbers (`High`, no port):
 
 > **WinRAR 6.22: 7 known flaws, 3 of them exploited (update to 7.23)**
 >
 > Windows' list of installed programs says WinRAR 6.22 (64-bit list). Among the flaws are CVE-2025-8088 and
-> CVE-2025-6218, which are used in attacks. Sussus read only the list. It did not open the program and did not
-> test the flaw. An entry can stay behind after a program was removed or updated some other way. Check the
-> version in the program itself. If the program is gone, remove the entry.
+> CVE-2025-6218, which are used in attacks. For two more the data does not say whether 6.22 has them. Sussus
+> read only the list. It did not open the program and did not test the flaws. An entry can stay behind after a
+> program was removed or updated some other way. Check the version in the program itself. If the program is
+> gone, remove the entry.
 
-- **Severity** is that of the worst flaw. KEV and EPSS follow the flaws, as for Linux packages.
-- **The report shows the exploited flaws first, then the ten worst, then a count.** JSON has them all.
-- **The advice is the lowest version of the same line without a known flaw**, for example Python 3.12.x and
-  not 3.14. If the newest version of the line still has known flaws, the text says how many. If the line is no
-  longer supported, it names the next line that is.
-- **Several versions side by side are judged one by one.** GitHub's Server 2022 machine has five Python
-  lines. The newest does not clear the older ones. The finding's id is the program and its line, so a triage
-  decision still holds when a new flaw is added.
+- **A program that is already the newest release of its line is not "outdated".** Flaws that no release fixes
+  are only counted, as for Linux packages: "MySQL 8.4.13 is the newest release; 6 known flaws have no released
+  fix". An exploited one still becomes a finding, "exploited, no update yet". For 20 of the 35 programs Sussus's
+  end-of-life data says which release is the newest. For the rest it goes by the flaws' records. When they name
+  no fixed version, the finding is only "possible" and says: look for a newer version at the vendor.
+- **The report names the exploited flaws first, then the ten worst, then a count.** JSON has them all.
+- **The advice is the lowest version of the same line without a known flaw**: from Tomcat 9.0.80 to 9.0.125,
+  not to Tomcat 11. If even the newest version has known flaws, the text says how many are left. If the line is
+  no longer supported, the advice names the next one that is.
+- **Several version lines side by side are judged one by one.** GitHub's Server 2022 machine has five Python
+  lines, and the newest does not clear the older ones. Two entries in one line, such as the 32-bit and the
+  64-bit Python 3.14, are one finding, which names both versions and is judged by the lowest. Where the vendor
+  keeps up only the newest version, as for Chrome and 7-Zip, the program is one line.
+- **A triage decision holds until one more of the program's flaws is exploited**, as you chose for the missing
+  Windows updates. Then it is a new finding, and a schedule sends a notice.
 - **An old line can look good because its vendor has stopped naming it.** LibreOffice 7.6 has one known flaw
-  and no support. Then "out of support" stands first, before the count.
+  and no support. Then "out of support" stands first.
+- **Chrome, the ordinary Firefox, Notepad++ and Jenkins never get the end-of-life finding.** The data calls
+  each of their versions "ended" when the next one comes. For 15 of the 35 programs, among them Acrobat, 7-Zip
+  and WinRAR, there is no such data, and the text says that Sussus does not know whether the version is still
+  supported.
+- **A program that also answers on a port** (PostgreSQL, Tomcat, Jenkins ...) is found by the network scan too.
+  Both findings stay, as for Linux packages, and the report links them. If the port shows a version that the
+  list does not have, the login's finding is only "possible" and gives both versions.
 
-**Why "probable".** The host itself says which version it has. That is better than a banner on the network
-("possible") and weaker than Microsoft's own update number ("confirmed"). It is the same word as for the
-settings of W4. With it, one program with a High flaw makes the host "most likely vulnerable" in the
-assessment (question 4).
+**Confidence.** The host itself says which version it has. That is better than a banner on the network
+("possible") and weaker than Microsoft's own update number ("confirmed"), so the finding is "probable"
+(question 4). A flaw is only "possible" when the version does not settle it, and the report gives the reason:
+NVD and the vendor disagree, the flaw is disputed, or it needs another kind of processor or a part that the
+Windows installer does not have. Severity, EPSS and the mark for exploited flaws come from the probable flaws.
+Without any, the whole finding is "possible". The end-of-life finding is High, as in the network scan.
 
-A single flaw is only "possible" when the version does not settle it. The report then gives the reason:
+**What Sussus cannot see is said once per host**, under the host and not as a finding:
 
-- NVD and the vendor disagree about this version;
-- the flaw needs something Sussus cannot see: another processor, an optional part, a certain set-up;
-- the flaw's existence is disputed.
+> The list has 690 entries (one program can have many). Sussus knows 15 of the programs and compared them.
+> Not seen: programs installed for one user only, programs from the Store, programs that were unpacked and
+> not installed, and libraries inside other programs.
 
-The finding is "probable" when at least one of its flaws is, and its severity comes from those. If all are
-"possible", so is the finding.
-
-**What it cannot see is said once per host**, under the host and not as a finding:
-
-> 690 programs listed, 26 compared. Not seen: programs installed for one user only, programs from the
-> Store, programs that were unpacked and not installed, and libraries inside other programs.
-
-A host without such findings never reads as "no vulnerable programs".
+Programs that Sussus knows but cannot judge are named there, above all Microsoft 365 Apps, the subscription
+version of Office. A host without findings never reads as "no vulnerable programs". Sussus also sees the
+installed version and not the running one: an updated browser runs the old version until it is restarted.
 
 ## 3. The commands
 
@@ -89,47 +117,45 @@ C:\Windows\System32\reg.exe query HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion
 C:\Windows\System32\reg.exe query HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall /s /v DisplayVersion /reg:64
 ```
 
-and the same two with `/reg:32`. Measured on ten machines with 439 to 693 names, as the ordinary scan
-account: 29 to 77 kB each, 0.2 to 0.6 s. (The first command of an account's very first login takes 6 to 20 s,
+and the same two with `/reg:32`. Measured on thirteen machines with 439 to 693 names, as the ordinary scan
+account: 29 to 77 kB each, 0.1 to 0.6 s. (The first command of an account's very first login takes 6 to 20 s,
 because Windows then builds its profile.)
 
-- **Only names and versions leave the host.** The entries can also hold the name of the user who installed
-  a program, a serial number and folders. So every command names the value it wants. One command for "all
-  values" would be simpler and is not used.
+- **Only the name, the version and the key of each entry leave the host.** `reg.exe` always prints the key.
+  Sussus uses it to put name and version together, and then drops it. The entries can also hold the name of
+  the user who installed a program, a serial number and folders. So every command names the value it wants.
 - **At level `inventory`**, where Linux hosts already give their whole package list (question 1).
 - **They run last in the login**, after the settings of W4. If one hangs or is cut off, the verdict on the
   Windows updates is already complete. Each has a limit of 1 MiB, about 14 times the largest answer.
-- **Names and versions are joined on list and key**, never on line order: some entries have a name and no
-  version, or the other way round.
-- **The last line of the answer, "End of search: N match(es) found", must equal the number of lines read**,
-  as it did on all ten machines. A program name with a line break in it could otherwise invent an entry.
+- **The number in the answer's last line must equal the number of value lines, whatever their type**, as it
+  did on all the machines. A program name with a line break in it could otherwise invent an entry. Sussus reads
+  only the number, because the words are in the host's language ("End of search: 251 match(es) found."). If the
+  number is missing or does not fit, the list counts as not read. An answer with 0 matches has exit status 1
+  and is still complete.
 - **`reg.exe` says nothing about entries the account may not read.** So Sussus never says that a program is
   not installed.
 
-What is not read, and why:
-
-| | Reason |
-|---|---|
-| Programs installed for one user (`HKU`) | an ordinary account cannot read other users' part, and it exists only while they are logged on |
-| Store programs | the ordinary account can read a list with their names and versions (new Teams stands there), but the version can be older than the one people run. Possible later |
-| `Win32_Product` (WMI) | asking for it makes Windows check every installed package, and can change them. Sussus must never do that |
-| Program files on disk | the version in a file is better evidence, but needs a search of the disk |
+**Not read:** programs installed for one user (an ordinary account cannot read other users' part), Store
+programs (a list of those set up for all users can be read, but whether its versions follow updates was not
+tested; possible later) and program files on the disk (that takes a search). Sussus must never ask WMI for
+`Win32_Product`: that makes Windows check every installed package, and can change them.
 
 ## 4. Which programs
 
-A table in the code, one row per program, reviewed by hand. **A program that is not in the table is
-counted and never guessed.** A row says:
+A table in the code, one row per program, reviewed by hand. **A program that is not in the table is counted
+and never guessed.** A row says:
 
 1. the exact forms of the name, and names that look alike and are something else (`MySQL Installer`,
    `OpenVPN Connect`, `Python Launcher`);
 2. where the version stands and how to read it;
 3. the program's names in NVD and in the CVE List, which often differ;
-4. how to tell the vendor's lines apart (Firefox ESR, Acrobat's tracks, PostgreSQL 14 and 17);
-5. whether the program updates itself (section 7), and its row in the end-of-life data;
+4. how to tell the version lines apart (Firefox ESR, Acrobat's tracks, PostgreSQL 14 and 17);
+5. whether the program updates itself (section 7), whether that update also changes the entry, and its row in
+   the end-of-life data. Jenkins' own update button replaces the program and leaves the old version in the
+   list, so a finding on Jenkins is only "possible" and says why;
 6. where the name and version were seen. **A row is built only when they were seen in a real registry.**
 
-Point 2 is where a simple comparison goes wrong, and silently, because the wrong number often looks newer.
-All of these were seen on the machines:
+Point 2 is where a simple comparison goes wrong, and silently, because the wrong number often looks newer:
 
 | Program | The list says | It is |
 |---|---|---|
@@ -137,17 +163,13 @@ All of these were seen on the machines:
 | Jenkins | 2.255.4261 | 2.426.1, which stands in the name |
 | OpenVPN | 2.6.801 | 2.6.8 |
 | Java 8 | 8.0.3910.13 | update 391 |
-| PostgreSQL | 16.16-4 | 16.16 |
-| ImageMagick | 7.1.2.25 | 7.1.2-25 |
-| FortiClient VPN | 7.4.3.6002 | 7.4.3 |
-| AnyDesk | ad 9.8.6 | 9.8.6 |
-| .NET Runtime (phase 2) | 64.0.4211 | 8.0.0, which stands in the name |
 
-Point 6 also earned its place: of 37 programs the prototype knew by name, it missed Plex, because the real
-name has "(x64)" at the end.
+**A name that only resembles a known program is not judged, but it is told.** The table also has a loose form
+for each program and for the nine that wait, such as a name that begins with "PaperCut". The report then says
+that PaperCut seems to be installed and was not compared. It uses the table's word, never the host's text.
 
-**Phase 1: 35 programs from others than Microsoft.** The name and version of each were seen in a real
-registry, and each was tried on the real data with old and new versions.
+**Phase 1: 35 programs from other vendors.** The name and version of each were seen in a real registry, and
+each was tried on the real data with old and new versions.
 
 | | |
 |---|---|
@@ -159,108 +181,136 @@ registry, and each was tried on the real data with old and new versions.
 | Remote access | TeamViewer, AnyDesk, OpenVPN, FortiClient VPN |
 | Other | VirtualBox, Plex Media Server |
 
-They account for 157 of the exploited flaws in section 1 (Chrome alone for 75).
+They account for 147 of the exploited flaws in section 1, Chrome alone for 73. (27 of the 147 are in Adobe
+Reader 6 to 11 and Java 5 to 7. Those were not seen, so they are only told about, as above.)
 
 **Waiting for one real entry:** Veeam Backup & Replication, VMware Tools, ScreenConnect, PaperCut, MOVEit,
-TeamCity, FortiClient EMS, Serv-U and SolarWinds Web Help Desk. They run on servers and account for 34
-exploited flaws. The prototype can compare them, but nobody has seen how they stand in the list, and they
-could not be installed on GitHub's machines. A wrong guess would mean silence. They come in as soon as one
-real entry is known (question 5).
+FortiClient EMS, TeamCity, Serv-U and SolarWinds Web Help Desk. They run on servers and account for 33
+exploited flaws. The first six come in as soon as one real entry is known (question 5). Three need more: Serv-U
+and Web Help Desk ship fixes that do not change the version, and TeamCity's entry holds a build number, which
+needs a table kept by hand.
 
-**Later or not at all:** Confluence (the entry was seen, the data not tried); Citrix Workspace and Cisco
-Secure Client (the data counts in other numbers than the list); Zoom (its entry leaves out the last part of
-the version); Grafana and GIMP (the data was wrong or unclear too often); Eclipse Temurin and other builds of
-Java (the data hardly names them).
+**Not in phase 1:** Confluence, Citrix Workspace, Cisco Secure Client, Zoom, Grafana, GIMP, and builds of Java
+from others than Oracle. The list or the data does not give a safe answer for them yet.
 
 ## 5. The vulnerability data must be read better first
 
 ### 5.1 What the network scan gets wrong today
 
-The trial also ran today's comparison for eleven server programs in 176 versions, and judged the answers by
-the text of each flaw. httpd, Tomcat, PHP, OpenSSH, MariaDB and Elasticsearch come out right apart from a few
+The trial also ran today's comparison for eleven server programs in 176 versions. The answers were judged by
+the text of each flaw. For nginx, MariaDB, Grafana and Elasticsearch there were only NVD's own records to judge
+by, which is weaker. httpd, Tomcat, PHP, OpenSSH, MariaDB and Elasticsearch come out right apart from a few
 flaws. Five do not:
 
 | Program | Today |
 |---|---|
-| PostgreSQL | its own records mark ordinary versions as `rpm`, and Sussus skips rows with that mark. **89 flaws are never found, without a word.** 18.3 is not told of CVE-2026-6467, although the flaw's text names every version before 18.7 |
+| PostgreSQL | It marks most of its own records as Linux packages (`rpm`), although they hold ordinary versions, and Sussus skips records with that mark. **50 flaws are never found, and 39 more only on some versions, and the report does not say so** |
 | MySQL | the updated 8.4.13 gets 52 false hits, and none of the six flaws that Oracle names for it |
 | nginx | the updated 1.30.9 and 1.31.11 get 19 and 17 false hits |
-| Jenkins | the updated long-term release 2.580.3 gets 13 false hits, and users of that line are told to move to a weekly release. Six flaws are never found |
-| Grafana | 61 flaws are never found, and a version with `+security-01` in it is compared with nothing |
+| Jenkins | the updated long-term release 2.580.3 gets 13 false hits, and users of that line are told to move to a weekly release. Five flaws are never found, and one only on some versions |
+| Grafana | 52 flaws are never found and 9 more only on some versions. A version with `+security-01` in it is compared with nothing |
 
-Also, no version to update to is ever named for nginx, PHP and OpenSSH.
+Also, no version to update to is ever named for nginx, PHP and OpenSSH, because records without an end or
+without a version make every version look affected.
 
-With the repairs tried together: PostgreSQL 14.10 goes from 53 hits to 92, MySQL 8.4.13 from 52 to the six
-right ones, and nginx and Jenkins to none. These hits are "possible" today and stay so. The rest of the
-network scan's comparison is not changed: several of the rules in 5.2 made it worse when tried there.
+**The repairs:**
 
-**This comes first, in a pull request of its own**, with the trial's cases as tests.
+- PostgreSQL's own records are read as ordinary versions.
+- A fix in the version's own line counts more than a vendor's record that ends in another line.
+- An open range in an nginx record ends where the next line of the same record starts.
+- Jenkins' long-term and weekly releases are told apart.
+- The vendors' own spellings are looked up for Jenkins, Grafana and MySQL.
+- Where NVD and the vendor disagree, NVD decides. This needs a change in what the database holds: when a vendor
+  starts a range at `0`, Sussus must store it. Without that, 228 right hits for PostgreSQL would be lost.
+
+With them, PostgreSQL 14.10 goes from 53 hits to 92, MySQL 8.4.13 from 52 to the six right ones, and nginx and
+Jenkins to none. **What stays:** three old flaws on the newest OpenSSH and one on PHP, whose records name no
+version (the report will say so), and one or two on updated Grafana 12.4, 13.0 and 13.1.
+
+All these hits are "possible", today and afterwards. This comes first, in a pull request of its own. Some of the
+rules below made the network scan worse when tried there, and stay out of it
+(`tests/cases/windows_programs/README.md` lists them).
 
 ### 5.2 How an installed program is judged
 
-For each known flaw of the program the answer is **affected**, **possibly affected**, **not affected** or
-**not settled by the data**. The rules that mattered in the trial:
+For each known flaw the answer is **affected**, **possibly affected**, **not affected** or **not settled by the
+data**.
 
-1. **Rows for other systems than Windows do not count.** NVD writes "Chrome, running on Android". Sussus
-   stores the first half and only a mark that there is a condition. The CVE List has a `platforms` field that
-   Sussus does not read. Both must be stored, so everybody's database is built again at the next `db sync`.
-2. **NVD decides, and the vendor fills in.** NVD has finished only 37 % of the flaws from 2026. A vendor's
-   row counts beside NVD's when it states both ends of the range, or when NVD's rows stop before the installed
-   version. Taking everything from both gives false hits on updated programs; taking NVD alone loses two
-   exploited flaws in PaperCut.
+1. **Flaws that concern only other systems than Windows do not count**, such as "Chrome, running on Android",
+   also when only the flaw's text says so. Sussus stores neither that condition nor the CVE List's `platforms`
+   today, so everybody's database is built again at the next `db sync`.
+2. **NVD decides.** The vendor's own record fills in where NVD stops before the installed version, or when it
+   states both ends of the range. NVD alone is not enough: it has finished only 37 % of the flaws from 2026 and
+   lacks half of Firefox's. Taking everything from both gives false hits on updated programs.
 3. **Where the two disagree, the flaw is "possible"**, with that as the reason.
-4. **A fix in the version's own line counts more than a row that ends in another line.**
-5. **A row without a version is not used.** All 19 hits that the newest Firefox would get are such rows, from
-   2003 to 2016.
-6. **What the data does not settle is counted and never a finding.** A row without an end is one case. Firefox
-   ESR 115 is the worst: 959 flaws are recorded with newer lines only, and nobody has written whether 115 has
-   them. The finding's text gives the number.
+4. **A fix in the program's own version line counts more than a record about another line.** When the vendor
+   names other supported lines and not the installed one, the flaw is "possible".
+5. **A record without a version is not used.** The newest Firefox would get 19 such hits, from 2003 to 2016.
+6. **What the data does not settle is counted and never a finding.** Old Mozilla lines are the worst: for
+   Thunderbird 115, 1351 flaws are recorded with newer lines only. The number stands in the host's row, also
+   when the program has no finding: "Firefox ESR 115.47: for 959 known flaws the data does not say whether this
+   version has them".
 7. **The installed number is cut to the parts that the vendor's releases have.** Otherwise 7.4.3.6002 counts
    as newer than 7.4.3.
 8. **Test versions, versions that cannot be read, and versions far above all that the data knows are "not
-   compared".** They are never "no known flaws".
+   compared"**, never "no known flaws".
+9. **Chrome and Edge have a slower channel for companies, Extended Stable.** It stays on an older version and
+   gets the fixes there, but the data names only the ordinary version. The updated Chrome 156.0.8078.159 got 1117
+   false hits in the trial. The newest fix that the data names for Chrome 156 is 156.0.8078.79. A build above
+   that comes from the other channel, and flaws recorded only for newer versions are then "not settled".
+10. **Disputed flaws, and flaws that need another kind of processor or a part that the Windows installer does
+    not have, are "possible"**, as section 2 says.
 
-### 5.3 How well it works
+### 5.3 How well the prototype did
 
-- **The newest version of 30 of the 35 programs gets no hit.** The other five (Foxit, KeePass, Python, MySQL,
-  FortiClient VPN) have flaws for which the data names no released fix.
-- **Every older version that was tried gets hits.**
-- **56 flaws from 2025 and 2026 were drawn at random** from 47 programs, and the expected answers written down
-  from the flaws' texts before the run. 410 of 428 answers were as expected. Of the other 18, nine were "not
-  affected" in a line that is out of support. Six were wrong or too sure: three for PostgreSQL, two for
-  MariaDB, one for Grafana.
-- **The trial's known faults** are written down for the build: among others, flaws in 32-bit builds or on
-  other processors that came out as certain.
+These numbers are the prototype's, which has more rules than the ones above. What is built is measured in the
+same way before release.
 
-The prototype has more rules than these and is about 1800 lines. It is not copied into Sussus. The comparison
-is written anew with the eight rules above, and the trial's 707 cases become its tests. Where a case needs a
-rule that is not worth its price, the answer becomes "not settled".
+- **The newest version that the data names gets no hit for 30 of the 35 programs.** The other five (Foxit,
+  KeePass, Python, MySQL, FortiClient VPN) have flaws for which the data names no released fix. For Foxit and
+  KeePass the vendors have newer versions that the data does not know.
+- **An old and a middle version of each program were tried, and all get hits.**
+- **56 flaws from 2025 and 2026 were drawn at random**, 43 of them in the programs of phase 1. The expected
+  answers were written down first, from the flaws' texts and records; for 82 of the 428 more than one answer was
+  accepted. 410 were as expected. Of the other 18, six were wrong or too sure (PostgreSQL three, MariaDB two,
+  Grafana one). Three were "possible" where a firm answer was expected. Nine were "not affected" for a version
+  out of support, where the data does not settle it; the prototype said "out of support" each time.
 
-## 6. No answer
+The prototype is about 1800 lines and is not copied into Sussus. The comparison is written anew with the ten
+rules. The trial's 707 cases (309 verdicts, 369 readings of a name and version, 29 pieces of advice) and its
+known faults are kept in `tests/cases/windows_programs/` and become tests. Where a case needs a rule that is not
+worth its price, the answer becomes "not settled".
+
+## 6. When something could not be read
 
 | What happened | What the report says |
 |---|---|
 | a command failed, was cut off, or its count did not fit | coverage gap: the list of programs was not read. The host is at least "somewhat vulnerable" |
 | the login did not happen, or stopped early | the gap that exists today |
-| no NVD data in the database | coverage gap: the programs were compared with nothing |
-| NVD but no CVE List | the finding stands, and the report says that recent flaws are missing |
-| a known program whose version cannot be read | counted as not compared, with the program's name |
+| no NVD data in the database, or a database from before this change | coverage gap: the programs were compared with nothing. Run `sussus db sync` |
+| the database has NVD but not the CVE List | the finding stands, and the report says that recent flaws are missing |
+| the data does not settle some flaws | the number, per program. If one of them is exploited: coverage gap, as for the Windows updates |
+| a known program whose version cannot be read, or a name that only resembles a known program | named under the host as "not compared" |
 | an unknown program | counted |
 
 ## 7. `diff`, `watch`, schedules
 
 - **`diff`** calls a finding fixed only when both commands of that list ran to the end in the newer scan and
-  the program has a higher version. A program that is gone is "no longer listed as installed". Older data
-  than last time closes nothing.
-- **When Sussus itself compares in a new way**, findings come and go although nothing was updated. The repairs
-  in 5.1 do that. Each scan therefore stores a fingerprint of the comparison (`watch` already computes one).
-  When it differs and the version is the same, `diff` says "Sussus compares in a new way" and not "fixed".
-- **`sussus watch`** judges the stored programs against new data, as it does for packages today. Browsers
-  update themselves within days, so a new flaw in one is only listed, unless it is exploited. The table says
-  which programs that holds for.
+  every entry of the program in that line has a higher version. A program that is gone is closed as "no longer
+  found in the list": it was removed, or has a name Sussus does not know. When the version is the same and newer
+  data no longer lists the flaw, that is the reason given. A version that cannot be read, older data, or a
+  database without NVD is "not tested again".
+- **When Sussus itself compares in a new way**, findings come and go although nothing on the host changed. The
+  repairs in 5.1 do that. Each scan already stores a fingerprint of the comparison, and `diff` begins to read
+  it. When it differs and the version is the same, `diff` says "Sussus compares in a new way" of findings that
+  are gone, and of new ones whose flaws were all published before the older scan. A scheduled scan gives such
+  new ones as a number. A flaw published later is told as new.
+- **`sussus watch`** judges the stored programs against new data, as it does for packages today. Browsers update
+  themselves within days, so a new flaw in one is only listed, unless it is exploited. The table says which
+  programs that holds for. The notice of a scheduled scan follows the same rule.
 - **Schedules.** A schedule was confirmed with a list of what the login runs. That list grows, so every
-  schedule that logs in must be confirmed again, Linux ones included: the engagement file does not say
-  which hosts are Windows.
+  schedule that logs in must be confirmed again, Linux ones included: the engagement file does not say which
+  hosts are Windows. Today only schedules at level `config` are asked, so the check must cover every level.
 
 ## 8. What the list can reveal, and what is stored
 
@@ -269,9 +319,10 @@ church's accounting. On a personal computer the list is personal data, and such 
 category under GDPR article 9.
 
 So Sussus reads the list into memory, compares it, and **stores only the programs in its own table, with
-version, and the number of the rest** (question 2). No other name reaches the database, the report, the
-log or the terminal. The names shown are the table's own, so text from the host is never printed. The
-confirmation before a scan and the account guide say that the list is read.
+version, and the number of the rest** (question 2). No other name reaches the database, the report, the log or
+the terminal. The names shown are the table's own, so text from the host is never printed. The version is stored
+as the number that Sussus read out of it; when it cannot be read, only that fact is stored. The confirmation
+before a scan and the account guide say that the list is read.
 
 The price: when the table gets a new program, older scans cannot be judged again. It takes a new scan.
 
@@ -281,79 +332,107 @@ hidden by default. The commands Sussus already runs set off a "medium" rule. Wha
 Endpoint does was not checked. The account guide gets a line about it.
 
 **The rules in ARCHITECTURE.md section 2 are not changed.** Rule 3 allows one login per scan and read-only
-commands from a fixed, reviewed table. The four commands go into that table. `docs/ssh-windows.md` lists
-"other vendors' software" as left out; that line changes.
+commands from a fixed, reviewed table. The four commands go into that table. `docs/ssh-windows.md` lists "other
+vendors' software" as left out; that line changes.
 
 ## 9. Phases
 
 **Phase 1**, three pull requests:
 
-- 1a: the repairs for today's network scan (5.1), and the fingerprint for `diff` (section 7).
-- 1b: what the data must hold (rule 1 in 5.2), the table and the comparison, with tests. Nothing to see yet.
+- 1a: what the database must hold (rule 1 in 5.2, and ranges from `0`), the repairs for today's network scan
+  (5.1), and the fingerprint for `diff`. NVD and the CVE List are read again in full at the next `db sync`, once.
+- 1b: the table and the comparison, with tests. Nothing to see yet.
 - 1c: the four commands, the two findings, report, `diff`, `watch`, schedules, account guide, lab host .188.
 
-**Phase 2, Microsoft's programs**, from Microsoft's own documents. Sussus already fetches them for Windows
-and throws these rows away. Keeping them adds about 2.5 MB to a database of 1 GB. For Edge this is much
-better than NVD: 52 of 73 exploited Chromium flaws against 9.
+**Phase 2, Microsoft's programs**, from Microsoft's own documents. Sussus already fetches them for Windows and
+throws these records away. For Edge this is much better than NVD: 52 of 73 exploited Chromium flaws against 9.
 
-| | How good the data is | In phase 2 |
-|---|---|---|
-| Edge, WebView2 | a build on 98 % of the rows | yes. WebView2 is its own entry and can be far older than Edge: 131 beside 159 on GitHub's Server 2022. Microsoft names only Edge, so that finding is "possible" |
-| SQL Server | KB and build on every row since June 2022 | yes. The list names the update itself ("Hotfix 4325 for SQL Server 2022"), but not which instance has it (question 3) |
-| Exchange | KB and build on every row | yes, inside the host's own cumulative update. 2016 and 2019 have been out of support since 2025, and new flaws no longer name them, so the end-of-life finding matters most |
-| .NET, Visual Studio, PowerShell | good | yes. PowerShell 7.7 comes as a Store package only and is probably not in the list |
-| Office LTSC 2021 and 2024 | a build only since September 2026 | yes, from that month on (question 3) |
-| Office 2016 and 2019 | partly, or only a web address | end of life only |
-| Microsoft 365 Apps | a web address instead of a build on 92 % of the rows, and a build that would accuse updated hosts on the rest | named as "installed, not judged" (section 11) |
-| SharePoint | good builds, but no registry value was found that shows the installed one | end of life; otherwise "not judged" |
+| | In phase 2 |
+|---|---|
+| Edge, WebView2 | yes, with rule 9: the updated Extended Stable 156.0.4314.155 is below the only build that Microsoft names for 871 flaws. WebView2 is an entry of its own and can be far older than Edge (131 beside 159 on GitHub's Server 2022). Microsoft names only Edge, so that finding is "possible" |
+| SQL Server | yes, for updates since June 2022. The list names the update itself ("Hotfix 4325 for SQL Server 2022"), but not which instance has it (question 3). The name of a security-only update was never seen. So if the list has an entry about SQL Server that Sussus does not know, the server is "not judged": read as never updated, SQL Server 2022 would be accused of 327 flaws |
+| Exchange | yes, as soon as one real entry has been seen (question 5). It is judged inside its own cumulative update. One that Microsoft no longer names is "too old to be judged", never "no known flaws". A flaw that Microsoft names without an update is listed as "no update yet": the newest exploited one, CVE-2026-145693, is like that |
+| .NET, Visual Studio, PowerShell | yes. PowerShell 7.7 has no ordinary installer and is probably not in the list |
+| Office LTSC 2021 and 2024 | yes, for flaws from September 2026 on, and only when the name says LTSC (question 3) |
+| Office 2016 and 2019 | end of life only. 2016: no value with the installed build was found. 2019: Microsoft mostly gives a web address instead of a build |
+| Microsoft 365 Apps, and Office 2021 and 2024 as sold in shops | "installed, not judged": Microsoft gives a web address instead of a build on 92 % of the records, and does not name the shop editions. For Office 2021 also end of life |
+| SharePoint | end of life only: no registry value was found that shows the installed build |
+
+**What phase 2 does not reach.** Of the 101 exploited flaws in section 1, 47 are in Office and 16 in SharePoint.
+Most of them will only show as "out of support" or "installed, not judged". The gain is Exchange (16 of 20) and
+Edge, whose flaws CISA files under Google Chrome.
+
+**Already out of support in December 2026:** Office 2016, 2019 and LTSC 2021, Exchange 2016 and 2019, SharePoint
+2016 and 2019, SQL Server 2016, .NET 8 and 9, PowerShell 7.4 and 7.5. They get the end-of-life finding. Every
+machine that was tried had .NET 8, so it will be common. When Microsoft no longer names a program, the report
+says that newer flaws are unknown.
 
 **Tests.**
 
-- Unit tests on the recordings from GitHub's machines. For each row one old version that must give hits and
-  one new that must give none.
+- Unit tests on the recordings from GitHub's machines, and the trial's cases. For each row one old version that
+  must give hits, one new that must give none, and one at exactly the vendor's fixed version.
 - The synthetic lab host .188 gets the four answers: an old 7-Zip in the state `behind`, a new one in
   `updated`.
-- The weekly check on GitHub's Windows machines compares Sussus's list with the version in each program's
-  own file, read by an administrator, and installs an old PuTTY from its vendor that must be found.
+- The weekly check on GitHub's Windows machines compares Sussus's list with the version in each program's own
+  file, read by an administrator, and installs an old PuTTY from its vendor that must be found.
 
-**Left out:** proposals for installing updates, a list of all programs as an inventory product, licences,
-and programs on Linux beyond the packages that are read today. Also a separate page of Microsoft's that says
-which build fixes a flaw in each update channel of Microsoft 365 Apps: it is made for people and not for
-machines, and one wrong build was found in it.
+**Left out:** proposals for installing updates, a list of all programs as an inventory product, licences, and
+programs on Linux beyond the packages that are read today. Also a separate page of Microsoft's that says which
+build fixes a flaw in each channel of Microsoft 365 Apps: it is made for people and not for machines, and one
+wrong build was found in it.
 
 ## 10. Not verified
 
 - **No complete run.** The commands, the list and the comparison were tried apart. Sussus itself has not read
   a list from a host.
-- **The vendors' rows came through NVD's files.** The CVE List itself could not be downloaded in the trial.
+- **The rules in 5.2 alone** were not run. The prototype has more of them.
+- **The vendors' records came through NVD's files.** The CVE List itself could not be downloaded in the trial.
   Everything in section 5 is run again on a database with it before release.
-- **The cases are partly the testers' own.** Agents read the flaws' texts and rows and wrote the expected
-  answers. For 82 of 309 verdicts more than one answer is accepted.
-- **Machines:** GitHub's only, in English, with much developer software. Not Windows 10, not Server 2016 or
-  2019, not a domain member, not a company's own packaging of a program.
-- **Names in older versions** of the 35 programs can differ from those seen. A name that is not recognised is
-  counted among the unknown ones. Adobe Reader 6 to 11 and Java 5 to 7 were not seen and are not in the table.
-- **Office and SQL Server** were read right after installation and, for SQL Server, after one cumulative
-  update on one instance. Security-only updates were not tried.
+- **The cases are partly the testers' own.** Agents read the flaws' texts and records and wrote the expected
+  answers. For 82 of the 309 verdicts in the cases more than one answer is accepted.
+- **Machines:** GitHub's only, in English. The programs that were added were installed on servers. Windows 11
+  was read once, on ARM64, with GitHub's own programs. Not Windows 10, not Server 2016 or 2019, not a domain
+  member, not a company's own packaging of a program.
+- **Names in older versions** of the 35 programs can differ from those seen.
+- **Extended Stable** of Chrome and Edge was on none of the machines.
+- **Microsoft programs that were never seen in a list:** Exchange, SharePoint, Office 2016, 2019, LTSC 2021 and
+  the shop editions, and every SQL Server but 2022. How Exchange's entry changes with an update was read from the
+  installers. Office was read right after installation and never after an update. The rule in section 4 holds here
+  too: no row before one real entry is known.
 - **Microsoft Defender for Endpoint**: whether it reacts to the commands.
 
-## 11. Questions for the owner
+## 11. Questions for you
 
-Unanswered questions are built as recommended, except question 3.
+If you have not answered when the note is merged, questions 1, 2 and 4 are built as recommended, question 3
+counts as no, and without an answer to 5 the waiting programs stay out. You can change your mind later.
 
-1. **At level `inventory`, so every engagement that logs in gets it?** Recommended: yes, because the level
-   then means the same on Linux and Windows. The price is that every schedule with a login must be
-   confirmed again. The alternative is level `config`, or a line of its own in the engagement file.
-2. **Store only the programs Sussus knows, and a count of the rest?** Recommended: yes (section 8). The
-   alternative is the whole list, as for Linux packages. Then `watch` can judge older scans when the table
-   grows, and the database holds up to 700 names per host that can say something about a person.
-3. **May phase 2 also read two more values?** Office's `OfficePackageVersion` and SQL Server's `PatchLevel`.
-   They are versions too, but they stand outside the list, so they are more than the owner has said yes to.
-   Microsoft writes that the number shown elsewhere for Office can be ahead of what is on the disk, and
-   `PatchLevel` is the only one that tells several SQL Server instances apart. The ordinary account could read
-   both. Recommended: yes. Without a yes, both programs are judged by the list alone, as "possible".
-4. **"Probable" as in section 2?** Recommended: yes. Then one old browser makes the host "most likely
-   vulnerable". With "possible" the host can at most be "somewhat vulnerable", also with an exploited flaw.
-5. **Which programs do your customers use?** Name any that is missing. And if you have a machine with one of
-   the nine that wait (section 4), the name and the version from Windows' list of installed programs are all
-   that is needed, one line per program. Nothing else about the machine.
+1. **May every engagement that logs in get this, without a change in the engagement file?** `inventory` is the
+   lowest level of a login: what is installed. Yes (recommended): the level means the same on Linux and Windows,
+   and every schedule that logs in must be confirmed once more. No: it needs level `config`, or a line of its own
+   in the engagement file. Then only those who write that get it, and only their schedules are asked.
+2. **Is it enough to store the programs Sussus knows, and a count of the rest?** Yes (recommended): no name that
+   can say something about a person is stored (section 8). When the table gets a new program, it takes a new scan.
+   No: the whole list is stored, up to 700 names per host. Then `watch` can judge older scans when the table grows.
+3. **May phase 2 run two more commands?** They read version numbers outside the list, so they are more than you
+   have said yes to. You can answer for each alone. Recommended: yes to both.
+   - SQL Server: the value `PatchLevel`, the only one that tells which of several servers on a machine is old.
+     The command must search Microsoft's whole SQL Server key, so the answer also holds each server's own name
+     (instance), **which the customer chose**. Sussus uses it to keep them apart and does not store it.
+   - Office LTSC 2021 and 2024: the value `OfficePackageVersion`, which Microsoft says to use. Microsoft warns
+     that another of Office's version values can be ahead of what is on the disk. The number in the list may have
+     the same fault, and then an old Office looks updated. For Microsoft 365 Apps this changes nothing.
+
+   With a no, that program is judged by the list alone, as "possible". With a yes, schedules must be confirmed
+   once more when phase 2 comes.
+4. **Is one old program with a High flaw enough to call a host "most likely vulnerable"?** Yes (recommended): the
+   finding is "probable". That stretches Sussus's own definition, where a match on a version alone is
+   "possible" (ARCHITECTURE.md, section 11). For it: the host itself says the version, and exploited flaws should
+   count. Against it: an entry can be left behind, some updates do not change it, and it will be common, because a
+   Chrome that is a few weeks old has hundreds of flaws. A program that is already the newest release never does
+   this. No: these findings are all "possible", and the host is at most "somewhat vulnerable", also with a flaw
+   that is used in attacks.
+5. **Which programs do your customers use?** Name any that is missing in section 4. And do you have a machine with
+   Exchange, SharePoint, an older Office or SQL Server, Veeam Backup & Replication, VMware Tools, ScreenConnect,
+   PaperCut, MOVEit, FortiClient EMS, TeamCity, Serv-U or Web Help Desk? Then the name and the version as they
+   stand under "Programs and Features" in the Control Panel are all that is needed, and nothing else about the
+   machine.

@@ -1169,17 +1169,20 @@ PowerShells. A standard account is refused the settings of WinRM (`WSMAN\Service
 ## Installed programs on Windows
 
 For `docs/ssh-windows-programs.md` (a proposal). "Machines": GitHub's Windows Server 2022, Server 2025 and
-Windows 11 25H2 on ARM64, read over SSH by an account that is only in Users, 2026-12-26 to 2026-12-29. For the
-last two days about 60 programs were installed on them first, from Chocolatey, winget and the vendors' own files.
+Windows 11 25H2 on ARM64, read over SSH by an account that is only in Users: once each on 2026-12-27, and ten
+servers (four Server 2022, six Server 2025) on 2026-12-29. On those about 60 programs were installed first, from
+Chocolatey, winget and the vendors' own files. Six rows below were read by an administrator on the machine itself,
+because that job stopped before the login: Adobe Acrobat (64-bit), Foxit PDF Reader, Java 8, TeamViewer, AnyDesk and
+OpenVPN 2.7.1001.
 
 **The list itself**
 
 | Fact | Value | Source |
 |---|---|---|
-| Where | `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall`, one subkey per program, in a 64-bit and a 32-bit view. The view follows the installer, not the program: 64-bit Edge, and 64-bit Chrome set up from its `.exe`, stand in the 32-bit one | `https://learn.microsoft.com/en-us/windows/win32/msi/uninstall-registry-key`; machines |
+| Where | `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall`, one subkey per program, in a 64-bit and a 32-bit view. The view follows the installer, not the program: 64-bit Edge and 64-bit Wireshark stand in the 32-bit one | `https://learn.microsoft.com/en-us/windows/win32/msi/uninstall-registry-key`; machines |
 | Who can read it | an ordinary account, both views, on every machine | machines |
-| Size and time | 439 to 693 names per machine; each of the four commands 29 to 77 kB and 0.2 to 0.6 s. The first command of an account's first login took 6 to 20 s | machines |
-| Last line | `End of search: N match(es) found.`, N equal to the lines read in all 40 answers. English Windows only | machines |
+| Size and time | 439 to 693 names per machine; each of the four commands 29 to 77 kB and 0.1 to 0.6 s. The first command of an account's first login took 6 to 20 s | machines |
+| Last line | `End of search: N match(es) found.`, N equal to the value lines of every type in all 52 answers. English Windows only: `reg.exe` prints in the host's language | machines |
 | Types | `REG_SZ`, and `REG_EXPAND_SZ` for one program (Microsoft Azure Service Fabric) | machines |
 | Entries without a pair | some have a name and no version; `Microsoft Edge Update` has a version and no name | machines |
 | Other values of an entry | Inno Setup writes `Inno Setup: User` and, for some programs, the name, organisation and serial number that the user typed. `InstallSource` is the folder or share the package came from | `https://github.com/jrsoftware/issrc/blob/main/Projects/Src/Setup.Install.pas`; `https://learn.microsoft.com/en-us/windows/win32/msi/sourcedir` |
@@ -1215,16 +1218,22 @@ last two days about 60 programs were installed on them first, from Chocolatey, w
 | `Hotfix 4325 for SQL Server 2022 (KB5125472) (64-bit)` | 16.0.4325.4 | after a cumulative update. `SQL Server 2022 Database Engine Services` stays at 16.0.1000.6 |
 | `Microsoft 365 Apps for enterprise - en-us`, `Microsoft Office LTSC Professional Plus 2024 - en-us` | 16.0.20625.20254, 16.0.17932.21236 | equal to `WINWORD.EXE`'s own version right after installation |
 
-TeamCity, Zabbix' agent and Grafana from Chocolatey left no entry. Not installed, so never seen: VMware Tools,
-PaperCut, ScreenConnect, Veeam Backup & Replication, MOVEit, FortiClient EMS, Serv-U, Web Help Desk.
+TeamCity, Zabbix' agent and Grafana from Chocolatey left no entry. VMware Tools, PaperCut, ScreenConnect and Serv-U
+could not be installed on GitHub's machines. Not tried, so never seen: Veeam Backup & Replication, MOVEit, FortiClient
+EMS, Web Help Desk, Cisco Secure Client, Exchange, SharePoint, Office 2016, 2019 and LTSC 2021. Exchange: a security
+update changes `DisplayVersion` under `Uninstall\Microsoft Exchange v15` (read from the installers' tables), but not
+correctly before 2019 CU11 and 2016 CU22: `https://support.microsoft.com/help/5007043`. Jenkins: its own update
+replaces `jenkins.war` and not the entry (`WindowsServiceLifecycle.java` in `https://github.com/jenkinsci/jenkins`).
 
 **How the vulnerability data speaks of these programs** (NVD's yearly and `modified` feeds and KEV of 2026-12-28;
 the vendors' rows as NVD's feeds repeat them, in `affected`)
 
 | Fact | Value |
 |---|---|
-| Who names the versions | NVD has finished 45,018 of 120,374 CVEs from 2026 (37 %). 566 recent Firefox flaws and 195 for Chrome have a version from the vendor only |
+| Who names the versions | NVD has finished 45,018 of 120,374 CVEs from 2026 (37 %). 577 of Firefox's 1154 from 2026 have a version from the vendor only |
 | Rows without a version | they match every version: 19 for Firefox, from 2003 to 2016 |
+| A vendor's range from `0` | PostgreSQL writes `0`, Oracle `*`. `vulndb/sources/cvelist.py` stores no start for either |
+| Extended Stable (Chrome, Edge) | NVD and the vendors name only the ordinary version. The newest fix named for Chrome 156 is 156.0.8078.79; the channel's own newest build is 156.0.8078.159 |
 | Condition on the operating system | NVD: an `AND` with a second node, for example Chrome and Android. Sussus stores `conditional` and not what the condition is. CVE List: `platforms` |
 | Mozilla | writes only "unaffected from N", with `153.*` for a line. Google writes the fix as both the version and `lessThan`. LibreOffice writes the comparator into `lessThan` (`< 26.2.7`) |
 | PostgreSQL | its own rows have `versionType` `rpm`: 490 rows, 110 CVEs. `matching/versions.py` never compares that type |
@@ -1238,22 +1247,24 @@ the vendors' rows as NVD's feeds repeat them, in `affected`)
 
 | Program | A build that can be compared | Note |
 |---|---|---|
-| Edge | 98 % of 6,804 rows | match the name, the product numbers change. 52 of the 73 Chromium flaws in KEV; NVD has 9 of them for Edge |
-| SQL Server | every row since 2022-06 | GDR and CU are separate products, told apart by the build. Two CU builds for one CVE occur: between them the data does not decide |
-| Exchange | every row | a product per cumulative update. An older one disappears from the documents without a word |
+| Edge | 98 % of 6,804 rows | match the name, the product numbers change. 52 of the 73 Chromium flaws in KEV; NVD has 9 of them for Edge. The rows do not name the channel: 156.0.4314.155, the newest Extended Stable, is below the only build of 871 CVEs. `https://learn.microsoft.com/en-us/deployedge/microsoft-edge-channels` |
+| SQL Server | every row since 2022-06 | GDR and CU are separate products, told apart by the build. Two CU builds for one CVE occur: between them the data does not decide. 327 CVEs name a GDR build of SQL Server 2022 above 16.0.1000.6 |
+| Exchange | every row | a product per cumulative update. An older one disappears from the documents without a word. CVE-2026-145693 (in KEV) has no fix row, only `ProductStatuses` |
 | .NET 8, 9, 10 | 95 to 99 % | SDK and runtime numbers share a product |
 | Visual Studio 2022, PowerShell 7 | nearly every row | no KB |
-| Office LTSC 2021 and 2024 | only from 2026-09 on | before that a web address |
+| Office LTSC 2021 and 2024 | only from 2026-09 on | before that a web address. The shop editions of Office 2021 and 2024 have other builds and are not named: `https://learn.microsoft.com/en-us/officeupdates/update-history-office-2024` |
 | Office 2016 (MSI) | 98 % | a build per application |
 | Office 2019 | 16 % | |
-| Microsoft 365 Apps | 8 %, all from 2026-09 | that build is below every channel's on Microsoft's own page, `https://learn.microsoft.com/en-us/officeupdates/microsoft365-apps-security-updates` |
+| Microsoft 365 Apps | 8 %, all from 2026-09 | nearly all name 16.0.20326.20138. No channel has that build on Microsoft's own page, and it is above the fixed builds of older channel versions (20228.20226, 20131.20260), so updated hosts would be accused. `https://learn.microsoft.com/en-us/officeupdates/microsoft365-apps-security-updates` |
 | SharePoint 2016, 2019, SE | 99 % | often two updates for one CVE. No registry value with the installed build was found |
 
 Office's installed build: `HKLM\SOFTWARE\Microsoft\Office\ClickToRun\Inventory\Office\16.0`, value
 `OfficePackageVersion`. Microsoft writes that `VersionToReport` can be ahead of what is on the disk:
 `https://learn.microsoft.com/en-us/microsoft-365-apps/updates/microsoft-guidance-on-office-build-install`. SQL Server's:
 `HKLM\SOFTWARE\Microsoft\Microsoft SQL Server\<instance id>\Setup`, value `PatchLevel`. An ordinary account could
-read both.
+read both. The instance's name is part of the path, so a fixed command must search the whole key with `/s`. It gave 15
+and 17 rows, 8 of them without an instance (drivers, tools, LocalDB), and a key below the instance's `Setup` stayed at
+16.0.1000.6 after the update. Only the row that ends in `MSSQL<number>.<instance>\Setup` is the instance's build.
 
 ## Windows editions and channel releases
 

@@ -1,0 +1,48 @@
+name: tmp windows probe
+
+# Temporary: facts for docs/ssh-windows-programs.md. GitHub-hosted runners only, no
+# secrets; removed before the pull request is ready.
+on:
+  push:
+    branches: [claude/serene-meitner-ngmet1]
+    paths: [".github/workflows/tmp-windows-probe.yml", "tmp-probe/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  programs:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2022, group: desk1 }
+          - { os: windows-2022, group: desk2 }
+          - { os: windows-2022, group: server1 }
+          - { os: windows-2022, group: sql }
+          - { os: windows-2025, group: office365 }
+          - { os: windows-2025, group: office2024 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.1
+      - run: uv sync --locked --python 3.12
+        shell: bash
+      - name: Install the programs, one by one
+        shell: powershell
+        run: .\tmp-probe\install.ps1 -Group ${{ matrix.group }}
+      - name: The same list as the scan account
+        shell: pwsh
+        run: |
+          uv run python lab/realworld/windows_account.py work
+          $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          uv run python tmp-probe/as_account.py work probe-out/account-${{ matrix.group }}.json $sid sussus-scan
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: programs-${{ matrix.group }}
+          path: probe-out
+          retention-days: 7

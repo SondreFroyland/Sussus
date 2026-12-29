@@ -4751,7 +4751,7 @@ Design and as built: `docs/report-action-list.md`; fields and columns: `docs/rep
 
 **Decisions** (the owner's four questions in the note are not answered; built as recommended):
 
-- **Nothing is judged anew.** The list is made from the report's findings in the report's own order, for every output by the same code (`report/actions.py`). It changes no finding and no id, and no host is asked for more.
+- **Nothing is judged anew.** The list is made from the report's findings in the report's own order, for every output by the same code (`report/actions.py`). It changes no finding and no id, and no host is asked for more. `diff` had to change: see the two rules and `DiffEntry.looked` below.
 - **Every open finding has one place**: a group of hosts that are told the same and have the same mark, a question, or a finding that asks for nothing. A test goes through every check, so a new one cannot be forgotten.
 - **One rating for a row would be wrong for most of its hosts**, so the hosts stand in groups, each with its own mark.
 - **What a Linux distribution keeps up to date is not told to get a new version number.** The rule is the one that `sussus watch` has (`HostFacts`). It counts only when the distribution's advisories name the package, which the scan now records (`named_sources`): a build from EPEL has the same kind of version number and nobody's advisories.

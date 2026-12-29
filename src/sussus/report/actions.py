@@ -34,7 +34,7 @@ from sussus.matching.distro import (
     finding_package,
 )
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
-from sussus.matching.eol import product_key, versioned_cpes
+from sussus.matching.eol import plain, product_key, versioned_cpes
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.matching.program_findings import EOL_PLUGIN_ID as PROGRAM_EOL_PLUGIN_ID
 from sussus.matching.program_findings import NO_UPDATE_PLUGIN_ID as PROGRAM_NO_UPDATE_PLUGIN_ID
@@ -155,6 +155,7 @@ _EXAMPLE = re.compile(r", for example (.+)\.$")
 _WAY_ON = re.compile(r"^Upgrade to (.+) or later, or remove the program\.")
 _NUMBERS = re.compile(r"[0-9]+(?:\.[0-9]+)*")
 _DIGITS = re.compile(r"([0-9]+)")
+_VERSION = re.compile(r"[0-9](?:[0-9A-Za-z.+~-]*[0-9A-Za-z])?")
 
 
 def _table_names() -> dict[str, str]:
@@ -192,7 +193,6 @@ class Place:
 class HostRow:
     host: str
     hostname: str
-    seen_as: str  # the other names by which alone it was seen, when that is so
     about: str  # its release, its packages or its programs, where the action does not say it
     line: str  # the version line in Windows' list of programs: "17", "2019 GDR"
     state: State
@@ -387,12 +387,18 @@ class _Side:
 
     def component(self, f: Finding) -> str:
         """The product whose version a finding rests on. A scan from before 2026-12-27 did not
-        keep it: then the one that the service shows. When it shows two, such as Apache with
-        PHP, nobody can tell which of them this is about."""
+        keep it: then the one that the service shows, and when it shows two, such as Apache
+        with PHP, the one whose version the evidence names."""
         if f.component or f.via or (service := self.service(f)) is None:
             return f.component
-        products = {product_key(cpe) for cpe in versioned_cpes(service)}
-        return products.pop() if len(products) == 1 else ""
+        shown: dict[str, tuple[str, str]] = {}  # a product can have several names
+        for cpe in versioned_cpes(service):
+            key = product_key(cpe)
+            shown.setdefault(product_family(key), (key, plain(cpe.version)))
+        if len(shown) > 1:
+            named = set(_VERSION.findall(f.evidence.summary))
+            shown = {family: one for family, one in shown.items() if one[1] in named}
+        return next(iter(shown.values()))[0] if len(shown) == 1 else ""
 
     def _windows_own(self, f: Finding) -> bool:
         """What a login showed (matching/windows_openssh.py): then the advice is Windows' alone."""
@@ -471,7 +477,7 @@ class _Part:
     command: str = ""
     notes: tuple[str, ...] = ()
     about: tuple[str, ...] = ()
-    lines: tuple[str, ...] = ()  # of the program, in Windows' list
+    line: str = ""  # of the program, in Windows' list
 
     @property
     def mark(self) -> Mark:
@@ -501,6 +507,21 @@ def _place_label(f: Finding) -> str:
     return f"{host}:{f.port}" + ("" if f.proto == "tcp" else f"/{f.proto}")
 
 
+type _Names = Mapping[tuple[object, ...], tuple[str, ...]]
+
+
+def _with_names(f: Finding, names: _Names) -> Finding:
+    """What rests on ``web-product`` keeps no names (``Finding.sites``): they stand with the
+    programs that it saw, by host, port, product and version."""
+    if f.sites or PRODUCT_PLUGIN_ID not in (f.plugin_id, f.via):
+        return f
+    version = f.matched.version if f.matched is not None else ""
+    sites = names.get((f.host, f.proto, f.port, f.component, version), ())
+    if not sites or "" in sites:
+        return f
+    return f.model_copy(update={"sites": sites, "hostname": sites[0]})
+
+
 class _Builder:
     def __init__(self, report: ReportData) -> None:
         self.report, self.lang = report, report.lang
@@ -517,7 +538,11 @@ class _Builder:
     # What goes in.
 
     def items(self) -> list[_Item]:
-        scanned = [_Item(i.finding, i.name, i.remediation) for i in self.report.findings]
+        names = self._names_of_programs()
+        scanned = [
+            _Item(_with_names(i.finding, names), i.name, i.remediation)
+            for i in self.report.findings
+        ]
         since = self.report.since
         for one in since.found if since is not None else ():
             finding = _after_the_scan(one)
@@ -528,6 +553,13 @@ class _Builder:
             day = max(told.found for told in one.told).date()
             scanned.append(_Item(finding, finding.title, finding.remediation, day))
         return scanned
+
+    def _names_of_programs(self) -> _Names:
+        names: dict[tuple[object, ...], list[str]] = {}
+        for seen in self.report.programs:
+            place = (seen.host, seen.proto, seen.port, seen.product, seen.version)
+            names.setdefault(place, []).append(seen.site)
+        return {place: tuple(dict.fromkeys(some)) for place, some in names.items()}
 
     def parts(self, by_subject: Mapping[Subject, Mapping[str, list[_Item]]]) -> list[_Part]:
         one_host: dict[Subject, Callable[[str, list[_Item]], list[_Part]]] = {
@@ -567,7 +599,7 @@ class _Builder:
         reboot = [i for i in items if i.finding.plugin_id == REBOOT_PLUGIN_ID]
         if not packages and not reboot:
             text = self.t("act_check_distribution")
-            return [_Part(PACKAGES, host, "update", text, tuple(items))]
+            return [_Part(PACKAGES, host, "find", text, tuple(items))]
         kernel, fmt = str(matching.get("kernel_source") or ""), record.get("package_format")
         titles = [i.finding.title for i in packages]
         if reboot and only_the_kernel(titles, reboot[0].finding.title, kernel, fmt):
@@ -708,7 +740,8 @@ class _Builder:
                 kinds = " + ".join(str(kind) for kind in old)
                 which = " ".join(filter(None, (line if several else "", kinds)))
                 named = part.about or ((which,) if which else ())
-                parts.append(replace(part, about=named, lines=(line,) if line else ()))
+                own = part.key == key  # what updates itself is one row for the whole host
+                parts.append(replace(part, about=named, line=line if own else ""))
         # An end of life on a port says no version: it belongs with what the port shows.
         for place, some in _with_versions(ports).items():
             parts += self._on_a_port(key, host, some, place)
@@ -1021,18 +1054,18 @@ def _after_the_scan(one: Found) -> Finding | None:
 
 def _merged(parts: Iterable[_Part]) -> list[_Part]:
     """One part for all that a host is told in the same words: two web applications, or the
-    browsers that update themselves. Its mark is then that of all of them."""
+    browsers that update themselves. Its mark is then that of all of them. Two version lines
+    of a program stay two: else a row in the file has another ``line`` when one has gone."""
     out: dict[tuple[object, ...], _Part] = {}
     for part in parts:
-        same = (part.key, part.host, part.kind, part.advice, part.command, part.notes)
+        same = (part.key, part.host, part.kind, part.advice, part.command, part.notes, part.line)
         kept = out.get(same)
         if kept is None:
             out[same] = part
         else:
             items = sorted((*kept.items, *part.items), key=lambda i: i.rank)
             about = tuple(sorted({*kept.about, *part.about}, key=_by_number))
-            lines = tuple(sorted({*kept.lines, *part.lines}, key=_by_number))
-            out[same] = replace(kept, items=tuple(items), about=about, lines=lines)
+            out[same] = replace(kept, items=tuple(items), about=about)
     return list(out.values())
 
 
@@ -1043,17 +1076,17 @@ def _by_number(text: str) -> tuple[tuple[int, str], ...]:
     )
 
 
-type _Where = tuple[str, int | None, str]  # protocol, port and web application
+type _Where = tuple[str, int | None, str, str]  # protocol, port, web application, names
 
 
 def _where(part: _Part, f: Finding) -> _Where:
     """What a login read, and what is done to the whole host, has the host as its place."""
     if part.key not in _WHOLE_HOST and not f.via.startswith("ssh:"):
         if f.web_target:
-            return "", None, f.web_target
+            return "", None, f.web_target, ""
         if f.port is not None:
-            return f.proto, f.port, ""
-    return "", None, ""
+            return f.proto, f.port, "", f.only_at
+    return "", None, "", ""
 
 
 def _places(part: _Part, alone: bool) -> tuple[Place, ...]:
@@ -1063,12 +1096,10 @@ def _places(part: _Part, alone: bool) -> tuple[Place, ...]:
     for item in part.items:
         by_place.setdefault(_where(part, item.finding), []).append(item)
     places = []
-    for (proto, port, web_target), some in by_place.items():
-        f = some[0].finding
-        named = {i.finding.only_at for i in some}
+    for (proto, port, web_target, names), some in by_place.items():
         full = part.host
         if proto + web_target:
-            full = _place_label(f) + (named.pop() if len(named) == 1 else "")
+            full = _place_label(some[0].finding) + names
         later = [i for i in some if i.found is not None]
         places.append(
             Place(
@@ -1155,13 +1186,11 @@ def build_actions(report: ReportData) -> ActionList:
 def _host_row(earlier: _Earlier, side: _Side, part: _Part, alone: bool) -> HostRow:
     host = side.hosts.get(part.host)
     names = [name for i in part.items if (name := i.finding.hostname)]
-    only_at = [i.finding.only_at for i in part.items]
     return HostRow(
         host=part.host,
         hostname=names[0] if names else next(iter(host.hostnames if host else ()), ""),
-        seen_as=only_at[0].strip(" ()") if len(set(only_at)) == 1 else "",
         about=", ".join(part.about),
-        line=", ".join(part.lines),
+        line=part.line,
         state=earlier.state(part),
         places=_places(part, alone),
     )
@@ -1221,9 +1250,12 @@ def _program_name(builder: _Builder, side: _Side, key: Subject, items: Sequence[
     if any(f.component for f in findings):
         title = findings[0].title  # "Grafana recognised"
         return title.partition(" recognised")[0]
-    shown = (side.service(f) for f in findings if side.component(f))
-    if product := next((s.product for s in shown if s is not None), ""):
-        return product
+    if component := next(filter(None, map(side.component, findings)), ""):
+        service = next(filter(None, map(side.service, findings)), None)
+        first = None if service is None else next(versioned_cpes(service), None)
+        if service is not None and first is not None and product_key(first) == component:
+            return service.product or component
+        return component.partition(":")[2].replace("_", " ")
     return builder.t("act_service", where=_place_label(findings[0]))
 
 
@@ -1389,9 +1421,8 @@ def told_of_programs(actions: ActionList) -> dict[tuple[str, str, str], str]:
             for row in group.hosts:
                 if all(place.port is not None or place.web_target for place in row.places):
                     continue  # what answers on a port only, and is not in the host's list
-                for line in row.line.split(", "):
-                    program = action.key.removeprefix(PROGRAM)
-                    told.setdefault((row.host, program, line), group.advice)
+                program = action.key.removeprefix(PROGRAM)
+                told.setdefault((row.host, program, row.line), group.advice)
     return told
 
 

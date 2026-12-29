@@ -16,7 +16,15 @@ from typing import Any
 import pytest
 
 from sussus.discovery.models import Host, Service
-from sussus.findings.models import CheckRun, Confidence, Evidence, Finding, Matched, Severity
+from sussus.findings.models import (
+    CheckRun,
+    Confidence,
+    Evidence,
+    Finding,
+    Matched,
+    ProgramSeen,
+    Severity,
+)
 from sussus.matching.windows_missing import NEEDS_MORE
 from sussus.plugins.loader import load_plugins
 from sussus.report.actions import (
@@ -30,7 +38,6 @@ from sussus.report.actions import (
     finding_ids,
     told_of_programs,
 )
-from sussus.report.actions_view import actions_view
 from sussus.report.diff import Change, ScanSnapshot, diff_scans
 from sussus.report.exports import ACTIONS_CSV_HEADER, report_to_dict, to_actions_csv, to_csv
 from sussus.report.html import render_html
@@ -860,7 +867,7 @@ def test_an_accepted_end_of_support_does_not_change_the_fix(lab: Lab, lang: Lang
     for lines in ([one], [one, new]):
         scan = lab.scan([DOTNET_FIX, DOTNET_EOL], [windows(judged=lines)])
         lab.store.set_triage(
-            TriageRecord(DOTNET_EOL.id, "accepted_risk", "needs it", "o", NOW.isoformat(), scan)
+            TriageRecord(DOTNET_EOL.id, "accepted_risk", "needs it", None, "o", NOW.isoformat())
         )
         _, group = only(build_actions(lab.report(scan, lang)))
         assert group.kind == "update" and "8.0.34" in group.advice
@@ -875,15 +882,25 @@ def test_the_table_of_programs_says_what_the_list_says(lab: Lab) -> None:
     chrome |= {"affected": 9, "advice": {"version": "159.0.8154.112"}}
     seven = judged("7-zip", "", "20.0", name="7-Zip", outdated=True, affected=1)
     seven |= {"advice": {"version": "26.02"}}
+    six = net | judged("dotnet", "6.0", "6.0.20", last_of_line="6.0.36")
+    also = [
+        program(plugin_id, "dotnet/6.0", title)
+        for plugin_id, title in (
+            (OUTDATED, ".NET 6.0.20: 30 known flaws (update to 10.0.16)"),
+            (PROGRAM_EOL, ".NET 6.0.20 is out of support"),
+        )
+    ]
     port = version_match("mozilla:firefox", "Firefox", "100.0", "162.0.1", port=80)
     accepted = program(OUTDATED, "7-zip", "7-Zip 20.0: 1 known flaw (update to 26.02)")
     findings = [DOTNET_FIX, DOTNET_EOL, program(OUTDATED, "chrome", CHROME), accepted, port]
-    record = windows(judged=[net, chrome, seven], build=9600)
+    findings += also
+    record = windows(judged=[net, six, chrome, seven], build=9600)
     record["programs"] = program_list([("Google Chrome", "109.0.5414.120")]).record()
     scan = lab.scan(findings, [record])
-    lab.store.set_triage(
-        TriageRecord(accepted.id, "accepted_risk", "so be it", "o", NOW.isoformat(), scan)
-    )
+    for f in (accepted, *also):
+        lab.store.set_triage(
+            TriageRecord(f.id, "accepted_risk", "so be it", None, "o", NOW.isoformat())
+        )
     report = lab.report(scan)
     told = told_of_programs(build_actions(report))
     assert {place[1:] for place in told} == {("dotnet", "8.0"), ("chrome", "")}
@@ -891,7 +908,28 @@ def test_the_table_of_programs_says_what_the_list_says(lab: Lab) -> None:
     under = under.partition("</table>")[0]
     assert "Install 8.0.34 until you have moved on" in under and "10.0.16" not in under
     assert "Version 109 is the last one for this Windows" in under and "159.0" not in under
-    assert "Update to 26.02." in under  # nothing in the list: as before
+    # Nothing in the list: they were accepted.
+    assert "Update to 26.02." in under and "Install 6.0.36 until you have moved on" in under
+
+
+def test_a_version_line_that_is_gone_changes_no_other_row(lab: Lab) -> None:
+    ended = [
+        program(
+            PROGRAM_EOL,
+            f"dotnet/{line}",
+            f".NET {line}.1 is out of support",
+            "Upgrade to .NET 10 or later, or remove the program.",
+        )
+        for line in ("6.0", "8.0")
+    ]
+    lines = [judged("dotnet", line, f"{line}.1", support="ended") for line in ("6.0", "8.0")]
+
+    def told(n: int) -> list[tuple[str, str]]:
+        report = lab.report(lab.scan(ended[n:], [windows(judged=lines[n:])]))
+        table = csv.DictReader(io.StringIO(to_actions_csv(report)))
+        return sorted((line["line"], line["kind"]) for line in table)
+
+    assert told(0) == [("6.0", "move"), ("8.0", "move")] and told(1) == [("8.0", "move")]
 
 
 def test_the_kind_of_processor_that_is_old_is_named(lab: Lab) -> None:
@@ -1169,11 +1207,30 @@ def test_an_older_scan_of_a_port_that_shows_two_products(lab: Lab) -> None:
     both = Service(
         port=80,
         product="Apache httpd",
-        cpe23=("cpe:2.3:a:php:php:7.4.3", "cpe:2.3:a:apache:http_server:2.4.49"),
+        cpe23=(
+            "cpe:2.3:a:php:php:7.4.3:*:*:*:*:*:*:*",
+            "cpe:2.3:a:apache:http_server:2.4.49:*:*:*:*:*:*:*",
+        ),
     )
     flaw = found(MATCH, port=80, title="CVE-2021-41773 in Apache httpd 2.4.49", kev=True)
     ended = end_of_life("PHP", "7.4", "8.5", port=80)
     host = Host(address=ONE, services=(both,))
+
+    def says(f: Finding, version: str) -> Finding:
+        summary = f"Version detection reports Apache httpd {version}, as far as it goes."
+        return f.model_copy(update={"evidence": Evidence(summary=summary)})
+
+    # The evidence names the version that was compared.
+    findings = [says(flaw, "2.4.49"), says(ended, "7.4.3")]
+    names = {a.key: a.name for a in lab.actions(findings, hosts=[host]).actions}
+    assert names == {
+        "program:php:php": "Replace PHP with a version that is supported",
+        "program:apache:http_server": "Update http server",
+    }
+    # The product that the port was named after is its first one.
+    (action,) = lab.actions([says(flaw, "7.4.3")], hosts=[host]).actions
+    assert action.name == "Update Apache httpd"
+    # When it names neither, the flaw stands by its place.
     told = {a.name: a.groups[0] for a in lab.actions([flaw, ended], hosts=[host]).actions}
     service = told[f"Update the service on {ONE}:80"]
     assert (service.advice, service.exploited) == ("See the advice under the finding.", True)
@@ -1249,27 +1306,50 @@ def test_a_place_is_named_when_there_is_more_than_one(lab: Lab) -> None:
     assert sorted(p.label for p in group.hosts[0].places) == list(urls)
 
 
-def test_a_weakness_under_another_name_shows_that_name(lab: Lab) -> None:
+def test_what_is_there_under_a_name_only_has_the_name(lab: Lab) -> None:
     """The host's first name leads to another site, which does not have it."""
 
-    def shown(*sites: tuple[str, ...]) -> tuple[str, str]:
-        findings = [
-            found("web-csp-missing", port=443 + n, hostname="www.a.test", sites=names)
-            for n, names in enumerate(sites)
-        ]
-        report = lab.report(lab.scan(findings))
-        page = render_html(report)
-        (row,) = actions_view(report, build_actions(report))["rows"][0]["groups"][0]["hosts"]
-        assert f'<span class="muted">{row["name"]}</span>' in page
-        (line, *_) = csv.DictReader(io.StringIO(to_actions_csv(report)))
-        return row["name"], line["hostname"]
+    def places(findings: list[Finding], *seen: ProgramSeen) -> list[tuple[str, str]]:
+        scan = lab.scan(findings, hosts=[Host(address=ONE, hostnames=("www.a.test",))])
+        lab.store.save_programs(scan, seen)
+        table = csv.DictReader(io.StringIO(to_actions_csv(lab.report(scan))))
+        return [(line["hostname"], line["place"]) for line in table]
 
-    assert shown(("",)) == ("www.a.test", "www.a.test")
-    assert shown(("wiki.a.test",)) == ("wiki.a.test", "www.a.test")
-    assert shown(("wiki.a.test",), ("wiki.a.test",)) == ("wiki.a.test", "www.a.test")
-    # Two sites: each place says which.
-    assert shown(("wiki.a.test",), ("git.a.test",)) == ("www.a.test", "www.a.test")
-    assert shown(("", "wiki.a.test")) == ("www.a.test", "www.a.test")
+    def weak(name: str) -> Finding:
+        return found("web-csp-missing", port=80, title=name, hostname=name, sites=(name,))
+
+    # A site that gets the weakness too is a place of its own, and changes no other row.
+    wiki = ("wiki.a.test", f"{ONE}:80 (wiki.a.test)")
+    assert places([weak("wiki.a.test")]) == [wiki]
+    both = places([weak("wiki.a.test"), weak("git.a.test")])
+    assert {place for _, place in both} == {wiki[1], f"{ONE}:80 (git.a.test)"}
+
+    # What rests on ``web-product`` has no names of its own: the programs that it saw do.
+    def gitea(version: str, port: int = 80) -> Finding:
+        match = version_match("gitea:gitea", "Gitea", version, "1.24.6", port=port)
+        return match.model_copy(update={"via": "web-product", "hostname": "www.a.test"})
+
+    def at(site: str, version: str, port: int = 80) -> ProgramSeen:
+        return ProgramSeen(
+            host=ONE,
+            port=port,
+            site=site,
+            program="Gitea",
+            product="gitea:gitea",
+            version=version,
+            status=200,
+        )
+
+    old, older = at("wiki.a.test", "1.20.0"), at("git.a.test", "1.19.0")
+    assert places([gitea("1.20.0")], old, older) == [wiki]
+    assert {place for _, place in places([gitea("1.20.0"), gitea("1.19.0")], old, older)} == {
+        wiki[1],
+        f"{ONE}:80 (git.a.test)",
+    }
+    # By its address too, or on another port: nothing to tell apart.
+    plain = [("www.a.test", f"{ONE}:80")]
+    assert places([gitea("1.20.0")], old, at("", "1.20.0")) == plain
+    assert places([gitea("1.20.0")], at("wiki.a.test", "1.20.0", 8080)) == plain
 
 
 def test_what_a_login_read_stands_for_the_whole_host(lab: Lab) -> None:
@@ -1296,7 +1376,7 @@ def test_random_reports(lab: Lab) -> None:
                 "kev": rng.random() < 0.2,
             }
             version = f"{rng.randrange(3)}.{rng.randrange(20)}"
-            match rng.randrange(4):
+            match rng.randrange(6):
                 case 0:
                     f = version_match("f5:nginx", "nginx", "0.1", version, host, port=80, **values)
                 case 1:
@@ -1304,11 +1384,20 @@ def test_random_reports(lab: Lab) -> None:
                     f = program(OUTDATED, "putty", title, host=host, **values)
                 case 2:
                     f = package(rng.choice(("vim", "linux", "curl")), host, version, **values)
+                case 3:
+                    name = rng.choice(("a.test", "b.test"))
+                    values |= {"title": name, "hostname": name, "sites": (name,)}
+                    f = found(rng.choice(kinds), host, port=port or 80, **values)
+                case 4:
+                    _, more = rng.choice(list(NEEDS_MORE.values()))
+                    plugin_id = rng.choice(("windows-kev", "windows-kev-other"))
+                    f = found(plugin_id, TWO, port=445, remediation=more, **values)
                 case _:
                     f = found(rng.choice(kinds), host, port=port, **values)
             findings[f.id] = f
-        records = [linux(ONE), windows(TWO)]
-        report = lab.report(lab.scan(findings.values(), records[: rng.randrange(3)]))
+        older = linux(THREE, fmt="rpm", release="rhel:9", named_sources=None)
+        records = [linux(ONE), windows(TWO), older]
+        report = lab.report(lab.scan(findings.values(), records[: rng.randrange(4)]))
         actions = build_actions(report)
         assert sorted(handled(actions)) == sorted(findings)
         aside = (
@@ -1326,6 +1415,10 @@ def test_random_reports(lab: Lab) -> None:
                     if group.advice.startswith("Update to "):
                         _asks_for_enough(group.advice, own)
         assert build_actions(report) == actions, "not the same twice"
+        # What tells the rows of the file apart (docs/report-format.md).
+        table = list(csv.DictReader(io.StringIO(to_actions_csv(report))))
+        columns = ("action", "host", "place", "line", "kind")
+        assert len({tuple(line[c] for c in columns) for line in table}) == len(table)
 
 
 def _asks_for_enough(advice: str, findings: list[Finding]) -> None:

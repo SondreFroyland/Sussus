@@ -288,7 +288,7 @@ November's came; and the weekly check's new step could not fail.
 - `sussus watch`'s findings that the list leaves out are counted above it.
 - **The table of installed programs takes its advice from the list** (`told_of_programs`), so the report
   never says two things about one program. Where the list has nothing, because a decision set the
-  finding aside or the program updates itself, the table says what it said before.
+  finding aside or the program updates itself, the table goes by the login's record.
 - **The table "Assessment per host" is a section of its own now, after the list.** It was in the summary,
   and for 400 hosts it takes 18 printed pages. The summary has how many hosts got each level. With 400
   hosts the list is on pages 3 to 5. The report's hosts stand in the order of their addresses, .9
@@ -336,8 +336,10 @@ tried to refute them. All 41 findings held, five of them in part, and each has a
 - Python 3.12 was told "Update to 3.14.7", also when 3.14 stood beside it: the reader finds it there, and
   the flaws stay. Now the old one is what is left to remove, or it says that a new one comes beside it.
 - The table of installed programs further down said "Update to 10.0.16" where the list said 8.0.34.
-- A weakness that only `wiki.example.com` has was shown with the host's first name, `www.example.com`.
-- Two rows in the file for the ticket system had the same key when one guess needed an update and another
-  one a setting.
+- A Gitea that only `wiki.example.com` shows had the host's first name beside it, `www.example.com`. What is
+  there under some names only now has those names in its place, one place for each.
+- **Two rows in the file for the ticket system could have the same key**: a guess that needs an update and one
+  that needs a setting (every month on a Server 2016), or two versions of one program at two names. And a row
+  changed its key when another version line of the program was removed.
 - In a scan from before 27 December 2026, a port that shows Apache with PHP had Apache's exploited flaw under
   "Replace PHP".

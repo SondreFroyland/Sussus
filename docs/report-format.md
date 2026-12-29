@@ -610,7 +610,7 @@ per action and host that the earlier scan had and this one does not, with `state
 | `advice`, `command` | what to do, command and notes included, and the command to run on the host alone |
 | `host`, `hostname`, `about` | the host, and what the action's name does not say of it |
 | `line` | the program's version line in Windows' list of installed programs, which tells two SQL Servers on one host apart |
-| `place`, `port`, `proto` | `10.0.0.9:6379`, the web application, or the host's address for what is done to the whole host |
+| `place`, `port`, `proto` | `10.0.0.9:6379`, `10.0.0.9:443 (wiki.example.com)` for what is there under some names only, the web application, or the host's address for what is done to the whole host |
 | `finding_ids` | space-separated, the scan's own. At most 1,000, as for `cve` above. With `state` `done` or `not_retested` the earlier scan's |
 | `later_finding_ids` | the same for those that `sussus watch` found after the scan (`since_scan`) |
 | `found_after_scan` | the day the newest of those was found; empty when the scan itself found all of them |

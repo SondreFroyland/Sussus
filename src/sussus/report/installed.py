@@ -249,6 +249,8 @@ def _to_do(lang: Lang, one: dict[str, Any]) -> str:
             text = t(lang, "wprog_service_pack", version=advice.get("version"), n=pack)
         if other := advice.get("otherwise"):
             text = t(lang, "wprog_either", version=advice.get("version"), otherwise=other)
+        if last := one.get("last_of_line"):  # .NET: the next line leaves the old one there
+            return t(lang, "act_last_of_line", version=last)
         left = int(advice.get("left") or 0)
         return f"{text} {t(lang, 'wprog_left', n=format_count(lang, left))}" if left else text
     used = int(one.get("exploited") or 0) or len(one.get("possible_exploited") or [])

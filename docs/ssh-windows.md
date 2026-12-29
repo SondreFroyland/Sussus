@@ -63,7 +63,9 @@ guide in section 7 does not cover installing and updating the GitHub download.
 
 **Not covered**, and the report says so:
 
-- Office, Edge, SQL Server, Defender, Store apps, drivers and other vendors' software.
+- Office, Edge, SQL Server, Defender, Store apps and drivers. Programs from other vendors were left out
+  here too. Since then Sussus reads Windows' list of installed programs with four more commands, and
+  judges those in its own table (`docs/ssh-windows-programs.md`).
 - Settings that a fix needs besides the update (6.5; also CVE-2023-24932).
 - Which server roles are in use: a missing update is reported whether or not the host uses the
   part it fixes.
@@ -533,7 +535,7 @@ to find.
   recorded Server 2022. The answers are keyed by the exact command texts of `net/ssh.py`'s table, so a
   command that is changed there gets "is not recognized" until the host is recorded again. It has two
   states, one month behind and up to date: the lab test scans both and checks that the diff closes
-  the findings.
+  the findings. Its list of installed programs is typed in (`docs/ssh-windows-programs.md`).
 - **It does not end the connection on an unknown command**, as section 8 can be read. It answers like
   cmd and logs the command, and the tests compare the whole log with the table.
 - **The weekly check runs the account guide itself**, not a copy of its commands.

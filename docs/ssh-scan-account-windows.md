@@ -4,11 +4,20 @@ This is a how-to for the administrator of a Windows host. The operator's part (k
 file, credentials file) is the same as for Linux and stands in `docs/ssh-scan-account.md`; section 11
 below lists what differs. The design is in `docs/ssh-windows.md`.
 
-What Sussus does on the host: it logs in once per scan and runs eight `reg.exe query` commands that
-read the Windows version, the edition and the names of the installed updates. When the engagement says
+What Sussus does on the host: it logs in once per scan and runs twelve `reg.exe query` commands. Eight
+read the Windows version, the edition and the names of the installed updates. The last four read
+Windows' list of installed programs: the name and the version of each. When the engagement says
 `level: config`, ten more read one setting each (section 11). It changes nothing.
 Two things still happen because somebody logged in: Windows creates a profile folder for the account
 the first time, and the login and the commands can be written to the event logs.
+
+**The list of programs can say something about a person**, for example that somebody has a program for
+diabetics or a union's member system. On a computer that one person uses, it is personal data. Sussus
+reads the list, compares it with its own table of programs, and keeps only those in the table, with their
+versions, and the number of the others. No other name is stored, shown or written to a log by Sussus.
+Programs that somebody installed for one user alone are not in the list, and are not read. Tell those who
+answer for personal data in your organisation that the list is read (`docs/ssh-windows-programs.md`,
+section 8). The account needs no more rights for it than the steps below give.
 
 What you set up: Windows' own OpenSSH server, open to the scanner's address only, and an account
 without administrator rights that can log in with one key and nothing else.
@@ -264,22 +273,26 @@ made. Make the image first.
 
 ## 10. Log in once now, and tell those who watch the logs
 
-Ask the operator for one scan at set-up. The first command the account runs takes 12 to 20 seconds,
+Ask the operator for one scan at set-up. The first command the account runs takes 6 to 20 seconds,
 because Windows makes the profile folder then. After that each takes a fraction of a second, and a scan
 creates nothing. The server does not unload the account's profile after a login, so Windows keeps its
 registry file (`NTUSER.DAT`) open until the machine restarts. That does no harm, but the account can only
 be removed after a restart (step 12).
 
-Tell whoever watches the security logs which account, address and time to expect. Reading update names
-and versions with `reg.exe` is also something attackers do, and a public set of detection rules (Sigma)
-that many monitoring systems use matches what Sussus runs. This is from the text of the rules, not from
-a run:
+Tell whoever watches the security logs which account, address and time to expect. Reading versions and
+the list of installed programs with `reg.exe` is also something attackers do (MITRE ATT&CK calls the
+latter T1518, Software Discovery), and a public set of detection rules (Sigma) that many monitoring
+systems use matches what Sussus runs. This is from the text of the rules, not from a run:
 
 | Rule | Its level | Matches |
 |---|---|---|
-| reads of names and versions with `reg.exe` | low | four of the eight commands |
+| reads of versions and of the list of programs with `reg.exe` | low | eight of the twelve commands: all four that read the list, and four of the others |
 | commands that come through Windows' SSH server | medium | all of them |
 | `reg.exe` queries below `CurrentControlSet\Services` | medium | with `level: config`: four of the ten |
+
+Another public set, from Elastic, has a rule that matches every `reg.exe query`, and whose alerts are
+hidden unless somebody asks for them. What Microsoft Defender for Endpoint makes of the commands was not
+checked.
 
 The alarms come for every Windows host at every scan, so with a schedule they can come every night.
 Tell those who watch the alarms before the first scan.
@@ -299,11 +312,13 @@ ssh:
 ```
 
 - Windows and Linux hosts can be in the same engagement. `sudo` adds nothing on Windows.
+- The list of programs is read at both levels, last in the login.
 - `level: config` holds for the whole `ssh` section. On a Windows host it reads ten named settings
-  after the eight commands: whether the SMBv1 server is installed and on, whether Remote Desktop is on
+  before the list of programs: whether the SMBv1 server is installed and on, whether Remote Desktop is on
   and asks for the login first, and whether somebody switched the protection of Windows' login process
-  (LSA) off. No password and no whole registry key is read (`docs/ssh-windows-config.md`). A schedule
-  that was confirmed before Sussus could read them must be confirmed again.
+  (LSA) off. No password and no whole registry key is read (`docs/ssh-windows-config.md`).
+- A schedule that was confirmed before Sussus could read the settings or the list of programs must be
+  confirmed again.
 - Write the account's name in lower case. Windows does not tell the difference.
 - The name `administrator` is refused unless the entry says `allow_root_login: true`, as for `root`.
 
@@ -411,8 +426,9 @@ run in order, with the machine itself as the scanner:
 
 - steps 0 to 9 gave no error, and steps 0, 2, 6, 7 and 8 could be repeated after the server had been
   switched off;
-- Sussus logged in with the key and all eight commands answered, with cmd and with Windows PowerShell as
-  the server's shell. The build it read was the machine's own. Git Bash gave the note in the table;
+- Sussus logged in with the key and the eight commands of that day (all but the list of programs)
+  answered, with cmd and with Windows PowerShell as the server's shell. The build it read was the
+  machine's own. Git Bash gave the note in the table;
 - the first command took 14 to 17 seconds, every later one less than half a second;
 - step 3 showed 8.1.0.1 on Windows Server 2022, the old server it warns of. Installing the update was
   tried on the same kind of machine earlier that day and gave 9.5.5.4;
@@ -423,12 +439,18 @@ run in order, with the machine itself as the scanner:
   `sshd.exe` was still 8.1.0.1, and a restart was pending;
 - another administrator could log in with a password, and could not with `AllowUsers sussus-scan`;
 - with PowerShell's module logging on, the account's password was not in the log;
+- the account could read both of Windows' lists of programs with nothing added: on the same three kinds
+  of machine on 2026-12-27, and on ten servers (four Windows Server 2022, six 2025) on 2026-12-29. They
+  held 439 to 693 names. Each of the four commands took 0.1 to 0.6 seconds, and the number in the
+  answer's last line was that of the entries every time;
 - on the two servers, a second machine (a virtual one on the same computer) got no connection while the
   firewall rule named another address, and got one when the rule named its own;
 - after logins, Windows refused to delete the profile: the block in step 12 said so and left the account.
   With a profile that was not loaded, as after a restart, it removed the account, the folder and the entry
   in the profile list, and steps 0 to 9 could then be run again.
 
-Not checked: a domain member, a policy that sets the four rights, WSUS, Windows Server 2019, Windows 10,
-Windows in other languages than English, the restart in step 12 itself, and the SSH server's version after
-a restart, because GitHub's machines cannot be restarted in the middle of a job.
+Not checked: whether the account sees every program that an administrator sees (`reg.exe` says nothing
+about an entry it may not read; the weekly check in `docs/realworld-check.md` compares the numbers, and
+has not run with this yet), a domain member, a policy that sets the four rights, WSUS, Windows Server
+2019, Windows 10, Windows in other languages than English, the restart in step 12 itself, and the SSH
+server's version after a restart, because GitHub's machines cannot be restarted in the middle of a job.

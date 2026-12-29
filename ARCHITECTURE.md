@@ -4646,7 +4646,7 @@ One report was refuted: a triage decision on the login's finding also keeps the 
 
 ### Installed programs on Windows: the table and the comparison (2026-12-29)
 
-**Why.** Step 1b of `docs/ssh-windows-programs.md`. Nothing reads a host's list yet; that is step 1c.
+**Why.** Step 1b of `docs/ssh-windows-programs.md`. Reading a host's list is step 1c, the next entry.
 
 **Decision.** Section 5.4 of the note has what is built and where it differs from the design. The reasons that are not there:
 
@@ -4662,3 +4662,22 @@ One report was refuted: a triage decision on the login's finding also keeps the 
 **Known limits.** The advice can name a release of a later line. A program that its CNA renames loses its flaws without a word. Seven programs have no list of releases, so the advice is "later than" the last one that is known to be affected.
 
 **Not verified.** The weak points of the note's section 10. That real MongoDB Enterprise and Tomcat services with other names look as the table expects: the names are from the installers, not from a list.
+
+### Installed programs on Windows: the login, the findings and the rest (2026-12-29)
+
+**Why.** Step 1c of `docs/ssh-windows-programs.md`: a login to a Windows host now reads its list of installed programs, and phase 1 is built.
+
+**Decision.** Section 7.1 of the note has what is built and where it differs from the design; rule WP in `report/diff.py` has the comparison of scans. The reasons that are not there:
+
+- **The list is read in memory and dropped.** `ssh/windows_programs.py` gives the table's own program keys, versions that are digits, and numbers. No text from the host can reach the database, the report, the log or an error message, because the record has no field for it.
+- **The four commands run last**, after the settings, so that a list that hangs costs nothing of what was read before. A list that was not read to its end is a coverage gap, and none of its programs is judged by it.
+- **One finding per program and line, with all its flaws.** Its id holds the exploited ones, so a triage decision ends when one more is exploited. That id changes for other reasons too (CISA's catalogue was missing for a night), so `diff`, `watch` and the notices go by host, program and line.
+- **"No update" and "outdated" are two checks**, because the advice is another: limit who can reach the program, or update it.
+- **An older line in the list does not repair itself.** A program that is there in two versions of one line is judged by the lowest.
+- **`diff` says "updated" only when every entry has a later version.** Everything else that makes a finding go away has a reason of its own, and "not tested again" when the newer scan knew less than the older one.
+
+**Being reviewed adversarially** (login and storage, findings and report, comparison of scans, watch and schedules).
+
+**Known limits.** A version that a program shows on a port and an entry in the list are not known to be the same installation. What is left in an updated program is a number, not names. An entry that only resembles a program is not remembered when the program itself is in the list too.
+
+**Not verified.** A login to a real Windows host with this code, until the weekly check has run on GitHub's machines (NVD's time to sync there included). Whether the scan account sees every program that an administrator sees; the weekly check compares the numbers. The desktop notice and Task Scheduler on Windows. Section 10 of the note has the rest.

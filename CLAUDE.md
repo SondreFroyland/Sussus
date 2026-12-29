@@ -419,11 +419,19 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   "MSRC (Windows updates)", "Windows over SSH", "Windows settings" and "Windows editions and channel
   releases".
 - Installed programs on Windows (2026-12-29; design `docs/ssh-windows-programs.md`; the owner has said yes to reading names
-  and versions, and has not answered whether phase 2 may run two more commands). Step 1a is merged (next entry). Step 1b
-  is the table of 35 programs and the comparison (`matching/windows_programs.py`, `program_flaws.py`,
-  `program_verdict.py`, `program_advice.py`; section 5.4 of the note; decision log "Installed programs on Windows: the
-  table and the comparison"). **Nothing reads a host's list yet**: that is step 1c. Cases with their records:
-  `tests/cases/windows_programs/`. Facts: `docs/data-sources.md`, "Installed programs on Windows".
+  and versions, and on 2026-12-29 to phase 2's two extra commands, `PatchLevel` for SQL Server, whose instance names are
+  never stored, and `OfficePackageVersion`). Phase 1 (35 programs from other vendors)
+  is built. Step 1a: next entry. Step 1b, the table and the comparison: `matching/windows_programs.py`,
+  `program_flaws.py`, `program_verdict.py`, `program_advice.py` (section 5.4 of the note), cases with their records in
+  `tests/cases/windows_programs/`. Step 1c (section 7.1): four more `reg.exe` commands at level `inventory`, last in the
+  login; `ssh/windows_programs.py` keeps the table's own programs, their versions and a count, **never a name or other
+  text from the host** (a new field in that record must keep to it); findings `windows-program-outdated`,
+  `windows-program-no-update`, `windows-program-eol` (`matching/program_findings.py`), report `report/installed.py`, diff
+  rule WP, `LOGIN_LIST` 2, a typed-in list on lab host .188, and a comparison with the program files in the job `windows`
+  of `realworld.yml` (`lab/realworld/windows_programs.*`). `tests/installed.py` makes lists and a small database. A finding's
+  id changes with its exploited flaws: go by host, program and line (`program_of`). Decision log: the two entries
+  "Installed programs on Windows: the table and the comparison" and "...: the login, the findings and the rest". Facts:
+  `docs/data-sources.md`, "Installed programs on Windows".
 - Version matches repaired (2026-12-29, step 1a of the note above; decision log "Version matches: what the vendors'
   rows mean"): `matching/rows.py` reads the CVE List's rows as their vendors mean them (PostgreSQL's `rpm` rows, the fix in
   the own line, "A to B" texts), and NVD decides where it names a fix the version has. vulndb schema 5

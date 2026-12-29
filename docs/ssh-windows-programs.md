@@ -1,10 +1,12 @@
 # Authenticated SSH: installed programs on Windows hosts (design note)
 
-Status: **being built** (phase 1: 35 programs from other vendors, phase 2: Microsoft's own; section 9). Steps 1a and 1b
-are done: the repairs of the network scan (5.1) and the comparison (5.4). Nothing reads a host's list before step 1c.
-You have said yes to reading the names and versions of installed programs. Five questions are left. Start with them, in section 11. Section 8 helps with questions 1
-and 2, section 2 with question 4, and the table of 35 programs in section 4 with question 5. Section 1 says why this
-is worth doing.
+Status: **phase 1 is built** (35 programs from other vendors): the repairs of the network scan (5.1), the comparison
+(5.4), and the login, the report, `diff`, `watch` and schedules (7.1). Phase 2, Microsoft's own programs, comes next
+(section 9).
+You have said yes to reading the names and versions of installed programs, and on 2026-12-29 to the two extra commands
+of phase 2 (question 3). Four questions in section 11 are without an answer: 1, 2 and 4 are built as recommended, and 5
+decides what more can come in. Section 8 helps with questions 1 and 2, section 2 with question 4, and the table of 35
+programs in section 4 with question 5. Section 1 says why this is worth doing.
 
 **What changes for you**
 
@@ -372,6 +374,55 @@ adversarially (35 findings, 31 held). What differs from the rules above, or is a
   logs in must be confirmed again, Linux ones included: the engagement file does not say which hosts are Windows.
   Today only schedules at level `config` are asked, so the check must cover every level.
 
+### 7.1 As built
+
+Step 1c. The login reads the list with four more commands (`net/ssh.py`, `ssh/windows_programs.py`), at level
+`inventory`. `matching/program_findings.py` makes the three findings, `report/installed.py` shows them. What differs from
+the sections above, or is added to them:
+
+**The report**
+
+- **Each Windows host has a block of its own for the programs**, after the table of the hosts that were logged in to: what
+  is wrong with each program and what to do, then how many had nothing, which were not compared, and what Sussus does not
+  see. The table of hosts has one line with the numbers and a link.
+- **Outdated programs without an exploited flaw are folded together per host** in the list of findings, by the rule that
+  Linux packages have. The block names them all.
+- **The findings themselves are in English in a Norwegian report**, as for the Windows updates. The block, the gaps and all
+  explanations are in both languages.
+- **When the newest release of a line has flaws that a later line does not have, the block and the finding say so**, with
+  the version. "No release fixes it" is only said when that is so.
+- **When it is only possible that a program has its flaws, and the fix is named for another system only,** the advice
+  is that fix: it is all there is to go by.
+- **A program with more than 50 versions in the list is not compared** ("too many").
+
+**`diff`** (rule WP in `report/diff.py`)
+
+- **"Updated" needs only the list that showed the program.** When the line is gone, both lists must have been read,
+  because an update can move a program from the 32-bit list to the 64-bit one.
+- **A program that is gone, while another line of it is there,** is closed as "that line is no longer listed", and the
+  other version is named.
+- **A finding that is new only because of one more exploited flaw says so**, and the older one is "replaced".
+- **What is left in an updated program is not named flaw by flaw.** The scan stores numbers for the flaws that are not
+  exploited.
+
+**`watch` and schedules**
+
+- **What is told is kept per host, program and version line.** "Outdated" and "no update" share that memory, so a flaw
+  that no release fixed is not told again the day a fix comes.
+- **A flaw that is only possible is listed and not news**, unless it is exploited. So is one in a program whose entry can
+  be stale (Jenkins), or whose port shows another version.
+- **The end of support of a line is told on the day.**
+- **The first scheduled run that reads the list tells what it finds as new.**
+- **A program that was gone or repaired and comes back with its flaw is news again.**
+- **Every schedule that logs in must be confirmed again** (`LOGIN_LIST` 2 in `schedule/model.py`), at both levels.
+
+**Lab and weekly check**
+
+- **.188 has a list that is typed in** (`lab/sshauth/winssh/make_answers.py`): an old 7-Zip, an old WinSCP in the 32-bit
+  list only, a PostgreSQL out of support, and three made-up entries whose names must never be kept.
+- **The weekly check installs nothing.** Its positive control is Python 3.11 and 3.12: GitHub's machines always have old
+  ones, the last with installers for Windows. Section 9 wanted an old PuTTY from its vendor.
+
 ## 8. What the list can reveal, and what is stored
 
 Names of programs can say something about a person: a program for diabetics, a union's member system, a church's
@@ -389,11 +440,10 @@ The price: when the table gets a new program, older scans cannot be judged again
 **The customer's monitoring.** Reading this list is a known step in attacks (MITRE ATT&CK T1518). Of the public rule
 sets that were read, Sigma has a rule at level "low" for it, and Elastic one whose alerts are hidden by default. The
 commands Sussus already runs set off a "medium" rule. What Microsoft Defender for Endpoint does was not checked. The
-account guide gets a line about it.
+account guide has a line about it.
 
 **The rules in ARCHITECTURE.md section 2 are not changed.** Rule 3 allows one login per scan and read-only commands
-from a fixed, reviewed table. The four commands go into that table. `docs/ssh-windows.md` lists "other vendors'
-software" as left out; that line changes.
+from a fixed, reviewed table. The four commands are in that table.
 
 ## 9. Phases
 
@@ -406,6 +456,8 @@ software" as left out; that line changes.
   and the report says: run `sussus db sync`.
 - 1b: the table and the comparison, with tests.
 - 1c: the four commands, the three findings, report, `diff`, `watch`, schedules, account guide, lab host .188.
+
+All three are built (5.1, 5.4 and 7.1).
 
 **Phase 2, Microsoft's programs**, from Microsoft's own documents. Sussus already fetches them for Windows and throws
 these records away. No row is built before one real entry has been seen (section 4). Not seen yet: Exchange,
@@ -434,7 +486,7 @@ are unknown.
   and one at exactly the vendor's fixed version.
 - The synthetic lab host .188 gets the four answers: an old 7-Zip in the state `behind`, a new one in `updated`.
 - The weekly check on GitHub's Windows machines compares Sussus's list with the version in each program's own file,
-  read by an administrator, and installs an old PuTTY from its vendor that must be found.
+  read by an administrator. Python 3.11 and 3.12, which the machines have, must be found (7.1).
 
 **Left out:** proposals for installing updates, a list of all programs as an inventory product, licences, and programs
 on Linux beyond the packages that are read today. Also Microsoft's web page with the fixed builds of Microsoft 365
@@ -460,8 +512,8 @@ Apps per channel: it is made for people, and one build on it was wrong.
 
 ## 11. Questions for you
 
-If you have not answered when the note is merged, questions 1, 2 and 4 are built as recommended, and question 3 counts
-as no. Without an answer to 5, the waiting programs stay out, and so do Exchange, SharePoint, Office 2016, 2019 and
+If you have not answered when the note is merged, questions 1, 2 and 4 are built as recommended. Question 3 is
+answered. Without an answer to 5, the waiting programs stay out, and so do Exchange, SharePoint, Office 2016, 2019 and
 2021, and every SQL Server but 2022. You can change your mind later.
 
 1. **May every engagement that logs in get this, without a change in the engagement file?** `inventory` is the lowest
@@ -472,7 +524,7 @@ as no. Without an answer to 5, the waiting programs stay out, and so do Exchange
 2. **Is it enough to store the programs Sussus knows, and a count of the rest?** Yes (recommended): no name that can
    say something about a person is stored (section 8). When the table gets a new program, it takes a new scan. No: the
    whole list is stored, up to 700 names per host. Then `watch` can judge older scans when the table grows.
-3. **May phase 2 run two more commands?** They read version numbers outside the list, so they are more than you have
+3. **May phase 2 run two more commands?** *Answered 2026-12-29: yes, both.* They read version numbers outside the list, so they are more than you have
    said yes to. You can answer for each alone. Recommended: yes to both.
    - SQL Server: the value `PatchLevel`, the only one that tells which of several servers on a machine is old. The
      command must search Microsoft's whole SQL Server key, so the answer also holds each server's own name (instance),

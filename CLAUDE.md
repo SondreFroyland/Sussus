@@ -427,8 +427,10 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   the own line, "A to B" texts), and NVD decides where it names a fix the version has. vulndb schema 5
   (`affected.platforms`, a start of "0"); after a change to how NVD or the CVE List is read, raise its number in
   `READERS` (`vulndb/db.py`): the source is read again in full, and until then versions are compared the old way
-  (`outdated_sources`). `diff` rule V (`compared_anew`, `data_changed`). Weekly check of it:
-  `lab/realworld/matches.py`, in the job `names`.
+  (`outdated_sources`). `diff` rule V (`compared_anew`, `data_changed`): what was known before goes by the day a source
+  last changed the CVE (`cve.modified`, `Finding.changed`), never by the day it was published. A CVE whose sources name
+  no version stays listed after an upgrade (`matches_without_version`). Weekly check of it: `lab/realworld/matches.py`,
+  in the job `names` (first run green 2026-12-29). Reviewed adversarially (34 findings).
 - Web products, P1 (2026-12-26, branch `claude/blissful-sagan-gnr6uj`, PR #42; design
   `docs/web-products.md`, approved): `web-product` (57 checks) names the program behind a web
   port from `/` and its icon. Library `recognition/library.jsonl`, made by

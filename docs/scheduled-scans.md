@@ -78,11 +78,12 @@ Commands:
   is still going when `hours` end stops as at the window's end: state saved, host marked
   incomplete. The next run starts a new scan; it does not resume. An incomplete host is
   "not re-tested" in the diff, never "closed".
-- **After an update of Sussus** the same version can match flaws that the last run did not name, all of them old.
+- **After an update of Sussus** the same version can match flaws that the last run did not name, although nothing is new.
   The notice gives only their number ("40 finding(s) from a new way of comparing: the versions are the same as
   before"); the report of the run lists them. One in CISA KEV is told by name like any other, now or when it is
-  added. What counts is rule V in `report/diff.py`: the version was read before too, and the CVE was published before
-  the data of that run was fetched. The first run after `sussus db sync` has read a source again in full counts
+  added. What counts is rule V in `report/diff.py`: the version was read before too, and no source has changed what
+  it says of the CVE since the data of that run was fetched, with a day to spare. An old CVE that got its versions
+  or its score this week is therefore told as news. The first run after `sussus db sync` has read a source again in full counts
   as such an update.
 - **SSH logins that fail or do not read everything** are a problem in the notice ("no complete SSH
   login on N host(s)"), with the host and the reason. These are the hosts that the report names under

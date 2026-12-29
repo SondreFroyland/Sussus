@@ -144,7 +144,9 @@ A tool that calls every day must be right, or it is switched off.
   KEV. It is not sorted by when the CVE was published: the 20 CVEs that got their first version ranges in one day were
   all older than the last run, half of them by more than 19 days. One exception (2026-12-29): when a newer Sussus has
   read the records of a source again in full, "yesterday's data" lacks what it reads now. Once, on the comparison
-  after that, a version match on a CVE published before the last sync gets the same heading.
+  after that, a version match gets the same heading when no source has changed what it says of the CVE since the last
+  comparison. The database keeps that day since then. A program with both kinds has a line of each. Until `db sync` has
+  read such a source again, the output says "TO BE READ AGAIN", and the versions are compared the old way.
 - **A program that was updated or removed.** Every scan of the last 90 days counts, not only the newest, because a
   quick scan of a few ports says nothing about the rest. An older scan's match is dropped as soon as a newer scan
   closes it, with the rules of `diff` (`report/diff.py`): the port is closed, another version was read, the package
@@ -284,8 +286,8 @@ own systems is compared whether its window is open or not, because the window sa
   the 34 programs.
 - **How it is on a real network.** The 34 programs are the first releases of their lines and nobody updates them, so the
   numbers in section 1 are higher than a cared-for network gives. The share of false news is not measured.
-- **When a CVE got its version ranges.** The database keeps the date a CVE was published, not the date a source
-  added the ranges. The measurement in section 1 uses the first, so real news comes later than it assumes.
+- **When a CVE got its version ranges.** The database kept the date a CVE was published, not the date a source
+  added the ranges (since 2026-12-29 it has the day a source last changed the CVE). The measurement in section 1 uses the first, so real news comes later than it assumes.
 - **Windows:** the desktop notice and Task Scheduler. Microsoft documents a limit of 262 characters for the path in the
   task's command; Sussus warns when the whole command is longer than 260.
 

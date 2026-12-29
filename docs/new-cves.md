@@ -123,8 +123,8 @@ A tool that calls every day must be right, or it is switched off.
   longer has the program, because it comes from nginx.org now for example.
 - **Machines that update themselves.** The package list is from the day of the scan. If it has `unattended-upgrades`,
   `dnf-automatic` or `yum-cron`, a new update is listed with "probably done by now", unless it is exploited.
-- **Installed programs that update themselves.** Chrome, Firefox, Thunderbird, Acrobat, TeamViewer, AnyDesk and Plex
-  install updates within days (`updates_itself` in `matching/windows_programs.py`). A new flaw in one is listed with "it
+- **Installed programs that update themselves.** Chrome, Edge, WebView2, Firefox, Thunderbird, Acrobat, TeamViewer,
+  AnyDesk and Plex install updates within days (`updates_itself` in `matching/windows_programs.py`). A new flaw in one is listed with "it
   installs updates by itself", and counts in the host's mark only when it is exploited, as `possible`.
 - **An installed program that may not have the flaw.** The sources can disagree about the version, or name the
   flaw for another system. Jenkins updates itself through its own web page and leaves the old version in the list, and an
@@ -397,6 +397,7 @@ see:
 - whether the host gets Extended Security Updates, when support ended after the login: the end of support is told, and
   the line does not say which hosts have them.
 
-When source `msrc` has never been fetched, the updates are not judged, and the output names it under "Never fetched".
+When source `msrc` has never been fetched, neither the updates nor Microsoft's own programs are judged, and the output
+names it under "Never fetched".
 When it was there before and is missing now, or is older than what the scan had, the scan's own answers stand.
 None of this was run against a real Windows host: the tests use Microsoft's own rows and stored logins.

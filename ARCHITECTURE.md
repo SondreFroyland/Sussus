@@ -4694,3 +4694,53 @@ The corrections were reviewed once more, with 394 random histories of seven nigh
 **Checked on real machines** (GitHub's Windows Server 2022 and 2025, 2026-12-29, with the weekly check and a real `db sync`): both lists were read with the guide's own account (244 and 417 names on Server 2022, 254 and 185 on 2025), all nine programs that the check asks for their version had the one that Sussus had read, and the old Python 3.11 and 3.12 were found.
 
 **Not verified.** Windows 10, Server 2016 and 2019, a domain member, and a list with programs that only an administrator would see. The desktop notice and Task Scheduler on Windows. Section 10 of the note has the rest.
+
+### Installed programs on Windows: Microsoft's own programs (2026-12-29)
+
+**Why.** Phase 2 of `docs/ssh-windows-programs.md`. SQL Server, Office, Edge, .NET, Visual Studio and PowerShell are on most Windows hosts, and phase 1 said nothing of them. The owner said yes to the two extra commands the same day.
+
+**Decision.** Section 9.1 of the note has what is built. The reasons that are not there:
+
+- **Microsoft's documents decide, and NVD helps where they are silent.** NVD's ranges for these programs were tried first. They give the newest security-only SQL Server an old flaw, .NET fixes that were never released, and Chrome's numbers as Edge's.
+- **A judge of its own for each program** (`matching/microsoft/`), behind the common one of phase 1. The rows look alike and mean different things: SQL Server has two branches, Edge two channels under one name, .NET the numbers of two products, and Office no builds before September 2026.
+- **"Not settled" is an answer.** A flaw without a build, a line that Microsoft does not name and a preview's row are not turned into yes or no. The report gives the number, and names the exploited ones.
+- **Two commands instead of a wider search.** The list shows SQL Server's first release for ever, and Office's number can be ahead of what is on the disk. Both commands search one key for one value.
+- **The instance's name is dropped while the answer is read**, like the names in the list. It is the customer's own text.
+- **No Exchange and no SharePoint.** Nobody has seen their entries in a real list, and what Exchange's shows after an update was read out of installers. The rows are stored, so a real entry is all that is missing.
+- **`msrc` is not one of the sources whose reader number stops every comparison** (`READERS` in `vulndb/db.py`). Without Microsoft's new rows only these programs are "not compared"; everything else goes on.
+- **A document whose program rows cannot be read does not cost the Windows updates.** They are stored, and so are the rows about the other programs. The rows that are gone from a program that lost many are kept, and the document is read again the next time (`_keep_lost` in `vulndb/sources/msrc.py`). Many is: more than half of 50 rows or more, or every row of a program or a version line that had five or more flaws. A program's relatives count with it, because one new name can hit .NET and all its packages, and the packages count as one program. What the document still says of the other flaws is used, unless a build that was there cannot be read any more.
+- **One finding per program, also when its exploited flaws are only possible.** They lead the finding when no sure flaw is exploited, and the title says which kind they are. An old WebView2 has two sure flaws and 28 exploited possible ones, and told of the two alone it looked better than a newer one.
+- **SQL Server 2014 and older are judged by their support only.** Sussus does not read Microsoft's rows about them. They have been out of support since July 2024 at the latest, so the advice would be the same. The report says that their flaws were not compared.
+- **A version that was not found is a gap.** When the list names SQL Server and its own command gave nothing, the host is not said to be without findings on it.
+- **The schedules must be confirmed once more** (`LOGIN_LIST` 3): the confirmation names the two new commands.
+
+**Reviewed adversarially** (the reader, the developer tools and browsers, SQL Server and Office, the words, two points in time; 39 findings, some of them the same, all reproduced and corrected). The worst:
+
+- An old WebView2 got a milder finding than a newer one (the point about exploited flaws above).
+- An SQL Server whose version could not be read took its coverage gap away, and the host looked fine.
+- When endoflife.date was one release behind Microsoft, an outdated Visual Studio was called the newest, and its fix "not released".
+- ASP.NET Core's flaws were counted against a .NET Runtime alone.
+- A document of Microsoft's that was missing while the new reader read everything again never got its program rows, and nothing said so.
+- `watch` gave a desktop notice every month, when the month's own version of Visual Studio went out of support.
+- A test version of .NET 11 kept an updated .NET 8 "not tested again".
+- The number that tells whether two comparisons were made by the same code left out the new package, so a corrected rule would have looked like news from the data.
+
+**The corrections were reviewed once more** (the data and the judges, the words and two points in time): 11 findings, all corrected. The worst: a .NET was told as updated while a vulnerable one for another kind of processor stood in a list that was not read that night. A runtime whose list was not read is unknown instead of as old as the other parts. Also corrected: CVE-2026-96233 has "ASP.NET Core" in its title and is in the runtime too (Microsoft gives .NET Framework updates for it); one program that Microsoft calls something else held back the document for all of them; and SQL Server 2014 was "most likely not vulnerable" when there was no data on its support.
+
+**And those corrections a third time**: 15 findings, most of them made by the corrections themselves. One was serious: a document where one program had lost its rows also lost Visual Studio's, without a word, when the two had flaws in common. What to keep was decided per program by the number of rows. Now it is decided by which flaws are gone from which version line. The other that mattered was a .NET that was never told as updated, because a list that nobody could read had once shown a *current* .NET. A finding now records which lists show a part with one of the flaws (`behind`), and only those must be read. The first try compared version numbers instead, and closed six findings too early in 2,500 random pairs of logins. 14 are corrected, each with a test that fails on the code before it, and one is the first of the known limits.
+
+**A last look, at these corrections only**: 6 findings, all corrected, each with a test that fails on the code before it.
+
+- A version line that Microsoft itself withdraws looks like one that got a new name, so its rows stay. But the rows of the program's other lines were kept too, and a corrected build was never used. Now only what is gone is kept.
+- A product that Sussus does not know yet (SQL Server 2028) made a withdrawn row of a known one stay, when it had stood beside it all the time. Only a name that is new for the flaw counts as a new name.
+- .NET's packages could all be lost at once without a word, because none of them has five flaws alone.
+- A .NET on a host where one of the two lists can never be read was never told as updated, and `sussus watch` gave desktop notices about versions that were gone. The rule that a list nobody has read must be read first is out. In its place `watch` remembers a list that showed the old version on an earlier night and that no login has read since, now for every program (`owed` in `watch/compare.py`).
+- A record from before `behind` existed made an updated program "not tested again".
+
+23,492 random nights of documents and 7,500 random pairs of .NET logins broke none of the rules that test programs held them to.
+
+What held: 51 builds of SQL Server and 17 of Office against another program that read the 132 raw documents; 84,735 random answers without a crash; no instance name in the database, the log or a report.
+
+**Known limits.** An old .NET entry that stays beside a newer one is told as new on a night when only the list with the newer one is not read. `diff` compares two scans and knows of no third: when a list has not been read in either of them, a program that is updated in the other list is told as updated, and an older one in the unread list shows only as the coverage gap that the report has for the list. Rows stay when Microsoft withdraws them for more than half of a program's flaws, or for a whole version line that had five or more. Nothing tells that from a new name, so the document is read again every night and `db sync` says so each time. Microsoft's documents leave out .NET 10.0 on Windows for 22 flaws, and 36 pairs of a flaw and a line are in neither source. Visual Studio's number of flaws is "at least". Two old builds of Edge get a false flaw each or two, and the Extended Stable channel can be told wrongly for 19 old ordinary builds. Which part of .NET a flaw is in is not kept, so an update of another part closes the finding as updated. The list can show Edge's new version while the old one still runs. How many instances of SQL Server have the same version is not told. A 32-bit SQL Server on a 64-bit Windows has its key in another place, which is not read: the host then gets a coverage gap ("version not found").
+
+**Not verified.** An SQL Server engine and an Office LTSC on a real host: GitHub's machines have neither, so the two commands have only been run where their keys are missing, and against the lab's typed-in answers. What `PatchLevel` shows after an uninstall, and `OfficePackageVersion` after an update. An Edge on the Extended Stable channel. The names of these programs on Windows in another language.

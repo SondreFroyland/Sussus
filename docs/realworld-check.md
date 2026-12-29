@@ -65,13 +65,15 @@ is the answer to compare with.
    agent can name an earlier update that must come first, and names .NET Framework's by another number.
 6. **Compare the installed programs** (`docs/ssh-windows-programs.md`).
    `lab/realworld/windows_programs.ps1` reads them as an administrator, without Sussus and without
-   `reg.exe`: how many entries with a name each of Windows' two lists has, and the version that nine
-   programs give themselves (7-Zip, Chrome, Firefox, Git, MongoDB, MySQL, Node.js, PostgreSQL and Python).
+   `reg.exe`: how many entries with a name each of Windows' two lists has, and the version that fourteen
+   programs give themselves (7-Zip, Chrome, Firefox, Git, MongoDB, MySQL, Node.js, PostgreSQL and Python, and of
+   Microsoft's own Edge, WebView2, .NET, Visual Studio and PowerShell).
    `windows_programs.py` compares. Sussus must have read both lists to the end, counted as many names,
    judged the programs, and read a version that the program's own file gives. A program that is there and
    that Sussus has no version of fails the job as well: then its name in the list has a new form. So does a
-   run where fewer than seven of the nine could be compared. What Sussus reports about the programs is
-   shown, and only Python must be among them (below).
+   run where fewer than eleven of the fourteen could be compared. What Sussus reports about the programs is
+   shown, and only Python must be among them (below). SQL Server's engine and Office are not on GitHub's machines,
+   so what the two commands for them answer on a host that has them is not controlled here.
 7. **Compare the settings** (level `config`, `docs/ssh-windows-config.md`).
    `lab/realworld/windows_settings.ps1` asks Windows' own tools, as an administrator, about SMBv1,
    Remote Desktop and LSA protection. Sussus must have the findings that this answer gives and no other,
@@ -100,7 +102,7 @@ judged, when Sussus read another build than the machine has, and when the agent 
 The agent is asked up to three times. Previews and optional updates are not compared.
 
 Step 6 ran for the first time on 2026-12-29, green on both machines: all nine programs that
-`windows_programs.ps1` asks were there, in the versions that Sussus had read. The positive control is what GitHub installs itself:
+`windows_programs.ps1` asked then were there, in the versions that Sussus had read. The positive control is what GitHub installs itself:
 Python 3.11.9 and 3.12.10 have known flaws, and their lines get no more installers for Windows. Sussus must call
 Python outdated.
 

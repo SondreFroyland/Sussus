@@ -4,9 +4,10 @@ This is a how-to for the administrator of a Windows host. The operator's part (k
 file, credentials file) is the same as for Linux and stands in `docs/ssh-scan-account.md`; section 11
 below lists what differs. The design is in `docs/ssh-windows.md`.
 
-What Sussus does on the host: it logs in once per scan and runs twelve `reg.exe query` commands. Eight
-read the Windows version, the edition and the names of the installed updates. The last four read
-Windows' list of installed programs: the name and the version of each. When the engagement says
+What Sussus does on the host: it logs in once per scan and runs fourteen `reg.exe query` commands. Eight
+read the Windows version, the edition and the names of the installed updates. Four read
+Windows' list of installed programs: the name and the version of each. The last two read which version SQL Server
+and Office have written down, because the list does not show it. When the engagement says
 `level: config`, ten more read one setting each (section 11). It changes nothing.
 Two things still happen because somebody logged in: Windows creates a profile folder for the account
 the first time, and the login and the commands can be written to the event logs.
@@ -15,6 +16,7 @@ the first time, and the login and the commands can be written to the event logs.
 diabetics or a union's member system. On a computer that one person uses, it is personal data. Sussus
 reads the list, compares it with its own table of programs, and keeps only those in the table, with their
 versions, and the number of the others. No other name is stored, shown or written to a log by Sussus.
+Windows answers with the names of SQL Server's instances as well, and Sussus drops them in the same way.
 Programs that somebody installed for one user alone are not in the list, and are not read. Tell those who
 answer for personal data in your organisation that the list is read (`docs/ssh-windows-programs.md`,
 section 8). The account needs no more rights for it than the steps below give.
@@ -286,7 +288,7 @@ systems use matches what Sussus runs. This is from the text of the rules, not fr
 
 | Rule | Its level | Matches |
 |---|---|---|
-| reads of versions and of the list of programs with `reg.exe` | low | eight of the twelve commands: all four that read the list, and four of the others |
+| reads of versions and of the list of programs with `reg.exe` | low | eight of the fourteen commands: all four that read the list, and four of the first eight |
 | commands that come through Windows' SSH server | medium | all of them |
 | `reg.exe` queries below `CurrentControlSet\Services` | medium | with `level: config`: four of the ten |
 
@@ -312,13 +314,13 @@ ssh:
 ```
 
 - Windows and Linux hosts can be in the same engagement. `sudo` adds nothing on Windows.
-- The list of programs is read at both levels, last in the login.
+- The list of programs is read at both levels, last in the login together with the versions of SQL Server and Office.
 - `level: config` holds for the whole `ssh` section. On a Windows host it reads ten named settings
   before the list of programs: whether the SMBv1 server is installed and on, whether Remote Desktop is on
   and asks for the login first, and whether somebody switched the protection of Windows' login process
   (LSA) off. No password and no whole registry key is read (`docs/ssh-windows-config.md`).
-- A schedule that was confirmed before Sussus could read the settings or the list of programs must be
-  confirmed again.
+- A schedule that was confirmed before Sussus could read the settings, the list of programs or the versions of
+  SQL Server and Office must be confirmed again.
 - Write the account's name in lower case. Windows does not tell the difference.
 - The name `administrator` is refused unless the entry says `allow_root_login: true`, as for `root`.
 

@@ -285,5 +285,5 @@ First run 2026-12-29: 455,219 records from NVD and 462,193 from the CVE List, 18
 known, and 5 minutes for the whole job. A first try had failed because one of NVD's files was away for a while. The
 script then looked at the other two sources alone and found nothing, so it now demands all three.
 
-What was looked at and is known stands in the script with its reason: WordPress, Dovecot 2.3 and one flaw of Metabase (doubtful), Exchange and
+What was looked at and is known stands in the script with its reason: WordPress and Dovecot 2.3 (doubtful), Exchange and
 Keycloak (unread). Anything else fails the job.

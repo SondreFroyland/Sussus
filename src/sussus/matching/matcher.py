@@ -51,6 +51,7 @@ from sussus.matching.rows import (
     has_fix,
     means_a_line,
     meant,
+    of_edition,
     own_edition,
     standing,
     states_both_ends,
@@ -268,6 +269,8 @@ def _rows(db: VulnDb, cpe: Cpe, nvd_decides: bool) -> list[tuple[str, Affected]]
     rows += [
         (cve, row) for cve, row in aliased if not row.source.startswith("adp:") or cve not in stated
     ]
+    if nvd_decides and product == "metabase":
+        rows = of_edition(rows, plain(cpe.version))
     return list(dict.fromkeys(rows))
 
 
@@ -703,6 +706,8 @@ def _clean_version(db: VulnDb, service: Service, matches: list[CveMatch]) -> str
         }
         later = []
         for version in found:
+            if own.product == "metabase" and version[:2] != detected[:2]:
+                continue  # the other edition's number for a release: 1.52.16 is before 0.55.13
             order = compare(version, detected) if version else None
             if order is not None and order >= least:
                 later.append(version)

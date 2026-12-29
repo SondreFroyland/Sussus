@@ -4,19 +4,22 @@ from Sussus (tests/fixtures/vulndb/servers/README.md), and the rules of rows.py 
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from sussus.discovery.cpe import parse_cpe23, service_cpes
 from sussus.discovery.models import Host, Service
+from sussus.findings.models import Finding
 from sussus.matching import matcher, rows
 from sussus.matching.matcher import findings_for_host, match_service
 from sussus.matching.rows import (
     has_fix,
     means_a_line,
     meant,
+    of_edition,
     own_edition,
     standing,
     states_both_ends,
@@ -226,9 +229,94 @@ class TestStanding:
         rows_ = [row(start_incl="5.0", end_excl="5.0.9"), row(start_incl="6.0")]
         assert standing(rows_, "6.3") == rows_
 
+    def test_before_the_first_of_a_major_version_is_no_fix_in_it(self) -> None:
+        """SABnzbd's CVE-2021-29488: "< 3.0.0" beside "< 3.2.1", and 3.0.2 has the flaw."""
+        rows_ = [row(end_excl="3.0.0"), row(end_excl="3.2.1")]
+        assert standing(rows_, "3.0.2") == rows_
+        rows_ = [row(end_incl="3.0.0"), row(end_excl="3.2.1")]  # that one is a release of it
+        assert standing(rows_, "3.0.2") == rows_[:1]
+        # Jira's CVE-2020-14172: 8.5 got its fix with 8.5.0, and 8.6 one later.
+        rows_ = [row(end_excl="8.5.0"), row(end_excl="8.8.1")]
+        assert standing(rows_, "8.5.3") == rows_[:1]
+
     def test_a_version_that_cannot_be_read_changes_nothing(self) -> None:
         rows_ = [row(end_excl="1.2.5"), row(end_excl="1.4")]
         assert standing(rows_, "1.2.9-custom") == rows_
+
+
+class TestMetabase:
+    """One release is 0.56.3 in the free edition and 1.56.3 in the paid one."""
+
+    ROWS = (  # CVE-2026-22805
+        cna("github", "metabase", "metabase", version=">= 0.57.0-beta, < 57.1"),
+        cna("github", "metabase", "metabase", version=">= 0.56.0-beta, < 56.3"),
+        cna("github", "metabase", "metabase", version="< 55.13"),
+    )
+
+    @pytest.fixture
+    def metabase(self, db: VulnDb) -> Callable[[str], list[Finding]]:
+        add(db, "CVE-2026-22805", *self.ROWS)
+
+        def found(version: str) -> list[Finding]:
+            cpe = f"cpe:2.3:a:metabase:metabase:{version}:*:*:*:*:*:*:*"
+            service = Service(port=3000, product="Metabase", version=version, cpe23=(cpe,))
+            return findings_for_host(db, Host(address="10.0.0.5", services=(service,)), NOW)
+
+        return found
+
+    @pytest.mark.parametrize("edition", ["0", "1"])
+    def test_its_short_versions_are_those_of_both(self, metabase: Any, edition: str) -> None:
+        for version, clean in (("54.9", "55.13"), ("56.2", "56.3"), ("57.0", "57.1")):
+            (finding,) = metabase(f"{edition}.{version}")
+            assert finding.matched.clean_version == f"{edition}.{clean}"
+        for version in ("55.13", "56.3", "57.1", "58.2"):
+            assert metabase(f"{edition}.{version}") == []
+
+    @pytest.mark.parametrize(
+        ("said", "free", "paid"),
+        [
+            ([("x.63.0", "x.63.5")], [("0.63.0", "0.63.5")], [("1.63.0", "1.63.5")]),
+            # The paid edition holds the free one (CVE-2026-92813). Not the other way round:
+            # CVE-2026-33725 is in the paid one only.
+            ([("0", "0.63.18")], [("0", "0.63.18")], [("0", "1.63.18")]),
+            ([("1.55.0", "1.55.22")], [], [("1.55.0", "1.55.22")]),
+            # CVE-2025-30371, and CVE-2026-103928, which got its fix in two different releases.
+            ([("", "0.53.8"), ("", "1.53.8")], [("", "0.53.8")], [("", "1.53.8")]),
+            (
+                [("0.61.0", "0.61.3.4"), ("1.61.0", "1.61.4")],
+                [("0.61.0", "0.61.3.4")],
+                [("1.61.0", "1.61.4")],
+            ),
+        ],
+    )
+    def test_a_record_names_one_edition_or_both(self, said: Any, free: Any, paid: Any) -> None:
+        rows_ = [
+            ("CVE-1", cna("m", "metabase", "metabase", start_incl=start, end_excl=end))
+            for start, end in said
+        ]
+        for version, expected in (("0.56.2", free), ("1.56.2", paid)):
+            read = [(r.start_incl, r.end_excl) for _, r in of_edition(rows_, version)]
+            assert read == expected
+
+    def test_what_nvd_says_and_an_unknown_edition_stay(self) -> None:
+        of_nvd = ("CVE-1", nvd("metabase", "metabase", end_excl="1.63.5"))
+        assert of_edition([of_nvd], "0.56.2") == [of_nvd]
+        short = ("CVE-1", cna("m", "metabase", "metabase", end_excl="57.1"))
+        assert of_edition([short], "55.1") == [short]
+
+    def test_the_advice_is_a_release_of_the_own_edition(self, db: VulnDb) -> None:
+        """1.52.16.4 is a higher number than 0.55.13, and an older release."""
+        name = "cpe:2.3:a:metabase:metabase:{}:*:*:*:{}:*:*:*"
+
+        def of(edition: str, **fields: Any) -> Affected:
+            return Affected("nvd", "metabase", "metabase", cpe=name.format("*", edition), **fields)
+
+        free, paid = of("-", end_incl="0.63.18"), of("enterprise", end_excl="1.52.16.4")
+        add(db, "CVE-2026-1001", free, paid)
+        cpes = (name.format("0.55.13", "community"),)
+        service = Service(port=3000, product="Metabase", version="0.55.13", cpe23=cpes)
+        (found,) = findings_for_host(db, Host(address="10.0.0.5", services=(service,)), NOW)
+        assert found.matched is not None and found.matched.clean_version == "> 0.63.18"
 
 
 class TestARangeInTwoRows:

@@ -45,7 +45,6 @@ VERSION = re.compile(r"\d+(?:\.\d+){0,4}(?:[a-z]\d*)?")
 # Looked at. The program (its first name), and why.
 KNOWN_DOUBTFUL = {
     ("wordpress", "wordpress"): "fixes go back to every old line, and NVD names the newest one",
-    ("metabase", "metabase"): "one record gives both editions' numbers, without a start",
     ("dovecot", "dovecot"): "2.3 is maintained by its vendor alone; the records name 2.4's fixes",
 }
 KNOWN_UNREAD = {

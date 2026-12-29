@@ -10,7 +10,7 @@ tests/cases/windows_programs/README.md).
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import replace
 
 from sussus.discovery.cpe import ANY, NA, Cpe
@@ -60,6 +60,57 @@ def meant(row: Affected) -> Affected:
             after = ".".join(map(str, (*numbers[:-1], numbers[-1] + 1)))
             return replace(row, end_incl="", end_excl=after)
     return row
+
+
+_EITHER = re.compile(r"v?(?:x\.|(?=[2-9][0-9]\.))")
+_FREE, _PAID = "0", "1"
+
+
+def of_edition(rows: Iterable[tuple[str, Affected]], version: str) -> list[tuple[str, Affected]]:
+    """The rows on Metabase, by CVE, that are about the edition of ``version``, with its
+    numbers. A release is 0.56.3 in the free edition and 1.56.3 in the paid one, and "x.56.3" or
+    "56.3" in a record is both. What only names 1.x is about the paid one (CVE-2026-33725). That
+    holds the free one too: 0.63.18 stands for 1.63.18, unless the record names both.
+
+    Compared as numbers "< 1.53.8" is every 0.x, and "< 55.13" every release (CVE-2025-30371,
+    CVE-2026-22805)."""
+    rows = [(cve, row if row.source == "nvd" else meant(row)) for cve, row in rows]
+    edition = version.partition(".")[0]
+    if edition not in (_FREE, _PAID):
+        return rows
+    paid = {(cve, row.source) for cve, row in rows if _edition(row) == _PAID}
+
+    def own(bound: str) -> str:
+        if either := _EITHER.match(bound):
+            return f"{edition}.{bound[either.end() :]}"
+        return edition + bound[1:] if bound.startswith(f"{_FREE}.") else bound
+
+    return [
+        (cve, row)
+        if row.source == "nvd"
+        else (
+            cve,
+            replace(
+                row,
+                version=own(row.version),
+                start_incl=own(row.start_incl),
+                start_excl=own(row.start_excl),
+                end_incl=own(row.end_incl),
+                end_excl=own(row.end_excl),
+            ),
+        )
+        for cve, row in rows
+        if row.source == "nvd"
+        or _edition(row) in ("", edition)
+        or (edition == _PAID and (cve, row.source) not in paid)
+    ]
+
+
+def _edition(row: Affected) -> str:
+    """Which edition's numbers a row on Metabase has; "" for neither or both."""
+    bound = row.version or row.end_excl or row.end_incl or row.start_incl or row.start_excl
+    first, dot, _ = bound.removeprefix("v").partition(".")
+    return first if dot and first in (_FREE, _PAID) else ""
 
 
 _FIELDS = {">": "start_excl", ">=": "start_incl", "<": "end_excl", "<=": "end_incl"}
@@ -151,7 +202,11 @@ def _closed(row: Affected, siblings: Sequence[Affected]) -> Affected:
 def _ends_in(
     rows: Sequence[Affected], line: tuple[int, ...], length: int
 ) -> list[tuple[str, bool]]:
-    """Where the affected rows stop that end in this line, written with as many numbers."""
+    """Where the affected rows stop that end in this line, written with as many numbers.
+
+    "Before 3.0.0" is where the older versions stop, and no fix in the 3.0 line: SABnzbd 3.0.2
+    has CVE-2021-29488, which lists "< 3.0.0" beside "< 3.2.1". "Before 8.5.0" can be one: Jira
+    8.5 got it from the start (CVE-2020-14172)."""
     return [
         _end(row)
         for row in rows
@@ -159,6 +214,7 @@ def _ends_in(
         and (numbers := release_numbers(_end(row)[0])) is not None
         and len(numbers) == length
         and _line(_end(row)[0]) == line
+        and (not row.end_excl or length < 3 or any(numbers[1:]))
     ]
 
 

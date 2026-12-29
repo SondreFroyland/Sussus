@@ -96,7 +96,11 @@ records from the CVE List, 389 had one.
 printed with `--all`. One exception: a risk you accepted before it was exploited is told once when it enters KEV, since
 that changes what you accepted. Accept it again after that, and it stays silent. The output says how many findings a
 decision holds back. A package has one finding, whatever is wrong with it, so a false positive on a package also holds
-back what is found in that package later.
+back what is found in that package later. The three findings on what a Windows host lacks (`windows-update-missing`,
+`windows-dotnet-missing`, `windows-openssh-outdated`) are different: a decision on one, also a false positive, holds
+until another of its flaws is exploited, or a scan reads another build or version. That makes a new finding. It tells
+the exploited flaw and what the decision had held back, and must be decided again
+([`ssh-windows.md`](ssh-windows.md), question 3).
 
 ## 4. How false news is kept out
 
@@ -121,10 +125,14 @@ A tool that calls every day must be right, or it is switched off.
   itself, so an update that came out on the day of the login or later is listed with "Windows may have installed the
   update since", also when the flaw is exploited. It counts in the host's mark as `possible`. A flaw that the scan
   itself had named is told as exploited the day it enters KEV, and so is an older update that the host lacked. The
-  day comes from the month of Microsoft's document and its patch day, the second Tuesday. What the login answered of
-  the network's guesses stays answered: neither the same scan nor a later one without a login brings a guess back. All
-  the updates a host lacks are one finding, whose id names the build and the exploited flaws. What was told is
-  remembered by host and check, so a new id tells nothing twice.
+  day is the patch day, the second Tuesday, of the month that the update belongs to. That is not always the month of
+  the document that names the flaw: Microsoft's fix can come later than the document, and a document can name a flaw
+  that an older update fixed. For an update beside the month's own, the data gives no day: when the host had that
+  month's own update, and was read in that month, Sussus takes the extra one to be from after the login. What the login
+  answered of the network's guesses stays answered: neither the same scan nor another one without a login brings a
+  guess back. The same goes for the flaws of an OpenSSH server for Windows, which only a login can tell. All the
+  updates a host lacks are one finding, whose id names the build and the exploited flaws. What was told is remembered
+  by host and check, so a new id tells nothing twice.
 - **A CVE that needs another component, or another edition.** NVD says so for some matches. Those are *listed*, never
   more. OpenSSH's CVE-2026-123158 entered KEV on 9 November and affects only systems like Alpine, but it matches the
   version on every Linux machine.
@@ -190,8 +198,9 @@ added first, and the weekly real-world check now looks for the next such move
 **A scheduled scan** ([`scheduled-scans.md`](scheduled-scans.md)) uses the same rule for news: a known finding whose CVE
 enters KEV is told, a package that gets a second, exploited CVE is told, and what `watch` has told is not told again.
 The schedule's own `min_severity` still holds for the rest. What a run holds back, because its login told less than an
-earlier one, is told in no form until a login can judge it ([`scheduled-scans.md`](scheduled-scans.md), section 3);
-`watch` does not tell it either. A run that died before its notice has told nothing. An exploited CVE that has no update yet is told by the daily
+earlier one, is in no notice of the schedule until a login can judge it ([`scheduled-scans.md`](scheduled-scans.md),
+section 3). `watch` does not bring back a guess that a login had answered either. It does tell what follows from the
+last login itself, such as support that has ended since. A run that died before its notice has told nothing. An exploited CVE that has no update yet is told by the daily
 comparison only, since it is no finding of a scan. So a schedule alone is not enough: let `db sync --watch` run as well.
 
 ## 6. Where it is shown
@@ -285,6 +294,7 @@ Given on 2026-12-27: every recommendation.
 3. **May a client's engagement be compared after its window has closed?** No. Nothing is sent to the client, but using
    their data after the assignment is a question for the agreement.
 4. **Should an accepted risk come back when it starts to be exploited?** Yes, once. False positives never.
+   (The three findings on what a Windows host lacks follow another answer: section 3.)
 5. **Should what is found after a scan count in the report's mark for the host?** Yes, with the date beside it.
 
 ## 13. What differs from the note as approved

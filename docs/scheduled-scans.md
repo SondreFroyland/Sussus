@@ -86,10 +86,13 @@ Commands:
   holds for a host that was away, and for `windows-openssh-outdated`, whose flaws a login tells. Its
   other findings are new when it comes back, as for every check without a login. Nothing is held
   back for a host where no login was due, such as an address that its name no longer leads to
-  (wherever it leads now): what the network says of it is news, told once. What is held back is told in no form,
+  (wherever it leads now): what the network says of it is news, told once. What is held back is in the notice in no form,
   also not as a known finding that is more urgent, and whatever `--min-severity` says. When a login can judge the
   finding again, what [`sussus watch`](new-cves.md) has told of it in the meantime is not told again, unless it is
   worse now. A run that died before its notice told nobody anything, so its findings do not count as told.
+  One thing the schedule does not know: a flaw that enters CISA's catalogue on a night without a login is
+  told as a guess from the network, although the build of the last login can have the fix. `sussus watch`
+  asks that login, and the next run that logs in answers the guess.
 - **What a schedule cannot do** (refused at `schedule add`):
   - web level `full` or `intrusive` on a target marked `production` (that needs
     `--confirm-production`, a human decision per run);

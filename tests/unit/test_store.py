@@ -444,6 +444,34 @@ class TestSchema7Components:
         assert EngagementStore(path).components("s") == []
 
 
+class TestSnapshot:
+    def test_reads_of_one_state(self, tmp_path: Path) -> None:
+        store = EngagementStore(tmp_path / "e.sqlite")
+        other = EngagementStore(tmp_path / "e.sqlite")
+        scan = store.create_scan(engagement_id="E", engagement_sha256="a", operator="o", engine="x")
+        with store.snapshot():
+            assert "n" not in store.scan_info(scan)
+            other.update_scan_info(scan, n=1)
+            with store.snapshot():  # nested: the same state, also after it
+                assert "n" not in store.scan_info(scan)
+            assert "n" not in store.scan_info(scan)
+        assert store.scan_info(scan)["n"] == 1
+        with pytest.raises(KeyError), store.snapshot():
+            raise KeyError("n")
+        store.update_scan_info(scan, n=2)
+        assert other.scan_info(scan)["n"] == 2
+
+    def test_inside_what_is_kept_whole(self, tmp_path: Path) -> None:
+        """What was written before the reads is kept."""
+        store = EngagementStore(tmp_path / "e.sqlite")
+        scan = store.create_scan(engagement_id="E", engagement_sha256="a", operator="o", engine="x")
+        with store.whole():
+            store.update_scan_info(scan, n=1)
+            with store.snapshot():
+                assert store.scan_info(scan)["n"] == 1
+        assert EngagementStore.read_only(tmp_path / "e.sqlite").scan_info(scan)["n"] == 1
+
+
 class TestSchema8Programs:
     def test_programs_are_kept_per_name_and_program(self, tmp_path: Path) -> None:
         store = EngagementStore(tmp_path / "e.sqlite")

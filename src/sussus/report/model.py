@@ -278,6 +278,19 @@ def build_report(
     """Gather the report for ``scan_id``. ``plugins`` maps plugin id to metadata
     (for translated text); ``engagement_file`` is used only for a scan that has
     no stored copy (made before schema 2)."""
+    with store.snapshot():
+        return _gather(store, scan_id, lang, plugins, now, engagement_file, diff)
+
+
+def _gather(
+    store: EngagementStore,
+    scan_id: str,
+    lang: Lang,
+    plugins: Mapping[str, PluginMeta],
+    now: datetime,
+    engagement_file: bytes | None,
+    diff: DiffResult | None,
+) -> ReportData:
     scan = store.get_scan(scan_id)
     if scan is None:
         raise KeyError(scan_id)

@@ -697,6 +697,19 @@ class EngagementStore:
         finally:
             self._in_whole = False
 
+    @contextlib.contextmanager
+    def snapshot(self) -> Iterator[None]:
+        """One state for all reads inside, whatever another process stores meanwhile: a host's
+        record and its findings are of the same matching. Nothing inside may write."""
+        if self._db.in_transaction:  # nested, or inside ``whole()``
+            yield
+            return
+        self._db.execute("BEGIN")
+        try:
+            yield
+        finally:
+            self._db.rollback()
+
     def _commit(self) -> None:
         if not self._in_whole:
             self._db.commit()

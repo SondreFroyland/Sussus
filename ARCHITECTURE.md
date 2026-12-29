@@ -4370,3 +4370,29 @@ Two of these were not in the report that started this. `/Startup/FirstUser` is a
 Level `active` with the browser was run with the new code only, on HedgeDoc (no empty note), and on Jellyfin and FreshRSS before their set-up (no user created, set-up not marked as done). n8n's page never got as far as `/rest/login` in the contained browser, with old or new rules, so there the browser is covered by the test page only. CodiMD was read, not run: its route table and titles match HedgeDoc's. Not run: TeamCity.
 
 The container runs were made before this list was joined with the other branch's (2026-12-28); the unit tests of both and the two end-to-end tests pass on the joined rules. The lab job passed before that (c6e8991: 30 passed, 4 skipped), but no lab host is one of these programs.
+
+### Windows hosts over SSH: a synthetic lab host and a weekly check (2026-12-26)
+
+**Why.** Phase W3 of `docs/ssh-windows.md`. Docker on Linux cannot run Windows, so the lab could not show the path from login to report, and nothing showed what a change in Microsoft's data, its update agent or GitHub's Windows does to Sussus.
+
+**Decided.**
+
+- **Lab host .188 is SYNTHETIC**: an asyncssh server that names itself `OpenSSH_for_Windows_9.5` and answers the eight commands from the recorded Server 2022 (`lab/sshauth/winssh`). It writes the same two logs as the other login targets, so the lab's tests of the SSH stage read them all in one way. What it cannot show is Windows itself: that is the weekly check's part.
+- **The state "behind" is typed in, the rest is recorded.** `make_answers.py` replaces the build and the update packages' names in the recording, refuses when one is not there, and a unit test keeps the committed file equal to its output.
+- **The weekly check is two jobs in `realworld.yml`**, on GitHub's Windows Server 2022 and 2025. The account is set up by the guide's own PowerShell blocks. Microsoft's update agent is asked the same question as Sussus: is a security update missing for Windows, or for .NET Framework?
+- **The job fails both ways**: on an update Sussus missed although the database has it, and on one that only Sussus sees. An update the data does not know is shown and passes, as in the Linux jobs.
+- **Old container images are the positive control.** GitHub's machines are updated every week, so without the images a rule that never finds anything would pass most weeks. They are read without a login, and Microsoft's agent answers from its offline catalogue.
+
+**Checked.** The lab tests of the SSH stage (seven) and of the Windows checks ran against a scratch lab in a cloud session. The comparison was tried on the agent's answers for the four images from the same day, against the whole of Microsoft's data: both said that Windows and .NET Framework lack an update, for all four.
+
+**Reviewed**, two reviewers and a verifier each; no fault in Sussus itself. Fixed in the weekly check:
+
+- It would have failed every week on Windows Server 2022. The account step adds the OpenSSH server at its first version, and Microsoft's agent then offers the month's update again. The agent is asked first now.
+- A step of the guide that failed through a program's exit status or through the guide's own warning passed. Both fail the job now, and `windows_account_check.ps1` reads what the guide says to look at: a key logs in just as well without the four rights of step 5.
+- A missed .NET Framework update passed when the installed one is not in Microsoft's data (a month without a security fix). The version is now read from the package's name.
+- A failed comparison of the machine skipped the older images.
+
+Fixed in the lab:
+
+- **.188 did not log everything it refuses.** asyncssh turns down SFTP, port forwards and a wrong signature before the server's own code sees them, and a terminal without a name looked like none. Sussus could have opened SFTP or tried two logins on a Windows host, and the lab test would have passed. All of them are logged now, as sshd does on the other targets.
+- The lab test counts the missing CVEs (62) instead of asking for more than none and uses CISA's own dates. The lab's start puts the host back to "behind", in case the last run was killed.

@@ -385,8 +385,14 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   hotpatched one.
   `sussus watch` judges the updates too (`matching/stored.py`): one that came out after the login is only listed
   (`Doubt.LATER_UPDATE`), and what was told goes by `thing` in `watch/steps.py`, because the ids change with KEV.
-  Next: W3 (lab host .188, weekly check). Facts: `docs/data-sources.md`, "MSRC (Windows updates)",
-  "Windows over SSH" and "Windows editions and channel releases".
+  Phase W3 (decision log "a synthetic lab host and a weekly check"): lab host .188, SYNTHETIC
+  (`lab/sshauth/winssh/`, states `behind` and `updated`; its answers are keyed by the exact command
+  texts, so rerun `make_answers.py` after changing one), and the job `windows` in `realworld.yml`
+  (`lab/realworld/windows_*`): the guide's own blocks, a scan, Microsoft's update agent, and older
+  container images as the positive control.
+  Next: W4 (level `config` for Windows), which needs its own note first. Facts:
+  `docs/data-sources.md`, "MSRC (Windows updates)", "Windows over SSH" and "Windows editions and
+  channel releases".
 - Web products, P1 (2026-12-26, branch `claude/blissful-sagan-gnr6uj`, PR #42; design
   `docs/web-products.md`, approved): `web-product` (57 checks) names the program behind a web
   port from `/` and its icon. Library `recognition/library.jsonl`, made by

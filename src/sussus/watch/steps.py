@@ -185,6 +185,19 @@ class Item:
     doubt: Doubt | None = None
 
 
+def versions_read(
+    host: str, components: Iterable[ComponentSeen]
+) -> dict[tuple[str, int | None, str, str], set[str]]:
+    """The versions that the checks read on a host, by place, program and name ("" by
+    address)."""
+    versions: dict[tuple[str, int | None, str, str], set[str]] = {}
+    for c in components:
+        if c.host == host and c.version:
+            for site in c.sites or ("",):
+                versions.setdefault((c.proto, c.port, c.product, site), set()).add(c.version)
+    return versions
+
+
 @dataclass(slots=True)
 class HostFacts:
     """What a scan saw of one host that decides how sure a match on it is."""
@@ -194,7 +207,7 @@ class HostFacts:
     match: HostMatch | None = None
     os_ended: bool = False  # its distribution no longer publishes fixes
     windows_ended: date | None = None  # the day its Windows got its last ordinary updates
-    # The versions its checks read, by place, program and name ("" by address).
+    # ``versions_read``.
     versions: dict[tuple[str, int | None, str, str], set[str]] = field(default_factory=dict)
     # ``listed_versions``, by finding id.
     listed: Mapping[str, set[str]] = field(default_factory=dict)
@@ -213,11 +226,6 @@ class HostFacts:
             if f.host == host.address and f.plugin_id == WINDOWS_EOL_PLUGIN_ID
             if (found := _ENDED.search(f.description))
         ]
-        versions: dict[tuple[str, int | None, str, str], set[str]] = {}
-        for c in components:
-            if c.host == host.address and c.version:
-                for site in c.sites or ("",):
-                    versions.setdefault((c.proto, c.port, c.product, site), set()).add(c.version)
         return cls(
             services={(s.proto, s.port): s for s in host.services},
             login=derived.logins.get(host.address),
@@ -226,7 +234,7 @@ class HostFacts:
                 f.host == host.address and f.plugin_id == OS_EOL_PLUGIN_ID for f in derived.findings
             ),
             windows_ended=max((one for one in ended if one is not None), default=None),
-            versions=versions,
+            versions=versions_read(host.address, components),
             listed=listed or {},
         )
 

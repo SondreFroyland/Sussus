@@ -91,11 +91,7 @@ class Line:
         return any(one.in_kev_since is not None for one in self.told)
 
     def fix_text(self, lang: Lang = "en") -> str:
-        key, value = self.fix
-        # Two answers (Visual Studio 2026), or a build and the service pack that it needs.
-        first, _, other = value.partition(" or ")
-        two = key in ("either", "service_pack")
-        text = t(lang, f"fix_{key}", value=first if two else value, other=other)
+        text = fix_text(lang, self.fix)
         if not self.no_version:
             return text
         return t(lang, "prog_no_version", version=text, n=self.no_version)
@@ -124,7 +120,7 @@ def lines(found: Iterable[Found]) -> list[Line]:
         )
         first = max(group, key=lambda one: one.step)
         # A flaw whose sources name no version has no advice: the others' is the line's.
-        named = [one for one in group if _fix(one.finding) != _NOT_NAMED]
+        named = [one for one in group if fix_of(one.finding) != _NOT_NAMED]
         advice = max(named or group, key=lambda one: one.step)
         out.append(
             Line(
@@ -132,7 +128,7 @@ def lines(found: Iterable[Found]) -> list[Line]:
                 name=_name(first.finding),
                 places=tuple(dict.fromkeys(_place(one.finding) for one in group)),
                 told=tuple(ordered),
-                fix=_fix(advice.finding),
+                fix=fix_of(advice.finding),
                 read=min(one.read for one in group),
                 ids=tuple(one.finding.id for one in group),
                 program=_program(first.finding),
@@ -190,7 +186,18 @@ def _place(f: Finding) -> str:
 _NOT_NAMED = ("not_named", "")
 
 
-def _fix(f: Finding) -> tuple[str, str]:
+def fix_text(lang: Lang, fix: tuple[str, str]) -> str:
+    """What ``fix_of`` says, in words."""
+    key, value = fix
+    # Two answers (Visual Studio 2026), or a build and the service pack that it needs.
+    first, _, other = value.partition(" or ")
+    two = key in ("either", "service_pack")
+    return t(lang, f"fix_{key}", value=first if two else value, other=other)
+
+
+def fix_of(f: Finding) -> tuple[str, str]:
+    """What a finding asks for: a text's key in ``report/i18n.py`` (``fix_...``), and its
+    value."""
     if f.matched is not None:
         clean = f.matched.clean_version
         if clean.startswith("> "):

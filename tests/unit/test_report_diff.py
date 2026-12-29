@@ -586,24 +586,40 @@ class TestCoverageRules:
             entry = gone(old, snapshot("new", hosts=hosts, runs=runs, info=new))
             assert (entry.reason, entry.detail) == (reason, detail)
 
-    def test_microsofts_data_decides_about_an_openssh_server(self) -> None:
-        def scan(name: str, source: str, day: str, *found: Finding) -> ScanSnapshot:
+    def test_an_openssh_server_is_judged_by_its_own_version(self) -> None:
+        """Microsoft's data only names its flaws: without it an old server is found too."""
+
+        def scan(name: str, synced: str, *found: Finding) -> ScanSnapshot:
+            source, _, day = synced.partition(" ")
             state = {"source": source, "last_success": f"{day}T00:00:00+00:00"}
             info = {"checks_enabled": True, "ports": "top-1000", "vulndb": [state]}
             return snapshot(name, findings=list(found), hosts=[host(22)], runs=runs, info=info)
 
         check = "windows-openssh-outdated"
         f, runs = finding(check, port=22), [run(check, port=22)]
-        old = scan("old", "msrc", "2026-12-20", f)
-        for source, day, reason in (
-            ("msrc", "2026-12-21", "check_ran"),
-            ("msrc", "2026-12-01", "no_database"),
-            ("nvd", "2026-12-21", "no_database"),
-        ):
-            now = scan("new", source, day)
-            assert gone(old, now).reason == reason
-            # Looking back, an earlier scan's data is always older: no reason to doubt it.
-            assert shown_gone(f, old, now)
+        for before in ("msrc 2026-12-20", "nvd 2026-12-20"):
+            old = scan("old", before, f)
+            for after in ("msrc 2026-12-21", "msrc 2026-12-01", "nvd 2026-12-21"):
+                now = scan("new", after)
+                entry = gone(old, now)
+                assert (entry.change, entry.reason) == (Change.CLOSED, "check_ran")
+                assert shown_gone(f, old, now)
+
+    def test_looking_back_the_age_of_the_data_says_nothing(self) -> None:
+        """An earlier scan's data is always older than the scan's that asks."""
+
+        def scan(name: str, day: str, *found: Finding) -> ScanSnapshot:
+            state = {"source": "debian", "last_success": f"{day}T00:00:00+00:00"}
+            info = {"checks_enabled": True, "ports": "top-1000", "vulndb": [state]}
+            record = ssh_record() | {"matching": {"release": "debian:12", "data": True}}
+            return snapshot(
+                name, findings=list(found), hosts=[host(22)], ssh_hosts={HOST: record}, info=info
+            )
+
+        f = finding("ssh-package-update", port=None, via="ssh:dpkg")
+        now, earlier = scan("new", "2026-12-20", f), scan("old", "2026-12-01")
+        assert shown_gone(f, now, earlier)
+        assert gone(now, earlier).reason == "no_database"  # the other way round it does
 
     def test_a_component_is_judged_by_the_database_its_check_had(self) -> None:
         """An interrupted scan without a database, then ``db sync`` and a resume."""

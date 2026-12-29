@@ -117,11 +117,11 @@ P. ``f.sites`` is set: a weakness of a recognised web program at the address or 
    - version matching and end-of-life, also of a component or of Windows, rest on
      the local database: a source they need that the newer scan's database lacked,
      or had from an earlier sync than the older scan -> not re-tested
-     [``no_database``]. End of life needs ``eol``, a Windows KEV guess ``kev``, an
-     outdated OpenSSH server for Windows ``msrc``, and both CVE findings every CVE
-     source (``nvd``, ``cvelist``, ``osv``) the older scan had. The sources are those
-     of ``scan_info["vulndb"]``, read when the scan ended, and for a component
-     ``scan_info["component_sources"]``, read when it (and each resume of it) began;
+     [``no_database``]. End of life needs ``eol``, a Windows KEV guess ``kev``, and
+     both CVE findings every CVE source (``nvd``, ``cvelist``, ``osv``) the older
+     scan had. The sources are those of ``scan_info["vulndb"]``, read when the scan
+     ended, and for a component ``scan_info["component_sources"]``, read when it
+     (and each resume of it) began;
    - version matching and end-of-life on a component (``via`` set) only looked
      when the newer scan read a version of the same product (``f.component``) on
      that service, whichever check read it (``ScanSnapshot.components``). With two
@@ -203,7 +203,8 @@ S2. The command the finding rests on (``f.via`` minus ``ssh:``: ``dpkg``,
 S3. Matching did not run on the host (no vulnerability database), or, for
     package and reboot findings, the database had no advisories for the
     host's release, or older ones than the older scan had -> not re-tested
-    [``no_database``].
+    [``no_database``]. The same for an end of life without ``eol``, or with an
+    older copy of it.
 S4. A kernel finding (a kernel source package, or ``kernel-reboot-pending``)
     and the newer scan found no installed package for the running kernel
     -> not re-tested [``kernel_not_matched``].
@@ -953,8 +954,6 @@ def _missing_source(f: Finding, old: ScanSnapshot, new: ScanSnapshot) -> str | N
         needed = {s for s in _CVE_SOURCES if s in had}
         if f.plugin_id != MATCH_PLUGIN_ID:
             needed |= {"kev"}
-    elif f.plugin_id == OPENSSH_PLUGIN_ID:
-        needed = {"msrc"}
     elif f.plugin_id == UPSTREAM_PLUGIN_ID:
         needed, advisories = set(), {"redhat"}
     elif f.plugin_id in (PACKAGE_PLUGIN_ID, NO_UPDATE_PLUGIN_ID, REBOOT_PLUGIN_ID):

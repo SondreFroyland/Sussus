@@ -4114,7 +4114,7 @@ Checked with random nights and random `watch` runs on the old and the new code: 
 **Merged with "No answer is not nothing found"** (2026-12-29; the entries below). Both sides had new rules for `diff`. Where they met:
 
 - **A guess that a direct test confirmed** is "not re-tested" with `found_directly`, as `main` has it. This entry had closed it as `replaced`.
-- **A database that lacks a source, or has an older copy of it,** closes nothing. For `windows-openssh-outdated` the source is `msrc`. The findings about missing updates keep their own rule, which goes by Microsoft's month. The rule is left out where a scheduled run looks back (`shown_gone`): the data of an earlier scan is always older.
+- **A database that lacks a source, or has an older copy of it,** closes nothing that rests on it. `windows-openssh-outdated` rests on none: the server's own version makes the finding, and Microsoft's data only names its flaws. (The merge first said `msrc` there, so a server that had been updated was "not re-tested". Three readers of the merge found it.) The findings about missing updates keep their own rule, which goes by Microsoft's month. The rule is left out where a scheduled run looks back (`shown_gone`): the data of an earlier scan is always older.
 - **A certificate finding for another name** has the id of the old one. The schedule's notice compares findings by id, so it would have left the new one out (`says_again`).
 
 Left as they are: a flaw that enters KEV on a night without a login is told from the network although the last login's build has the fix (`docs/scheduled-scans.md`), and a database that has lost one of Microsoft's months can tell a flaw of the OpenSSH server once more.

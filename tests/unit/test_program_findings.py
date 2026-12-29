@@ -238,8 +238,15 @@ def test_a_fix_in_a_later_line_only_is_said(tmp_path: Path) -> None:
     assert one.remediation == f"{move} Until then, limit who and what can reach the program."
     assert two.remediation.startswith(f"{move} Look for the vendor's advice")
     flaws.append(flaw("openvpn:openvpn", end_excl=lines["2.6"]))
-    with made(tmp_path / "old.sqlite", *flaws, eol="openvpn") as db:
-        old = only(match(db, [("OpenVPN 2.6.8-I001 amd64", "2.6.801")]))
+    with made(tmp_path / "old.sqlite", *flaws, kev=(0,), eol="openvpn") as db:
+        matched = match(db, [("OpenVPN 2.6.8-I001 amd64", "2.6.801")])
+        old = only(matched)
+    # What the list of actions says of the flaws that the update leaves.
+    assert matched.record["judged"][0]["advice"]["then"] == {
+        "version": lines["2.7"],
+        "without": 1,
+        "exploited": 1,
+    }
     assert old.remediation.startswith(
         f"Update OpenVPN to {lines['2.6']}. It is the newest release of OpenVPN 2.6, and 2 known"
         f" flaws are left in it. OpenVPN {lines['2.7']} does not have 1 of them."
@@ -317,6 +324,18 @@ def test_a_line_out_of_support_is_a_finding_of_its_own(db: VulnDb) -> None:
     assert "since 2026-11-12" in finding.description
     assert finding.remediation.startswith("Upgrade to PostgreSQL 15 or later")
     assert finding.cve == () and finding.changed == ""
+
+
+def test_java_8_is_named_once(tmp_path: Path) -> None:
+    """Not "Java 8 8 Update 202": its versions begin with the 8."""
+    with made(
+        tmp_path / "v.sqlite", flaw("oracle:jdk", end_excl="8.0.491"), eol="oracle-jdk"
+    ) as db:
+        matched = match(db, [("Java 8 Update 202 (64-bit)", "8.0.2020.8")])
+    fix, ended = only(matched), only(matched, EOL_PLUGIN_ID)
+    assert fix.title == "Java 8 Update 202: 1 known flaw (update to 8 Update 491)"
+    assert ended.title == "Java 8 Update 202 is out of support"
+    assert ended.remediation == "Upgrade to Java 21 or later, or remove the program."
 
 
 def test_where_the_vendor_sells_longer_support_the_end_is_only_possible(db: VulnDb) -> None:
@@ -652,6 +671,13 @@ def test_the_parts_of_dotnet_are_named_when_they_differ(db: VulnDb) -> None:
     assert same.title.startswith(".NET 8.0.20: ")
     apart = only(match(db, [(runtime.format("8.0.34"), "64.136.1"), (web.format("8.0.20"), "1")]))
     assert apart.title.startswith(".NET 8.0.20 (ASP.NET Core) and 8.0.34 (.NET Runtime): ")
+    # What the list of actions tells who has a program that needs this line.
+    for old, last in (("8.0.20", "8.0.34"), ("8.0.34", "")):
+        (judged,) = match(db, [(runtime.format(old), "64.80.1")]).record["judged"]
+        assert judged["last_of_line"] == last
+        assert judged["last_of_line_exploited"] == 0 and (not last or judged["exploited"] == 1)
+    (judged,) = match(db, [(runtime.format("10.0.4"), "80.16.1")]).record["judged"]
+    assert judged["last_of_line"] == ""  # still supported
     # A flaw of the part that is up to date is not one of the other part's.
     assert set(apart.cve) < set(same.cve)
     assert "CVE-2025-55315" in apart.cve  # ASP.NET Core's
@@ -679,8 +705,11 @@ def test_the_kind_of_processor_that_is_behind_is_named(db: VulnDb) -> None:
 def test_the_kind_that_is_up_to_date_is_not_called_old(db: VulnDb) -> None:
     runtime = "Microsoft .NET Runtime - {} ({})"
     newest, old = runtime.format("10.0.16", "x64"), runtime.format("10.0.4", "x86")
-    finding = only(match(db, [(newest, "80.64.1")], [(old, "80.16.1")]))
-    assert "Here the one for x86 is old" in finding.remediation
+    matched = match(db, [(newest, "80.64.1")], [(old, "80.16.1")])
+    assert "Here the one for x86 is old" in only(matched).remediation
+    assert matched.record["judged"][0]["old_processors"] == ["x86"]
+    (same,) = match(db, [(newest.replace("10.0.16", "10.0.4"), "1")], [(old, "1")]).record["judged"]
+    assert same["old_processors"] == []
     web = "Microsoft ASP.NET Core Runtime - 10.0.4 (x64)"
     both = only(match(db, [(newest, "80.64.1"), (web, "10.0.4.1")], [(old, "80.16.1")]))
     assert "Here the ones for x64 and x86 are old" in both.remediation

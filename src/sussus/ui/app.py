@@ -70,7 +70,14 @@ from sussus.schedule import model as schedule_model
 from sussus.schedule import notice as schedule_notice
 from sussus.scope.addresses import classify_network
 from sussus.scope.targets import HostnameTarget
-from sussus.service.report import FORMATS, ReportError, report_stem, write_reports
+from sussus.service.report import (
+    ACTIONS_SUFFIX,
+    FORMATS,
+    ReportError,
+    report_name,
+    report_stem,
+    write_reports,
+)
 from sussus.service.scan import (
     KeyRequest,
     OfferedKey,
@@ -1481,7 +1488,11 @@ class UiApp:
                 t=t,
                 engagement_id=engagement_id,
                 scan_id=group["scan_id"],
-                downloads=[f for f in (stem + ".json", stem + ".csv") if f in siblings],
+                downloads=[
+                    (fmt, name)
+                    for fmt in ("json", "csv", "actions")
+                    if (name := report_name(stem, fmt)) in siblings
+                ],
             )
             .encode("utf-8")
         )
@@ -1669,6 +1680,8 @@ def _report_groups(engagement_id: str, files: list[str]) -> list[dict[str, Any]]
     groups: dict[str, dict[str, Any]] = {}
     for name in files:
         stem, _, suffix = name.rpartition(".")
+        if name.endswith(ACTIONS_SUFFIX):
+            stem, suffix = name.removesuffix(ACTIONS_SUFFIX), "actions"
         entry = groups.setdefault(stem, {**_report_group(engagement_id, stem), "files": {}})
         entry["files"][suffix] = name
     return sorted(groups.values(), key=lambda g: g["stem"])

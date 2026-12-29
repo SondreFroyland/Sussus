@@ -804,6 +804,30 @@ def same_product(one: Cpe, other: Cpe) -> bool:
     return named == own or named in _SIBLINGS.get(own, ())
 
 
+def _families() -> dict[tuple[str, str], str]:
+    """Every name in the tables above -> the first, in the alphabet, of all that the same
+    product goes by. The tables are not symmetric: one name can list another that lists none."""
+    first: dict[tuple[str, str], tuple[str, str]] = {}
+    groups: list[set[tuple[str, str]]] = []
+    for name, others in _SIBLINGS.items():
+        group = {name, *others}
+        apart = [g for g in groups if g.isdisjoint(group)]
+        groups = [*apart, group.union(*(g for g in groups if not g.isdisjoint(group)))]
+    for group in groups:
+        first |= dict.fromkeys(group, min(group))
+    return {name: ":".join(one) for name, one in first.items()}
+
+
+_FAMILY: Final[Mapping[tuple[str, str], str]] = MappingProxyType(_families())
+
+
+def product_family(product: str) -> str:
+    """One name for all that a product goes by ("f5:nginx" for "igor_sysoev:nginx" too), as
+    ``same_product`` holds them for the same. ``product`` itself when the tables have it not."""
+    vendor, _, name = product.partition(":")
+    return _FAMILY.get((vendor, name), product)
+
+
 def service_cpes(nmap_cpes: Sequence[str], product: str, version: str) -> tuple[str, ...]:
     """CPE 2.3 formatted strings (applications only) for one detected service.
 

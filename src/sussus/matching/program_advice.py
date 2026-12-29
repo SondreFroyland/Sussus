@@ -100,6 +100,10 @@ class Advisor:
         gone = (own.affected | own.possible) - self._score(best).not_ruled_out
         return (best.version, gone) if gone else None
 
+    def may_have(self, release: Installed, flaws: frozenset[str]) -> frozenset[str]:
+        """Those of the flaws that the data does not say that a release is without."""
+        return flaws & self._score(release).not_ruled_out
+
     def advise(self, installed: Installed) -> Advice | None:
         """None when no later release is known that would help."""
         if self.is_newest(installed):

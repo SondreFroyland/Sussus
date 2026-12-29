@@ -7,6 +7,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
+from sussus.discovery.models import Host
 from sussus.findings.models import Finding
 from sussus.matching.program_findings import MAX_WORST, program_of
 from sussus.matching.windows_gaps import openssh_untold, settings_gaps, windows_gaps
@@ -139,10 +140,8 @@ def update_lines(lang: Lang, record: dict[str, Any], report: ReportData) -> list
         else:
             reason = label(lang, "win_reason", str(dotnet.get("reason") or "not_judged"))
             say("win_dotnet_not_checked", True, reason=reason)
-    if any(
-        item.finding.plugin_id == OPENSSH_PLUGIN_ID and item.finding.host == record.get("host")
-        for item in report.all_findings()
-    ):
+    told = report.found_on(str(record.get("host")))
+    if any(item.finding.plugin_id == OPENSSH_PLUGIN_ID for item in told):
         say("win_openssh_outdated", True)
     return lines
 
@@ -176,7 +175,9 @@ def settings_lines(lang: Lang, record: dict[str, Any], report: ReportData) -> li
     settings = settings_of(record)
     if settings is None:
         return []
-    findings = [item.finding for item in report.all_findings()]
+    host = str(record.get("host"))
+    findings = [item.finding for item in report.found_on(host)]
+    runs = report.runs_on(host)
     lines = []
     for plugin_id, judged in judge(settings).items():
         name, weak = _SETTINGS[plugin_id], judged.verdict == "weak"
@@ -184,7 +185,7 @@ def settings_lines(lang: Lang, record: dict[str, Any], report: ReportData) -> li
             text = _not_told(lang, name, settings, judged.not_read)
         else:
             text = t(lang, f"wset_{name}_{judged.why or judged.verdict}")
-        if weak and network_answer(plugin_id, record, findings, report.check_runs) == "refused":
+        if weak and network_answer(plugin_id, record, findings, runs) == "refused":
             text = f"{text} {t(lang, f'wset_{name}_refused')}"
         lines.append({"text": text, "flag": judged.gap or weak})
     return lines
@@ -240,23 +241,26 @@ def open_windows_hosts(report: ReportData) -> list[str]:
     records = {str(r.get("host")): r for r in report.ssh_hosts}
     later = {*SETTINGS, *PROGRAM_COMMANDS}
     named = {g.host for g in report.ssh_gaps if g.reason.partition(":")[0] not in later}
-    findings = [item.finding for item in report.all_findings()]
+
+    def gaps(host: Host) -> set[str]:
+        findings = [item.finding for item in report.found_on(host.address)]
+        return set(windows_gaps(host, records.get(host.address), findings))
+
     return [
         host.address
         for host in report.hosts
-        if host.address not in named
-        and {UPDATE_PLUGIN_ID, DOTNET_PLUGIN_ID}
-        & set(windows_gaps(host, records.get(host.address), findings))
+        if host.address not in named and {UPDATE_PLUGIN_ID, DOTNET_PLUGIN_ID} & gaps(host)
     ]
 
 
-def openssh_gaps(report: ReportData) -> dict[str, str]:
-    """The OpenSSH servers for Windows whose updates are not known, by the reason."""
+def openssh_gaps(report: ReportData) -> dict[str, list[tuple[str, str]]]:
+    """The OpenSSH servers for Windows whose updates are not known, by the reason: each with
+    its host."""
     records = {str(r.get("host")): r for r in report.ssh_hosts}
-    findings = [item.finding for item in report.all_findings()]
-    found: dict[str, list[str]] = {}
+    found: dict[str, list[tuple[str, str]]] = {}
     for host in report.hosts:
         address = f"[{host.address}]" if ":" in host.address else host.address
+        findings = [item.finding for item in report.found_on(host.address)]
         for port, why in openssh_untold(host, records.get(host.address), findings).items():
-            found.setdefault(why, []).append(f"{address}:{port}")
-    return {why: ", ".join(servers) for why, servers in found.items()}
+            found.setdefault(why, []).append((host.address, f"{address}:{port}"))
+    return found

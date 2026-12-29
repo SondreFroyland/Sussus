@@ -490,6 +490,15 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
 - Ports (2026-12-28): the default profile scans `top-1000+checks`, the ports of the checks included (31 were missing,
   Redis and MongoDB among them). `diff` goes by the numbers a scan stored (`port_numbers`), and a resume with other
   checks is refused (`check_ports`). Weekly job `names` (`lab/realworld/names.py`) looks for programs NVD has renamed.
+- List of what to do (2026-12-29; note `docs/report-action-list.md`, built as recommended, its four questions not answered):
+  `report/actions.py` sorts every open finding into one action, a question or "asks for nothing"; the section "What to do",
+  JSON `action_list`, CSV column `action` and the file `-actions.csv`. A new check needs nothing, but a new kind of
+  finding that is not a check gets its subject in `_SUBJECTS`, and a new reason in `diff` goes in `FIXED` or `_NOT_FIXED`
+  (tests fail until then). Hosts in lists are sorted by `gaps.by_address`. New in the login's `matching` record:
+  `named_sources`, and `last_of_line`, `old_processors`, `advice.then` for programs. The weekly check runs the printed
+  apt command, restarts and scans again (`lab/realworld/update_check.py`). What goes through findings for each host uses
+  `ReportData.found_on` and `runs_on`. "Done" is said only when nothing exploited can be left (`_Earlier.past`): a new
+  rule there needs a random comparison with the code before it. Reviewed adversarially in three rounds (67 findings).
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: github.com/SondreFroyland/Sussus (`origin`), **public** (MIT licence since 2026-12-10), so nothing about
   the owner's network goes in the repository (runner risks: `docs/self-hosted-runner.md`, section 0). CI: workflow `ci.yml` with job `quality` (ruff,

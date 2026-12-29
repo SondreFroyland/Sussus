@@ -523,6 +523,13 @@ class _Installation:
             "not_settled_exploited": [cve for cve in j.not_settled if cve in j.exploited],
             "outdated": self.outdated,
             "only_support": self._only_support,
+            # The last release of a .NET line that has ended, how many of the exploited flaws it
+            # may have too, and the kinds of processor that another one is newer for: than the
+            # advice, and than that last release.
+            "last_of_line": self._last_of_line,
+            "last_of_line_exploited": self._left_in_the_last,
+            "last_of_line_processors": self._older_than(self._last_of_line),
+            "old_processors": [] if advice is None else self._old_processors(advice),
             "ports": {
                 str(port): {"version": self.program.show(version), "listed": same}
                 for port, (version, same) in self.ports.items()
@@ -536,6 +543,13 @@ class _Installation:
                 "later_than": advice.later_than,
                 "left": len(advice.left),
                 "exploited": len(self._gone_in(advice)),
+                "then": None
+                if (then := self._after(advice)) is None
+                else {
+                    "version": self.program.show(then[0]),
+                    "without": len(then[1]),
+                    "exploited": len(then[1].intersection(j.in_use)),
+                },
             },
             "later": None
             if later is None
@@ -574,6 +588,33 @@ class _Installation:
         if advice.later_than:
             return frozenset()
         return frozenset(self.judged.in_use) - advice.left - advice.maybe
+
+    def _after(self, advice: Advice) -> tuple[str, frozenset[str]] | None:
+        """A release on a later line than the advised one, and which of the flaws that are left
+        in that one it does not have."""
+        if advice.later_than or not advice.left:
+            return None
+        release, used = at(self.program, advice.version), frozenset(self.judged.in_use)
+        later = self.data.advisor(self.program).fixed_later(release, used)
+        gone = frozenset(later[1]) & advice.left if later is not None else frozenset()
+        return (later[0], gone) if later is not None and gone else None
+
+    @property
+    def _last_of_line(self) -> str:
+        """The last release of a .NET line that has ended, when an older one is installed: the
+        lines are installed beside each other, and a program made for one may not run on the
+        next."""
+        last = self.known.latest(self.lowest.line)
+        if self.program.key != "dotnet" or self.support != "ended" or not last:
+            return ""
+        return last if compare(last, self.lowest.version) == 1 else ""
+
+    @property
+    def _left_in_the_last(self) -> int:
+        if not (last := self._last_of_line):
+            return 0
+        used = frozenset(self.judged.in_use)
+        return len(self.data.advisor(self.program).may_have(at(self.program, last), used))
 
     # The findings.
 
@@ -947,9 +988,10 @@ class _Installation:
                 f" It is the newest release{of or ' that Sussus knows'}, and {left}"
                 f" {'is' if len(advice.left) == 1 else 'are'} left in it."
             )
-            if later and (gone := later[1] & advice.left):
+            if (after := self._after(advice)) is not None:
+                version, gone = after
                 some = "them" if gone == advice.left else f"{len(gone)} of them"
-                text += f" {name} {self.program.show(later[0])} does not have {some}."
+                text += f" {name} {self.program.show(version)} does not have {some}."
         if self.support != "ended" and self._sources_only and not advice.later_than:
             text += (
                 f" {name} {self.lowest.line} still gets fixes, but no more installers for Windows."
@@ -971,15 +1013,20 @@ class _Installation:
 
     def _processors(self, advice: Advice) -> str:
         """Which kinds of processor to update for, when the host has another version for one."""
-        versions = dict(self.lowest.processors)
-        same = len(set(versions.values())) < 2 and not self.lowest.processor
-        if advice.later_than or same:
-            return ""
-        old = [kind for kind, v in versions.items() if compare(v, advice.version) == -1]
-        if not old:
+        if not (old := self._old_processors(advice)):
             return ""
         which = f"the one for {old[0]} is" if len(old) == 1 else f"the ones for {_and(old)} are"
         return f" Here {which} old: each kind of processor has an installer of its own."
+
+    def _old_processors(self, advice: Advice) -> list[str]:
+        return [] if advice.later_than else self._older_than(advice.version)
+
+    def _older_than(self, version: str) -> list[str]:
+        """The kinds of processor with an older one, when that is not all there is."""
+        versions = dict(self.lowest.processors)
+        if not version or (len(set(versions.values())) < 2 and not self.lowest.processor):
+            return []
+        return [kind for kind, v in versions.items() if compare(v, version) == -1]
 
     def _pack_first(self, advice: Advice) -> bool:
         """The updates of SQL Server 2016 are for Service Pack 3 only."""
@@ -987,10 +1034,9 @@ class _Installation:
 
     def _made_for(self) -> str:
         """What stands in the way of another line of .NET, and what helps until then."""
-        line, last = self.lowest.line, self.known.latest(self.lowest.line)
         if self.program.key != "dotnet" or self.support != "ended":
             return ""
-        text = f" A program made for .NET {line} may have to be changed first."
-        if last and compare(last, self.lowest.version) == 1:
+        text = f" A program made for .NET {self.lowest.line} may have to be changed first."
+        if last := self._last_of_line:
             text += f" Until then, install {last}, the last release of that line."
         return text

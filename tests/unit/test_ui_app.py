@@ -355,6 +355,13 @@ def test_start_scan_progress_and_report(ui: UiApp, tmp_path: Path, http_port: in
     exported = get(ui, f"/reports/{engagement_id}/{json_name}")
     assert exported.status == 200
     assert "attachment" in (exported.header("Content-Disposition") or "")
+    # The list of actions is a file of its own, and is never taken for a report's findings.
+    actions = report_url.removesuffix(".html") + "-actions.csv"
+    for page in (location, f"/engagements/{engagement_id}", report_url):
+        assert body(get(ui, page)).count(f'href="{actions}"') == 1, page
+    listed = get(ui, actions)
+    assert listed.status == 200 and listed.header("Content-Type") == "text/csv; charset=utf-8"
+    assert body(listed).removeprefix("\ufeff").startswith("engagement,client,scan_id,")
 
     # The operator's answers are remembered for the next form.
     assert "Ola Tester" in body(get(ui, "/new?profile=web"))

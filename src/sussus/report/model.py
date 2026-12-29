@@ -8,7 +8,7 @@ words.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -33,7 +33,7 @@ from sussus.report.verdict import (
     scan_ssh_gaps,
     scan_stage_gaps,
 )
-from sussus.scope.addresses import normalize_ip
+from sussus.scope.addresses import by_address, normalize_ip
 from sussus.ssh.inventory import SshGap
 from sussus.store.db import EngagementStore, ScanRecord, TaskRecord, TriageRecord, decision_on
 from sussus.web.checks import page_check_metas
@@ -113,6 +113,16 @@ class WebReduced:
 
 
 @dataclass(frozen=True, slots=True)
+class Baseline:
+    """What the list of actions needs of the scan that the report compares with, beside its
+    findings, which are in ``ReportData.diff``."""
+
+    hosts: list[Host]
+    ssh_hosts: list[dict[str, Any]]
+    components: list[ComponentSeen]
+
+
+@dataclass(frozen=True, slots=True)
 class ReportData:
     lang: Lang
     generated_at: datetime
@@ -134,9 +144,12 @@ class ReportData:
     check_runs: list[CheckRun]
     tasks: list[TaskRecord]
     diff: DiffResult | None = None  # set when the report compares with a baseline scan
+    baseline: Baseline | None = None  # set together with ``diff``
     # Check name in the report's language per plugin id, for findings this scan
     # lacks (a baseline's closed findings).
     check_names: Mapping[str, str] = field(default_factory=dict)
+    # The checks of one web program each (``PluginMeta.program``).
+    program_checks: frozenset[str] = frozenset()
     # One summary per web target the scan finished (store.web_targets).
     web_targets: list[dict[str, Any]] = field(default_factory=list)
     # One record per host the SSH stage handled (store.ssh_hosts), logged in or not.
@@ -165,6 +178,13 @@ class ReportData:
     components: list[ComponentSeen] = field(default_factory=list)
     # What ``sussus watch`` found on this scan's data afterwards; None: never compared.
     since: SinceScan | None = None
+    # By host, made when they are first asked for: the tables have a row for each host.
+    _by_host: dict[str, list[ReportFinding]] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
+    _runs: dict[str, list[CheckRun]] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
 
     def count(self, severity: Severity) -> int:
         """Open findings of this severity. Suppressed ones are counted apart."""
@@ -176,6 +196,25 @@ class ReportData:
     def all_findings(self) -> list[ReportFinding]:
         """Everything the scan found, open first; what JSON and CSV must carry."""
         return [*self.findings, *self.suppressed]
+
+    def found_on(self, host: str) -> Sequence[ReportFinding]:
+        """Everything the scan found on a host, open first."""
+        if not self._by_host:
+            for item in self.all_findings():
+                self._by_host.setdefault(item.finding.host, []).append(item)
+        return self._by_host.get(host, ())
+
+    def runs_on(self, host: str) -> Sequence[CheckRun]:
+        if not self._runs:
+            for run in self.check_runs:
+                self._runs.setdefault(run.host, []).append(run)
+        return self._runs.get(host, ())
+
+
+def shown_at(host: str, port: int | None, proto: str) -> str:
+    """ "192.0.2.5:443/tcp", "[2001:db8::1]:53/udp", "192.0.2.5/tcp"."""
+    shown = f"[{host}]" if ":" in host and port is not None else host
+    return f"{shown}/{proto}" if port is None else f"{shown}:{port}/{proto}"
 
 
 PRODUCT_PLUGIN_ID = "web-product"
@@ -217,6 +256,10 @@ def _texts(finding: Finding, meta: PluginMeta | None, lang: Lang) -> tuple[str, 
 def _texts_name(meta: PluginMeta, lang: Lang) -> str:
     text = meta.translations.get(lang) if lang != "en" else None
     return meta.name if text is None else text.name
+
+
+def _baseline(store: EngagementStore, scan_id: str) -> Baseline:
+    return Baseline(store.hosts(scan_id), store.ssh_hosts(scan_id), store.components(scan_id))
 
 
 def _ssh_not_run(
@@ -348,10 +391,10 @@ def _gather(
             )
         )
 
-    hosts = store.hosts(scan_id)
+    hosts = sorted(store.hosts(scan_id), key=lambda host: by_address(host.address))
     runs = store.check_runs(scan_id)
     tasks = store.tasks(scan_id)
-    ssh_hosts = store.ssh_hosts(scan_id)
+    ssh_hosts = sorted(store.ssh_hosts(scan_id), key=lambda r: by_address(str(r.get("host"))))
     gaps = scan_ssh_gaps(ssh_hosts, tasks, hosts, info)
     stages = scan_stage_gaps(tasks, hosts, info, ssh_hosts, completed=scan.status == "completed")
     overrides = store.verdicts(scan_id)
@@ -376,8 +419,10 @@ def _gather(
         check_runs=runs,
         tasks=tasks,
         diff=diff,
+        baseline=None if diff is None else _baseline(store, diff.old.id),
         check_names={k: texts[lang].name for k, texts in SETTINGS_TEXTS.items() if lang in texts}
         | {key: _texts_name(meta, lang) for key, meta in plugins.items()},
+        program_checks=frozenset(key for key, meta in plugins.items() if meta.program),
         web_targets=store.web_targets(scan_id),
         ssh_hosts=ssh_hosts,
         ssh_gaps=gaps,

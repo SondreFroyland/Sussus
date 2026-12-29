@@ -22,6 +22,6 @@
   <a href="/">{{ t("breadcrumb_home") }}</a>
 {%- if downloads %}
   <span class="right"><span class="sep">{{ t("download") }}:</span>
-  {%- for f in downloads %} <a href="/reports/{{ engagement_id }}/{{ f }}">{{ f.rsplit(".", 1)[1]|upper }}</a>{% endfor %}</span>
+  {%- for fmt, f in downloads %} <a href="/reports/{{ engagement_id }}/{{ f }}">{{ t("actions_csv") if fmt == "actions" else fmt|upper }}</a>{% endfor %}</span>
 {%- endif %}
 </nav>

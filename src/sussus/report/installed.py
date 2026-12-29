@@ -6,7 +6,7 @@ the text of the host's list.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import Any
 
 from sussus.findings.models import Finding, Severity
@@ -109,10 +109,10 @@ def _without_version(
     return said
 
 
-def _with_later(report: ReportData) -> list[Finding]:
-    """The findings of the scan, and those that ``sussus watch`` made of it afterwards."""
+def _with_later(report: ReportData, host: str) -> list[Finding]:
+    """The findings on a host, and those that ``sussus watch`` made of the scan afterwards."""
     later = [] if report.since is None else report.since.later()
-    return [*(item.finding for item in report.all_findings()), *later]
+    return [*(item.finding for item in report.found_on(host)), *later]
 
 
 def program_gap_texts(report: ReportData) -> dict[str, str]:
@@ -120,12 +120,12 @@ def program_gap_texts(report: ReportData) -> dict[str, str]:
     where the data leaves an exploited flaw open, with that in words. Not where the login ended
     before the list: the login's own gap says so."""
     lang, scanned = report.lang, {host.address for host in report.hosts}
-    findings, texts = _with_later(report), {}
+    texts: dict[str, str] = {}
     for record in report.ssh_hosts:
         host, lists = str(record.get("host")), list_of(record)
         if host not in scanned or record.get("status") != LOGGED_IN or lists is None:
             continue
-        told = said_of(findings, host)
+        told = said_of(_with_later(report, host), host)
         if _never_reached(lists) or not program_gaps(record, told):
             continue
         judged = _judged(record)
@@ -221,7 +221,7 @@ def _said(
 
 
 def _on_ports(
-    lang: Lang, host: str, one: dict[str, Any], items: list[ReportFinding], told: bool
+    lang: Lang, host: str, one: dict[str, Any], items: Sequence[ReportFinding], told: bool
 ) -> list[dict[str, Any]]:
     """The ports where the program answers too, with the network scan's finding on it there: the
     same flaws can stand in both. ``told``: the program has something to say already; a port
@@ -238,6 +238,8 @@ def _on_ports(
 
 
 def _to_do(lang: Lang, one: dict[str, Any]) -> str:
+    """For a program that the list of what to do says nothing of: a decision set its findings
+    aside, or it updates itself."""
     advice = _dict(one.get("advice"))
     if one.get("outdated") and advice:
         if advice.get("later_than"):
@@ -247,6 +249,8 @@ def _to_do(lang: Lang, one: dict[str, Any]) -> str:
             text = t(lang, "wprog_service_pack", version=advice.get("version"), n=pack)
         if other := advice.get("otherwise"):
             text = t(lang, "wprog_either", version=advice.get("version"), otherwise=other)
+        if last := one.get("last_of_line"):  # .NET: the next line leaves the old one there
+            return t(lang, "act_last_of_line", version=last)
         left = int(advice.get("left") or 0)
         return f"{text} {t(lang, 'wprog_left', n=format_count(lang, left))}" if left else text
     used = int(one.get("exploited") or 0) or len(one.get("possible_exploited") or [])
@@ -288,7 +292,11 @@ def _seen(lang: Lang, lists: ProgramList, compared: int) -> str:
 
 
 def _rows(
-    lang: Lang, host: str, judged: dict[str, Any], items: list[ReportFinding]
+    lang: Lang,
+    host: str,
+    judged: dict[str, Any],
+    items: Sequence[ReportFinding],
+    told: Mapping[Place, str],
 ) -> list[dict[str, Any]]:
     """The programs with something to say: first those with the findings that weigh most in the
     report, then those that are only told of."""
@@ -296,7 +304,8 @@ def _rows(
     rank = {item.finding.id: at for at, item in enumerate(items)}
     rows: list[tuple[int, dict[str, Any]]] = []
     for one in _judged_ones(judged):
-        mine = found.get((host, str(one.get("program")), str(one.get("line"))), {})
+        place = (host, str(one.get("program")), str(one.get("line")))
+        mine = found.get(place, {})
         lines = _said(lang, one, mine)
         lines += _on_ports(lang, host, one, items, bool(lines))
         if not lines:
@@ -307,7 +316,7 @@ def _rows(
         row = {
             "name": _shown(lang, one),
             "lines": lines,
-            "to_do": _to_do(lang, one),
+            "to_do": told.get(place) or _to_do(lang, one),
             "severity": min((f.severity for f in about), key=[*Severity].index, default=None),
             "kev": any(f.kev for f in about),
         }
@@ -344,21 +353,19 @@ def _compared(ones: Iterable[Mapping[str, Any]]) -> int:
     return sum(1 for one in ones if not one.get("only_support"))
 
 
-def program_blocks(report: ReportData) -> list[dict[str, Any]]:
-    """One block per host whose login was to read the list, in the order of the hosts."""
+def program_blocks(report: ReportData, told: Mapping[Place, str]) -> list[dict[str, Any]]:
+    """One block per host whose login was to read the list, in the order of the hosts.
+    ``told``: what the list of what to do says of each program."""
     lang, blocks = report.lang, []
-    items = report.all_findings()  # the open ones first, by priority
-    findings = _with_later(report)
     for record in report.ssh_hosts:
         lists = list_of(record)
         if record.get("status") != LOGGED_IN or lists is None:
             continue
         host, judged = str(record.get("host")), _judged(record)
-        ones, rows = _judged_ones(judged), _rows(lang, host, judged, items)
+        ones, rows = _judged_ones(judged), _rows(lang, host, judged, report.found_on(host), told)
         no_database = had_no_database(report.info)
         problems = _unread(lang, lists) + _not_matched(lang, judged, lists, no_database)
-        told = said_of(findings, host)
-        problems += _without_version(lang, record, lists, told)
+        problems += _without_version(lang, record, lists, said_of(_with_later(report, host), host))
         blocks.append(
             {
                 "host": host,

@@ -168,10 +168,31 @@ def test_json_and_csv_keep_every_finding(tmp_path: Path) -> None:
 def test_apt_host_says_the_command_installs_everything(tmp_path: Path) -> None:
     store, scan = _store(tmp_path, package("openssl"), os_id="debian")
     page = render_html(build_report(store, scan, lang="en", plugins={}, now=NOW))
-    assert "<code>apt-get update &amp;&amp; apt-get upgrade</code>" in page
+    assert "<code>apt-get update &amp;&amp; apt-get upgrade --with-new-pkgs</code>" in page
     assert "not only the security updates" in page
     assert "Then reboot" not in page
     assert "<details" not in page  # one finding, in the top list
+
+
+@pytest.mark.parametrize(("installed", "only"), [("4.18.0-600", True), ("4.18.0-1", False)])
+def test_a_host_that_only_needs_a_restart_is_told_that(
+    tmp_path: Path, installed: str, only: bool
+) -> None:
+    """The kernel that runs is judged, so its finding stays until the restart."""
+    kernel = package("kernel")
+    title = kernel.title.replace("fixed in 2", "fixed in 4.18.0-553")
+    pending = f"Reboot pending: kernel 0:{installed} installed, 4.18.0-513 running"
+    store, scan = _store(
+        tmp_path,
+        kernel.model_copy(update={"title": title}),
+        reboot().model_copy(update={"title": pending}),
+    )
+    report = build_report(store, scan, lang="en", plugins={}, now=NOW)
+    (record,) = report_to_dict(report)["ssh_hosts"]
+    assert record["package_summary"]["restart_only"] is only
+    page = render_html(report)
+    assert ("dnf upgrade --security" in page) is not only
+    assert ("Restart the host. The update is installed" in page) is only
 
 
 def test_nothing_without_package_findings(tmp_path: Path) -> None:
@@ -188,7 +209,7 @@ def test_nothing_without_package_findings(tmp_path: Path) -> None:
      ("rpm", "sles:15.6", "zypper patch --category security", True),
      ("rpm", "opensuse-tumbleweed:rolling", "zypper dup", False),
      ("apk", "alpine:3.20", "apk upgrade", False),
-     ("dpkg", "ubuntu:24.04", "apt-get update && apt-get upgrade", False)],
+     ("dpkg", "ubuntu:24.04", "apt-get update && apt-get upgrade --with-new-pkgs", False)],
 )  # fmt: skip
 def test_upgrade_command(fmt: str, release: str, command: str, security_only: bool) -> None:
     assert upgrade_command(fmt, release) == (command, security_only)

@@ -501,13 +501,13 @@ def test_changes_section_only_when_a_diff_is_given(tmp_path: Path, lang: Lang) -
     if lang == "nb":
         assert "Porten er ikke lenger åpen" in section
         assert "Sussus sammenligner på en ny måte" in section
-        assert "sårbarhetsdataene fører den ikke opp lenger" in section
+        assert "dataene fører den ikke opp lenger" in section
         assert "Ikke testet på nytt" in section
         assert "tidligere Høy" in section
     else:
         assert "The port is no longer open" in section
         assert "Sussus compares in a new way" in section
-        assert "the vulnerability data no longer lists it" in section
+        assert "the data no longer lists it" in section
         assert "Not re-tested" in section
         assert "previously High" in section
     assert "some_new_code" in section  # an unknown reason code is shown as it is
@@ -894,7 +894,7 @@ def _home_network_scan(tmp_path: Path, lang: Lang) -> str:
 @pytest.mark.parametrize("lang", LANGUAGES)
 def test_an_incomplete_host_is_a_coverage_gap(tmp_path: Path, lang: Lang) -> None:
     document = _home_network_scan(tmp_path, lang)
-    start = document.index(CATALOGUES[lang]["gaps_heading"])
+    start = document.index('id="coverage-gaps"')
     gaps = document[start : document.index(CATALOGUES[lang]["vulndb_heading"], start)]
     assert CATALOGUES[lang]["gaps_none"] not in gaps
     assert "10.20.0.9" in gaps and "host timeout of 900 s" in gaps

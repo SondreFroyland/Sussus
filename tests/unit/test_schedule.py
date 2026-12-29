@@ -371,6 +371,7 @@ def test_runs_diff_against_the_previous_run_and_notice_a_new_port(
     assert later.notice.new_services == [f"127.0.0.1 {second_port}/tcp"]
     assert later.notice.kind in ("changes", "problem") and later.written
     assert later.notice.report is not None and Path(later.notice.report).is_file()
+    assert Path(later.notice.report.removesuffix(".html") + "-actions.csv").is_file()
     title, body = desktop.shown[-1]
     assert title == "Sussus: nightly" and "1 new open port(s)" in body
     assert "127.0.0.1" not in body  # counts only on the desktop

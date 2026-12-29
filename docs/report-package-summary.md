@@ -60,7 +60,7 @@ host outweighs a domain controller with EternalBlue in the "High" tile.
    1 in 7 package findings open in the hosts above.
 3. **`dnf upgrade --security` as the one command for the RHEL family?** (Recommended.) It
    installs exactly what the advisories name. The Debian family has no such switch without
-   unattended-upgrades, so the command there is the full `apt-get upgrade`, and the summary
+   unattended-upgrades, so the command there is the full `apt-get upgrade --with-new-pkgs`, and the summary
    says so.
 
 ## 4. Not verified
@@ -76,10 +76,15 @@ host outweighs a domain controller with EternalBlue in the "High" tile.
   - `zypper patch --category security` (SLES and Leap);
   - `zypper dup` (Tumbleweed);
   - `apk upgrade`;
-  - `apt-get update && apt-get upgrade`.
+  - `apt-get update && apt-get upgrade --with-new-pkgs`. (Corrected 2026-12-29: without the
+    option apt installs no package that is not there already, and a new kernel is one.)
 
   Every command except dnf's and zypper's `patch` is marked as installing every pending
   update.
+- Since 2026-12-29 (`docs/report-action-list.md`) the summary says "restart only" when the
+  update is installed and the old kernel still runs, and a finding whose status is unknown
+  ("version not comparable") is not counted: it does not say that an update is missing.
+  "Top findings" in the summary is now the first rows of the list of what to do.
 - The Red Hat fallback findings (`docs/ssh-rhel-fallback.md`) are named in the summary
   but not counted with the package updates. They are never folded.
 - "Then reboot" appears with `kernel-reboot-pending` or a finding for the running kernel's

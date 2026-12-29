@@ -75,10 +75,223 @@ _EN: dict[str, str] = {
     "kev_count": "Known exploited (CISA KEV)",
     "total": "Total",
     "suppressed_count": "Suppressed by decision",
-    "top_heading": "Highest-priority findings",
-    "top_none": "There are no findings to list.",
+    # what to do (report/actions.py)
+    "sec_actions": "What to do",
+    "act_covers": "Actions: {n}. Open findings that they take care of: {covered} of {total}.",
+    "act_covers_later": "Actions: {n}. All of them come from what became known after the scan.",
+    "act_seen": "Findings that only say what was seen: {n}.",
+    "act_asked": "Questions, below the list: {n}.",
+    "act_kept": (
+        "Version matches on packages that the distribution keeps up to date: {n} ({hosts}). It "
+        "fixes them without a new version number, so the number says nothing. An update that is "
+        "missing stands under “{packages}”."
+    ),
+    "act_kept_article": (
+        "Not in the list of actions: this program is a package of the distribution, which fixes it "
+        "without a new version number. An update that it lacks is a finding of its own."
+    ),
+    "act_later": (
+        "Findings that became known after the scan are in the list too, marked with the date: {n}."
+    ),
+    "act_later_only": (
+        "Only told of under “Found after the scan”: {n}. Some examples are an update that came "
+        "later, a program that has probably updated itself, and what a later scan no longer saw."
+    ),
+    "act_none": "No open finding asks for anything to be done.",
+    "act_not_safe": (
+        "That does not mean that the network is safe: the scan only finds what its checks look for."
+    ),
+    "act_intro": (
+        "The most urgent comes first: known attacks and the chance of one weigh more than the "
+        "rating. “Exploited” means that attackers use the flaw somewhere, not that this host is "
+        "under attack. “Check first” means that the scan could not be sure. Hosts that are told "
+        "the same stand together, and each links to its finding."
+    ),
+    "act_set_aside": "Findings that a decision set aside, and that are not in the list: {n}.",
+    "act_not_scanned": (
+        "Hosts that the scan did not get to, or did not finish, and that the list says nothing "
+        "of: {n}."
+    ),
+    "act_gaps": (
+        "The list can lack something on these hosts, because the scan did not get to the end "
+        "there or could not judge all it read: {hosts}."
+    ),
+    "act_gaps_web": "Web applications that were not tested to the end: {n}.",
+    "act_checks_off": "The checks were turned off in this scan.",
+    "act_see_gaps": "See “Coverage gaps”.",
+    "act_hosts": "{n} hosts",
+    "act_host": "1 host",
+    "act_shown_hosts": "Show the {n} hosts",
+    "act_exploited": "exploited",
+    "act_check_first": "check first",
+    "act_new": "new",
+    "act_not_in_scan": "not in the scan of {date}",
+    "act_no_login": "no login in the scan of {date}",
+    "act_not_looked_at": "not looked at in the scan of {date}",
+    "act_found": "found after the scan, {date}",
+    "act_found_some": "{n} of {of} findings {found}",
+    "act_link": "What to do",
+    "act_states": ("“New” is a host where the scan of {date} had nothing for the action."),
+    "act_questions": "Is this meant?",
+    "act_questions_intro": (
+        "Each of these can be a choice. If it is, accept it, and it is not asked again:"
+    ),
+    "act_accept": 'sussus triage accept engagement.yaml FINDING_ID --reason "..."',
+    "act_done": "Done since {date}:",
+    "act_gone": "No longer found, since {date}:",
+    "act_unseen": "Asked for in the scan of {date}, and not looked at this time:",
+    "act_unseen_note": (
+        "This scan did not look for it or got no answer, so it is still open as far as anybody "
+        "knows."
+    ),
+    "act_done_all": "all {n} hosts",
+    "act_done_some": "{n} of {of} hosts",
+    # the rows
+    "act_packages": "Install the package updates",
+    "act_packages_open": "Follow up packages without an update",
+    "act_windows_updates": "Install the Windows updates",
+    "act_os": "Replace the operating system",
+    "act_ssh_algorithms": "Tighten the SSH server's algorithms",
+    "act_self_updating": "Check that these update themselves",
+    "act_update": "Update {name}",
+    "act_move": "Replace {name} with a version that is supported",
+    "act_follow": "Follow up {name}",
+    "act_find": "Find out the version of {name}",
+    "act_service": "the service on {where}",
+    "act_name_sshd-permit-root-login": "Turn off root login over SSH",
+    "act_name_sshd-password-auth": "Turn off password logins over SSH",
+    "act_name_sshd-empty-passwords": "Turn off empty passwords over SSH",
+    "act_name_world-writable-system-path": "Protect system files that every account can change",
+    "act_name_sudo-nopasswd-all": "Limit accounts that become root without a password",
+    # and what a group is told
+    "act_run": "Install the updates with this command:",
+    "act_run_restart": "Install the updates with this command, and restart the host afterwards:",
+    "act_restart": "Restart the host. The update is installed, and the old kernel still runs.",
+    "act_check_distribution": (
+        "Check that the distribution's updates are installed. The version number does not show it."
+    ),
+    "act_kept_back": (
+        "If apt says “kept back”, or the old kernel runs after the restart too, the package is on "
+        "hold or the kernel's metapackage is missing."
+    ),
+    "act_linux_ended": (
+        "This release is out of support: its package sources may have to be changed first, and "
+        "the command does not find what was never published."
+    ),
+    "act_upstream": (
+        "Red Hat has the fix, and the distribution's own advisories do not name it. Check whether "
+        "it has come, and install it."
+    ),
+    "act_windows": "Install the current Windows updates, and restart.",
+    "act_windows_kb": "Install the current Windows updates, at least {updates}, and restart.",
+    "act_windows_restart": "Restart the host: an update is installed and waits for it.",
+    "act_windows_check": (
+        "Check that the current Windows updates are installed. It cannot be seen from the network."
+    ),
+    "act_compare_packages": (
+        "Compare these packages with the distribution's advisories. Sussus could not compare the "
+        "installed version."
+    ),
+    "act_os_accepted": (
+        "A decision accepts that the support has ended. These findings about the host's own "
+        "packages are open: decide on them too, if the decision holds for them."
+    ),
+    "act_windows_more": (
+        "The updates alone do not settle this: the finding says what else to look at."
+    ),
+    "act_windows_look": (
+        "Sussus could not tell whether the host has the update: the finding says what to look for."
+    ),
+    "act_windows_ended": (
+        "Support for this Windows has ended. Install the updates that were published until then, "
+        "and keep the host apart from the others until it is replaced. Later ones take a paid "
+        "agreement (ESU), where Microsoft sells it."
+    ),
+    "act_os_advice": (
+        "Move to a release that still gets security updates. Until then, keep the host apart from "
+        "the others."
+    ),
+    "act_ssh_advice": "Turn off {what}. The findings say what to keep.",
+    "act_ssh_v1": "protocol version 1",
+    "act_ssh_cipher": "the weak ciphers",
+    "act_ssh_kex": "the weak key exchange methods",
+    "act_ssh_mac": "the weak message authentication codes (MAC)",
+    "act_self": (
+        "They normally do. Look at whether each has reached this version, and update by hand "
+        "those that have not."
+    ),
+    "act_last_for_windows": (
+        "Version 109 is the last one for this Windows. A newer one needs a later Windows."
+    ),
+    "act_to_the_last": (
+        "Update to version 109, the last one for this Windows. A newer one needs a later Windows."
+    ),
+    "act_left": "That release has known flaws too: the finding tells of them.",
+    "act_left_used": (
+        "That release can still have flaws that are used in attacks: limit who and what can reach "
+        "the program too."
+    ),
+    "act_left_used_then": (
+        "That release can still have flaws that are used in attacks. {version} does not have "
+        "them: move on to it."
+    ),
+    "act_some_gone": (
+        "Install {version}: it does not have {n} of the {of} flaws that are used in attacks. No "
+        "release is known to fix the rest: limit who and what can reach the program, or remove it."
+    ),
+    "act_last_of_line": (
+        "Install {version} until you have moved on: it is the last release of that version line."
+    ),
+    "act_remove_old": (
+        "Remove this version when nothing needs it any more: its ordinary support has ended, and "
+        "version {newer} is installed too."
+    ),
+    "act_old_stays": "Then remove the old version: a new one is installed beside it.",
+    "act_remove_unfixed": (
+        "Remove this version when nothing needs it any more: its flaws are fixed only in later "
+        "version lines, and version {newer} is installed too."
+    ),
+    "act_find_version": (
+        "Sussus could not read the version, and known flaws in this program are used in attacks. "
+        "Find out which version it is, and update it."
+    ),
+    "act_move_on": (
+        "Ordinary support for the installed version has ended: move on to {version} or later, or "
+        "remove the program."
+    ),
+    "act_line": (
+        "Update to {version} or later, on a version line that still gets security updates."
+    ),
+    "act_example": "For example {line}.",
+    "act_some_unnamed": "For some of the flaws no fixed version is named.",
+    "act_own": "See the advice under the finding.",
+    "act_openssh_github": (
+        "Install the newest release from the project on GitHub. Windows Update does not update "
+        "this server."
+    ),
+    "act_do_sshd-permit-root-login": (
+        "Set PermitRootLogin to no in the SSH server's configuration, or to prohibit-password "
+        "where root must log in with a key. Log in as a named user, who then uses sudo."
+    ),
+    "act_do_sshd-password-auth": (
+        "Set PasswordAuthentication to no and use keys. Where passwords are needed, allow them in "
+        "a Match block for those users or addresses."
+    ),
+    "act_do_sshd-empty-passwords": (
+        "Set PermitEmptyPasswords to no, and lock the accounts that have no password, or give "
+        "them one."
+    ),
+    "act_do_world-writable-system-path": (
+        "Take away the write permission for others (chmod o-w), or set the sticky bit on a "
+        "directory that must stay shared (chmod +t). Find out what opened them."
+    ),
+    "act_do_sudo-nopasswd-all": (
+        "Limit each rule to the commands that the account needs, or remove NOPASSWD (and "
+        "!authenticate), so that sudo asks for the password."
+    ),
     "risk_heading": "Assessment",
     "verdict_heading": "Assessment per host",
+    "verdict_counts": "Hosts by their assessment. {counts}.",
     "verdict_intro": (
         "Each host gets one of three levels. Sussus suggests one from the findings and from "
         "what it could not check; where the operator set another, both are shown."
@@ -1025,9 +1238,7 @@ _EN: dict[str, str] = {
         "The version is the same as before; Sussus compares in a new way, or the vulnerability "
         "data has changed"
     ),
-    "reason_data_changed": (
-        "The version is the same as before; the vulnerability data no longer lists it"
-    ),
+    "reason_data_changed": ("The version is the same as before; the data no longer lists it"),
     "reason_web_target_not_scanned": "The web application was not crawled in the new scan",
     "reason_page_not_crawled": "The page was not crawled again in the new scan",
     "reason_parameter_not_probed": "The parameter was not probed again in the new scan",
@@ -1094,6 +1305,7 @@ _EN: dict[str, str] = {
         "Replaced by another finding on the host that covers it; this does not mean it is fixed"
     ),
     "reason_login_showed_fix": "The login showed that the host has the fix",
+    "reason_login_showed_support": "The login showed that this Windows still gets security updates",
     "reason_other_release": (
         "The login showed that the host has another Windows release than the flaw is in"
     ),
@@ -1201,10 +1413,230 @@ _NB: dict[str, str] = {
     "kev_count": "Kjent utnyttet (CISA KEV)",
     "total": "Totalt",
     "suppressed_count": "Undertrykt etter beslutning",
-    "top_heading": "Funn med høyest prioritet",
-    "top_none": "Det er ingen funn å vise.",
+    "sec_actions": "Dette bør gjøres",
+    "act_covers": "Tiltak: {n}. Åpne funn som de tar seg av: {covered} av {total}.",
+    "act_covers_later": "Tiltak: {n}. Alle kommer av det som ble kjent etter skanningen.",
+    "act_seen": "Funn som bare forteller hva som ble sett: {n}.",
+    "act_asked": "Spørsmål, under listen: {n}.",
+    "act_kept": (
+        "Versjonstreff på pakker som distribusjonen holder oppdatert: {n} ({hosts}). Den retter "
+        "dem uten et nytt versjonsnummer, så nummeret sier ingenting. En oppdatering som mangler, "
+        "står under «{packages}»."
+    ),
+    "act_kept_article": (
+        "Ikke med i tiltakslisten: dette programmet er en pakke fra distribusjonen, som retter den "
+        "uten et nytt versjonsnummer. Mangler den en oppdatering, er det et eget funn."
+    ),
+    "act_later": (
+        "Funn som er blitt kjent etter skanningen, er også med i listen, merket med datoen: {n}."
+    ),
+    "act_later_only": (
+        "Bare nevnt under «Funnet etter skanningen»: {n}. Eksempler er en oppdatering som kom "
+        "senere, et program som trolig har oppdatert seg selv, og det en senere skanning ikke så "
+        "lenger."
+    ),
+    "act_none": "Ingen åpne funn ber om at noe blir gjort.",
+    "act_not_safe": (
+        "Det betyr ikke at nettverket er trygt: skanningen finner bare det kontrollene ser etter."
+    ),
+    "act_intro": (
+        "Det som haster mest, står først: kjente angrep og sjansen for et angrep teller mer enn "
+        "alvorlighetsgraden. «Utnyttes» betyr at angripere bruker sårbarheten et sted, ikke at "
+        "denne verten er under angrep. «Sjekk først» betyr at skanningen ikke kunne være sikker. "
+        "Verter som får det samme rådet, står sammen, og hver av dem lenker til funnet sitt."
+    ),
+    "act_set_aside": "Funn som en beslutning har satt til side, og som ikke er med: {n}.",
+    "act_not_scanned": (
+        "Verter som skanningen ikke kom til, eller ikke ble ferdig med, og som listen ikke sier "
+        "noe om: {n}."
+    ),
+    "act_gaps": (
+        "Listen kan mangle noe på disse vertene, fordi skanningen ikke kom til slutten der eller "
+        "ikke kunne vurdere alt den leste: {hosts}."
+    ),
+    "act_gaps_web": "Webapplikasjoner som ikke ble testet ferdig: {n}.",
+    "act_checks_off": "Kontrollene var slått av i denne skanningen.",
+    "act_see_gaps": "Se «Mangler i dekningen».",
+    "act_hosts": "{n} verter",
+    "act_host": "1 vert",
+    "act_shown_hosts": "Vis de {n} vertene",
+    "act_exploited": "utnyttes",
+    "act_check_first": "sjekk først",
+    "act_new": "ny",
+    "act_not_in_scan": "ikke med i skanningen {date}",
+    "act_no_login": "ingen innlogging i skanningen {date}",
+    "act_not_looked_at": "ikke sett på i skanningen {date}",
+    "act_found": "funnet etter skanningen, {date}",
+    "act_found_some": "{n} av {of} funn {found}",
+    "act_link": "Dette bør gjøres",
+    "act_states": ("«Ny» er en vert der skanningen fra {date} ikke hadde noe under tiltaket."),
+    "act_questions": "Er dette meningen?",
+    "act_questions_intro": (
+        "Hvert av disse kan være et valg. Er det det, godkjenner du det, og så blir du ikke spurt "
+        "igjen:"
+    ),
+    "act_accept": 'sussus triage accept engagement.yaml FUNN_ID --reason "..."',
+    "act_done": "Gjort siden {date}:",
+    "act_gone": "Ikke funnet lenger, siden {date}:",
+    "act_unseen": "Listen fra skanningen {date} ba om dette, og denne gangen ble det ikke sett på:",
+    "act_unseen_note": (
+        "Denne skanningen så ikke etter det eller fikk ikke svar. Så langt noen vet, er det "
+        "fortsatt åpent."
+    ),
+    "act_done_all": "alle {n} vertene",
+    "act_done_some": "{n} av {of} verter",
+    "act_packages": "Installer pakkeoppdateringene",
+    "act_packages_open": "Følg opp pakker uten oppdatering",
+    "act_windows_updates": "Installer Windows-oppdateringene",
+    "act_os": "Bytt ut operativsystemet",
+    "act_ssh_algorithms": "Stram inn algoritmene i SSH-serveren",
+    "act_self_updating": "Sjekk at disse oppdaterer seg selv",
+    "act_update": "Oppdater {name}",
+    "act_move": "Bytt {name} til en versjon som har støtte",
+    "act_follow": "Følg opp {name}",
+    "act_find": "Finn ut versjonen av {name}",
+    "act_service": "tjenesten på {where}",
+    "act_name_sshd-permit-root-login": "Slå av innlogging som root over SSH",
+    "act_name_sshd-password-auth": "Slå av innlogging med passord over SSH",
+    "act_name_sshd-empty-passwords": "Slå av tomme passord over SSH",
+    "act_name_world-writable-system-path": "Beskytt systemfiler som alle kontoer kan endre",
+    "act_name_sudo-nopasswd-all": "Begrens kontoer som blir root uten passord",
+    "act_run": "Installer oppdateringene med denne kommandoen:",
+    "act_run_restart": (
+        "Installer oppdateringene med denne kommandoen, og start verten på nytt etterpå:"
+    ),
+    "act_restart": (
+        "Start verten på nytt. Oppdateringen er installert, og den gamle kjernen kjører fortsatt."
+    ),
+    "act_check_distribution": (
+        "Sjekk at oppdateringene fra distribusjonen er installert. Versjonsnummeret viser det ikke."
+    ),
+    "act_kept_back": (
+        "Sier apt «kept back», eller kjører den gamle kjernen også etter omstarten, er pakken "
+        "holdt tilbake, eller kjernens metapakke mangler."
+    ),
+    "act_linux_ended": (
+        "Denne utgaven har ikke støtte lenger: pakkekildene må kanskje endres først, og "
+        "kommandoen finner ikke det som aldri ble gitt ut."
+    ),
+    "act_upstream": (
+        "Red Hat har rettelsen, og distribusjonens egne sikkerhetsmeldinger nevner den ikke. Sjekk "
+        "om den er kommet, og installer den."
+    ),
+    "act_windows": "Installer de siste Windows-oppdateringene, og start på nytt.",
+    "act_windows_kb": (
+        "Installer de siste Windows-oppdateringene, minst {updates}, og start på nytt."
+    ),
+    "act_windows_restart": ("Start verten på nytt: en oppdatering er installert og venter på det."),
+    "act_windows_check": (
+        "Sjekk at de siste Windows-oppdateringene er installert. Det kan ikke ses fra nettverket."
+    ),
+    "act_compare_packages": (
+        "Sammenlign disse pakkene med sikkerhetsmeldingene fra distribusjonen. Sussus kunne ikke "
+        "sammenligne den installerte versjonen."
+    ),
+    "act_os_accepted": (
+        "En beslutning godtar at støtten er slutt. Disse funnene om vertens egne pakker er åpne: "
+        "ta en beslutning om dem også, hvis den gjelder for dem."
+    ),
+    "act_windows_more": (
+        "Oppdateringene alene avgjør ikke dette: funnet sier hva mer du må se på."
+    ),
+    "act_windows_look": (
+        "Sussus kunne ikke se om verten har oppdateringen: funnet sier hva du skal se etter."
+    ),
+    "act_windows_ended": (
+        "Støtten for denne Windows-versjonen er slutt. Installer oppdateringene som kom ut før "
+        "det, og hold verten adskilt fra de andre til den er byttet ut. Senere oppdateringer "
+        "krever en betalt avtale (ESU), der Microsoft selger det."
+    ),
+    "act_os_advice": (
+        "Gå over til en utgave som fortsatt får sikkerhetsoppdateringer. Hold verten adskilt fra "
+        "de andre til det er gjort."
+    ),
+    "act_ssh_advice": "Slå av {what}. Funnene sier hva du beholder.",
+    "act_ssh_v1": "protokollversjon 1",
+    "act_ssh_cipher": "de svake krypteringsalgoritmene",
+    "act_ssh_kex": "de svake metodene for nøkkelutveksling",
+    "act_ssh_mac": "de svake meldingskodene (MAC)",
+    "act_self": (
+        "Det gjør de til vanlig. Se om hvert av dem er kommet til denne versjonen, og oppdater for "
+        "hånd dem som ikke er det."
+    ),
+    "act_last_for_windows": (
+        "Versjon 109 er den siste for denne Windows-versjonen. En nyere krever en nyere Windows."
+    ),
+    "act_to_the_last": (
+        "Oppdater til versjon 109, den siste for denne Windows-versjonen. En nyere krever en nyere "
+        "Windows."
+    ),
+    "act_left": "Også den utgaven har kjente sårbarheter: funnet forteller om dem.",
+    "act_left_used": (
+        "Den utgaven kan fortsatt ha sårbarheter som brukes i angrep: begrens også hvem og hva som "
+        "når programmet."
+    ),
+    "act_left_used_then": (
+        "Den utgaven kan fortsatt ha sårbarheter som brukes i angrep. {version} har dem ikke: gå "
+        "videre til den."
+    ),
+    "act_some_gone": (
+        "Installer {version}: den har ikke {n} av de {of} sårbarhetene som brukes i angrep. Ingen "
+        "kjent utgave retter resten: begrens hvem og hva som når programmet, eller fjern det."
+    ),
+    "act_last_of_line": (
+        "Installer {version} til du har gått videre: det er den siste utgaven av den "
+        "versjonslinjen."
+    ),
+    "act_remove_old": (
+        "Fjern denne versjonen når ingenting trenger den lenger: den ordinære støtten er slutt, og "
+        "versjon {newer} er også installert."
+    ),
+    "act_old_stays": "Fjern så den gamle versjonen: en ny blir installert ved siden av den.",
+    "act_remove_unfixed": (
+        "Fjern denne versjonen når ingenting trenger den lenger: sårbarhetene i den er bare rettet "
+        "i senere versjonslinjer, og versjon {newer} er også installert."
+    ),
+    "act_find_version": (
+        "Sussus kunne ikke lese versjonen, og kjente sårbarheter i dette programmet brukes i "
+        "angrep. Finn ut hvilken versjon det er, og oppdater det."
+    ),
+    "act_move_on": (
+        "Den ordinære støtten for den installerte versjonen er slutt: gå over til {version} eller "
+        "nyere, eller fjern programmet."
+    ),
+    "act_line": (
+        "Oppdater til {version} eller nyere, i en versjonslinje som fortsatt får "
+        "sikkerhetsoppdateringer."
+    ),
+    "act_example": "For eksempel {line}.",
+    "act_some_unnamed": "For noen av sårbarhetene er ingen rettet versjon oppgitt.",
+    "act_own": "Se rådet under funnet.",
+    "act_openssh_github": (
+        "Installer den nyeste utgaven fra prosjektet på GitHub. Windows Update oppdaterer ikke "
+        "denne serveren."
+    ),
+    "act_do_sshd-permit-root-login": (
+        "Sett PermitRootLogin til no i oppsettet av SSH-serveren, eller til prohibit-password der "
+        "root må logge inn med nøkkel. Logg inn som en navngitt bruker, som så bruker sudo."
+    ),
+    "act_do_sshd-password-auth": (
+        "Sett PasswordAuthentication til no og bruk nøkler. Der passord trengs, tillater du dem i "
+        "en Match-blokk for de brukerne eller adressene."
+    ),
+    "act_do_sshd-empty-passwords": (
+        "Sett PermitEmptyPasswords til no, og lås kontoene som ikke har passord, eller gi dem et."
+    ),
+    "act_do_world-writable-system-path": (
+        "Fjern skrivetilgangen for andre (chmod o-w), eller sett sticky bit på en mappe som må "
+        "være delt (chmod +t). Finn ut hva som åpnet dem."
+    ),
+    "act_do_sudo-nopasswd-all": (
+        "Begrens hver regel til kommandoene kontoen trenger, eller fjern NOPASSWD (og "
+        "!authenticate), slik at sudo ber om passordet."
+    ),
     "risk_heading": "Vurdering",
     "verdict_heading": "Vurdering per vert",
+    "verdict_counts": "Vertene etter vurderingen. {counts}.",
     "verdict_intro": (
         "Hver vert får ett av tre nivåer. Sussus foreslår et ut fra funnene og ut fra det den "
         "ikke fikk sjekket; der operatøren har satt et annet, vises begge."
@@ -2173,9 +2605,7 @@ _NB: dict[str, str] = {
         "Versjonen er den samme som før; Sussus sammenligner på en ny måte, eller "
         "sårbarhetsdataene er endret"
     ),
-    "reason_data_changed": (
-        "Versjonen er den samme som før; sårbarhetsdataene fører den ikke opp lenger"
-    ),
+    "reason_data_changed": ("Versjonen er den samme som før; dataene fører den ikke opp lenger"),
     "reason_web_target_not_scanned": "Webapplikasjonen ble ikke crawlet i den nye skanningen",
     "reason_page_not_crawled": "Siden ble ikke crawlet på nytt i den nye skanningen",
     "reason_parameter_not_probed": "Parameteren ble ikke testet på nytt i den nye skanningen",
@@ -2263,6 +2693,9 @@ _NB: dict[str, str] = {
         "Erstattet av et annet funn på verten som dekker det; det betyr ikke at det er rettet"
     ),
     "reason_login_showed_fix": "Innloggingen viste at verten har rettelsen",
+    "reason_login_showed_support": (
+        "Innloggingen viste at denne Windows-utgaven fortsatt får sikkerhetsoppdateringer"
+    ),
     "reason_other_release": (
         "Innloggingen viste at verten har en annen Windows-versjon enn den svakheten gjelder"
     ),

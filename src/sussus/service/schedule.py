@@ -958,7 +958,7 @@ def _compare(
                 lang=lang,
                 plugins=plugins,
                 out_dir=Path(schedule.data_dir) / eng.info.id / "reports",
-                formats=("html",),
+                formats=("html", "actions"),
                 baseline=previous,
             )
             result.notice.report = str(written.paths[0])

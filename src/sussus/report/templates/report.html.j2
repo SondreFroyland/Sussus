@@ -132,6 +132,19 @@ details.folded > summary { cursor: pointer; font-weight: 600; padding: .4rem 0; 
 ul.refs { margin: .2rem 0 .6rem; padding-left: 1.2rem; }
 ul.refs li { overflow-wrap: anywhere; }
 
+/* what to do */
+ol.actions { padding-left: 2rem; }
+ol.actions > li { margin: 0 0 1.1rem; }
+ol.actions h3 { margin: 0 0 .3rem; break-after: avoid; }
+.group { border-left: 3px solid var(--line); padding: .1rem 0 .1rem .8rem; margin: .5rem 0; }
+.group p { margin: .2rem 0; }
+.group .badge + .flag { margin-left: 0; }
+.group > p:first-child { break-after: avoid; }
+.targets { font-size: .92em; line-height: 1.7; }
+.target { display: inline-block; margin-right: 1rem; overflow-wrap: anywhere; }
+.done { border-left: 3px solid var(--line); padding: .1rem 0 .1rem .8rem; }
+.done p, .done ul { margin: .2rem 0; }
+
 /* hosts and changes */
 .host { margin: 0 0 1.8rem; }
 .host h3 { margin-bottom: .2rem; }
@@ -195,6 +208,8 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
     <h2>{{ t('contents') }}</h2>
     <ol>
       <li><a href="#summary">{{ t('sec_summary') }}</a></li>
+      <li><a href="#actions">{{ t('sec_actions') }}</a></li>
+      {% if verdicts %}<li><a href="#verdicts">{{ t('verdict_heading') }}</a></li>{% endif %}
       <li><a href="#scope">{{ t('sec_scope') }}</a></li>
       {% if since %}<li><a href="#since">{{ t('sec_since') }}</a></li>{% endif %}
       <li><a href="#findings">{{ t('sec_findings') }}</a></li>
@@ -241,9 +256,70 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
   {% for sentence in risk %}
   <p>{{ sentence }}</p>
   {% endfor %}
+  {% if verdicts %}<p>{{ verdict_counts }} <a href="#verdicts">{{ t('verdict_heading') }}</a></p>{% endif %}
+</section>
 
-  {% if verdicts %}
-  <h3 id="verdicts">{{ t('verdict_heading') }}</h3>
+<section id="actions" class="major">
+  <h2>{{ t('sec_actions') }}</h2>
+  {% for line in actions.covers %}
+  <p{% if not loop.first %} class="small"{% endif %}>{{ line }}</p>
+  {% endfor %}
+  {% if actions.later_only %}<p class="small">{{ actions.later_only }} <a href="#since">{{ t('sec_since') }}</a></p>{% endif %}
+  {% for past in actions.past %}
+  <div class="done">
+    <p><strong>{{ past.heading }}</strong></p>
+    <ul>
+    {% for line in past.lines %}
+      <li>{{ line }}</li>
+    {% endfor %}
+    </ul>
+    {% if past.note %}<p class="small">{{ past.note }}</p>{% endif %}
+  </div>
+  {% endfor %}
+  {% if actions.rows %}
+  <p class="small muted">{{ t('act_intro') }}{% if actions.states %} {{ actions.states }}{% endif %}</p>
+  <ol class="actions">
+  {% for a in actions.rows %}
+    <li id="{{ a.anchor }}">
+      <h3>{{ a.name }} <span class="muted small">({{ a.hosts }})</span></h3>
+      {% for g in a.groups %}
+      <div class="group">
+        <p><span class="badge {{ g.css }}">{{ g.severity }}</span>{% if g.exploited %} <span class="badge sev-critical">{{ t('act_exploited') }}</span>{% endif %}{% if g.check_first %} <span class="flag">{{ t('act_check_first') }}</span>{% endif %} {{ g.advice }}</p>
+        {% if g.command %}<p><code>{{ g.command }}</code></p>{% endif %}
+        {% for note in g.notes %}
+        <p class="small muted">{{ note }}</p>
+        {% endfor %}
+        {% if g.folded %}<details class="folded"><summary>{{ g.folded }}</summary>{% endif %}
+        <p class="targets">
+        {%- for h in g.hosts -%}
+          <span class="target">{% for p in h.places %}<a class="mono" href="#{{ p.anchor }}">{{ p.label }}</a>{% if not loop.last %}, {% endif %}{% endfor %}{% if h.name %} <span class="muted">{{ h.name }}</span>{% endif %}{% if h.about %} <span class="muted">({{ h.about }})</span>{% endif %}{% if h.state %} <span class="flag">{{ h.state }}</span>{% endif %}{% if h.found %} <a class="flag" href="#since">{{ h.found }}</a>{% endif %}</span>{% if not loop.last %} {% endif %}
+        {%- endfor -%}
+        </p>
+        {% if g.folded %}</details>{% endif %}
+      </div>
+      {% endfor %}
+    </li>
+  {% endfor %}
+  </ol>
+  {% endif %}
+  {% if actions.questions %}
+  <h3>{{ t('act_questions') }}</h3>
+  <p>{{ t('act_questions_intro') }} <code>{{ actions.accept }}</code></p>
+  <ul>
+  {% for q in actions.questions %}
+    <li>{{ q.name }}: {% for p in q.places %}<a class="mono" href="#{{ p.anchor }}">{{ p.label }}</a> <span class="mono small muted">{{ p.id }}</span>{% if not loop.last %}, {% endif %}{% endfor %}</li>
+  {% endfor %}
+  </ul>
+  {% endif %}
+  {% for line in actions.limits %}
+  <p class="{{ 'note' if loop.first else '' }}">{{ line }}</p>
+  {% endfor %}
+  {% if actions.see_gaps %}<p><a href="#coverage-gaps">{{ t('act_see_gaps') }}</a></p>{% endif %}
+</section>
+
+{% if verdicts %}
+<section id="verdicts" class="major">
+  <h2>{{ t('verdict_heading') }}</h2>
   <p class="small">{{ t('verdict_intro') }}{% if verdict_since %} {{ verdict_since }}{% endif %}</p>
   <table>
     <thead><tr><th>{{ t('col_host') }}</th><th>{{ t('col_level') }}</th><th>{{ t('col_basis') }}</th></tr></thead>
@@ -257,27 +333,8 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
     {% endfor %}
     </tbody>
   </table>
-  {% endif %}
-
-  <h3>{{ t('top_heading') }}</h3>
-  {% if findings %}
-  <table>
-    <thead><tr><th class="num">{{ t('col_priority') }}</th><th>{{ t('col_severity') }}</th><th>{{ t('col_title') }}</th><th>{{ t('col_target') }}</th></tr></thead>
-    <tbody>
-    {% for f in findings[:top_count] %}
-      <tr>
-        <td class="num">{{ f.priority }}</td>
-        <td><span class="badge {{ f.css }}">{{ f.severity }}</span>{% if f.kev %} <span class="badge sev-critical">KEV</span>{% endif %}</td>
-        <td><a href="#{{ f.anchor }}">{{ f.heading }}</a></td>
-        <td class="mono">{{ f.target }}</td>
-      </tr>
-    {% endfor %}
-    </tbody>
-  </table>
-  {% else %}
-  <p class="muted">{{ t('top_none') }}</p>
-  {% endif %}
 </section>
+{% endif %}
 
 <section id="scope" class="major">
   <h2>{{ t('sec_scope') }}</h2>
@@ -317,7 +374,7 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
   </table>
   {% endif %}
 
-  <h3>{{ t('gaps_heading') }}</h3>
+  <h3 id="coverage-gaps">{{ t('gaps_heading') }}</h3>
   {% if gaps.text %}
   <p>{{ gaps.text }}</p>
   {% endif %}
@@ -337,7 +394,7 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
     <thead><tr><th>{{ t('col_target') }}</th><th>{{ t('h_note') }}</th></tr></thead>
     <tbody>
     {% for h in gaps.hosts %}
-      <tr><td class="mono">{{ h.address }}</td><td>{{ h.note }}</td></tr>
+      <tr><td class="mono">{{ h.address }}</td><td>{{ h.reason }}</td></tr>
     {% endfor %}
     </tbody>
   </table>
@@ -362,7 +419,7 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
     <thead><tr><th>{{ t('col_target') }}</th><th>{{ t('col_reason') }}</th></tr></thead>
     <tbody>
     {% for w in gaps.web %}
-      <tr><td class="mono">{{ w.label }}</td><td>{{ w.reason }}</td></tr>
+      <tr><td class="mono">{{ w.address }}</td><td>{{ w.reason }}</td></tr>
     {% endfor %}
     </tbody>
   </table>
@@ -382,7 +439,7 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
   </table>
   {% endif %}
   {% for why, servers in gaps.openssh.items() %}
-  <p>{{ t('gaps_openssh_' ~ why) }} <span class="mono">{{ servers }}</span></p>
+  <p>{{ why }} <span class="mono">{{ servers }}</span></p>
   {% endfor %}
 
   <h3>{{ t('vulndb_heading') }}</h3>
@@ -434,7 +491,11 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
 {% macro package_summary(p) %}
   <div class="pkgsum">
     <p>{{ p.text }}{% if p.upstream %} {{ p.upstream }}{% endif %}</p>
+    {% if p.command %}
     <p class="small">{{ t('pkg_command') }} <code>{{ p.command }}</code>{% if p.command_all %} <span class="muted">{{ p.command_all }}</span>{% endif %}{% if p.reboot %}<br>{{ p.reboot }}{% endif %}</p>
+    {% else %}
+    <p class="small">{{ p.reboot }}</p>
+    {% endif %}
     <p class="small"><span class="muted">{{ t('pkg_top') }}:</span> {% for x in p.top %}<a href="#{{ x.anchor }}">{{ x.name }}</a> <span class="muted">({{ x.priority }})</span>{% if not loop.last %}, {% endif %}{% endfor %}</p>
   </div>
 {% endmacro %}
@@ -446,6 +507,7 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
       {% endif %}
       {% if f.kind %}<p class="kind">{{ f.kind }}</p>{% endif %}
       <h3>{{ f.heading }}</h3>
+      {% if f.action and f.action[0] %}<p class="small"><span class="muted">{{ t('act_link') }}:</span> <a href="#{{ f.action[0] }}">{{ f.action[1] }}</a></p>{% elif f.action %}<p class="small muted">{{ f.action[1] }}</p>{% endif %}
       {% if f.stored_title %}<p class="stored-title">{{ t('f_stored_title') }}: {{ f.stored_title }}</p>{% endif %}
       <dl class="meta">
         <dt>{{ t('f_priority') }}</dt><dd><strong>{{ f.priority }}</strong></dd>
@@ -524,7 +586,7 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
 
 <section id="findings" class="major">
   <h2>{{ t('sec_findings') }}</h2>
-  {% if not findings %}
+  {% if not total %}
   <p class="muted">{{ t('findings_none') }}</p>
   {% endif %}
   {% if programs %}

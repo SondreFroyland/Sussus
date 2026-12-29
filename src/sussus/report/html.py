@@ -17,6 +17,7 @@ names are literals here, never derived from report data.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from functools import partial
 from typing import Any
 from urllib.parse import urlsplit
@@ -25,7 +26,6 @@ from jinja2 import Environment, PackageLoader, StrictUndefined
 
 from sussus.findings.models import CheckRun, Confidence, Finding, Severity
 from sussus.findings.priority import priority
-from sussus.findings.verdict import ssh_reason
 from sussus.matching.distro import (
     OS_EOL_PLUGIN_ID,
     PACKAGE_PLUGIN_ID,
@@ -44,7 +44,17 @@ from sussus.matching.windows import KEV_OTHER_PLUGIN_ID as WINDOWS_KEV_OTHER_PLU
 from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV_PLUGIN_ID
 from sussus.matching.windows_missing import DOTNET_PLUGIN_ID, UPDATE_PLUGIN_ID
 from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
+from sussus.report.actions import ActionList, build_actions, finding_ids, told_of_programs
+from sussus.report.actions_view import action_anchor, actions_view
 from sussus.report.diff import NOT_DECIDED, Change, DiffEntry, DiffResult, gaps_of
+from sussus.report.gaps import (
+    GapKind,
+    by_profile,
+    checks_off,
+    host_gaps,
+    profile_name,
+    sites_texts,
+)
 from sussus.report.i18n import (
     change_label,
     confidence_label,
@@ -56,24 +66,27 @@ from sussus.report.i18n import (
     label,
     reason_label,
     severity_label,
-    stage_status_text,
     status_label,
     t,
     verdict_reason_text,
 )
-from sussus.report.installed import program_blocks, program_gap_texts, program_notes
-from sussus.report.model import Lang, ReportData, ReportFinding, kev_known, with_product
+from sussus.report.installed import program_blocks, program_notes
+from sussus.report.model import (
+    Lang,
+    ReportData,
+    ReportFinding,
+    kev_known,
+    shown_at,
+    with_product,
+)
 from sussus.report.packages import keeps_article, package_summaries
 from sussus.report.programs import place, program_rows
 from sussus.report.since import SinceScan
 from sussus.report.verdict import had_no_database
 from sussus.report.windows import (
-    open_windows_hosts,
-    openssh_gaps,
     settings_lines,
     settings_read,
     shown_cves,
-    unread_settings_hosts,
     update_lines,
 )
 from sussus.ssh.checks import (
@@ -124,7 +137,6 @@ _KIND_LABEL = {
     OPENSSH_PLUGIN_ID: "label_windows_openssh",
     **dict.fromkeys(SETTINGS_PLUGIN_IDS, "label_windows_settings"),
 }
-MAX_SITES_SHOWN = 3  # per port: a target can name a new one in every answer
 _LIMITS = (
     "global_rps",
     "per_host_rps",
@@ -135,7 +147,7 @@ _LIMITS = (
     "read_timeout_s",
     "host_timeout_s",
 )
-_TOP = 5
+_TOP = 5  # findings whose articles always stand open
 
 _ENV = Environment(
     loader=PackageLoader("sussus.report", "templates"),
@@ -166,6 +178,15 @@ def safe_href(url: str) -> str | None:
 def render_html(report: ReportData) -> str:
     """The whole report as one HTML document."""
     lang = report.lang
+    actions = build_actions(report)
+    # Where each finding stands in the list: (anchor, name), or why it does not: ("", text).
+    listed = {
+        finding_id: (action_anchor(number), action.name)
+        for number, action in enumerate(actions.actions, 1)
+        for finding_id in finding_ids(action)
+    }
+    why = t(lang, "act_kept_article")
+    listed |= {item.finding.id: ("", why) for item in actions.kept}
     context = {
         "lang": lang,
         "t": partial(t, lang),
@@ -201,17 +222,17 @@ def render_html(report: ReportData) -> str:
         "confidence_levels": [
             (confidence_label(lang, c), t(lang, f"conf_{c.value}_desc")) for c in Confidence
         ],
-        "findings": [_finding(report, f) for f in report.findings],
-        **_package_views(report),
+        "actions": actions_view(report, actions),
+        **_package_views(report, listed),
         **_program_views(report),
-        **_installed_views(report),
-        "suppressed": [_finding(report, f) for f in report.suppressed],
+        **_installed_views(report, actions),
+        "suppressed": [_finding(report, f, listed) for f in report.suppressed],
         "suppressed_count": len(report.suppressed),
         "suppressed_intro": t(lang, "suppressed_intro"),
         "suppressed_as_of": t(lang, "suppressed_as_of", n=len(report.suppressed)),
-        "top_count": _TOP,
         "hosts": _hosts(report),
         "verdicts": _verdicts(report),
+        "verdict_counts": _verdict_counts(report),
         "ssh": (ssh_rows := _ssh(report)),
         "ssh_config": any(r["config"] for r in ssh_rows),
         # What was done on Linux hosts is told only when there is one, and how packages
@@ -249,14 +270,9 @@ def _text(value: object) -> str:
     return "" if value is None else str(value)
 
 
-def _target(host: str, port: int | None, proto: str) -> str:
-    shown = f"[{host}]" if ":" in host and port is not None else host
-    return f"{shown}/{proto}" if port is None else f"{shown}:{port}/{proto}"
-
-
 def _run_target(run: CheckRun) -> str:
-    target = _target(run.host, run.port, run.proto)
-    return f"{target} ({run.site})" if run.site else target
+    shown = shown_at(run.host, run.port, run.proto)
+    return f"{shown} ({run.site})" if run.site else shown
 
 
 def _priority_text(lang: Lang, score: float | None) -> str:
@@ -430,24 +446,10 @@ def _method(report: ReportData) -> list[tuple[str, str]]:
         (t(lang, "f_ports"), _text(ports) if ports else t(lang, "not_recorded")),
         (t(lang, "f_engine"), _engine(report)),
     ]
-    profile = _profile_name(report)
+    profile = profile_name(report)
     if profile:
         rows.insert(0, (t(lang, "f_profile"), profile))
     return rows
-
-
-def _profile_name(report: ReportData) -> str:
-    """The scan profile as recorded with the scan, in the report language."""
-    profile = report.info.get("profile")
-    if not isinstance(profile, dict) or not isinstance(profile.get("id"), str):
-        return ""
-    name = profile.get("name")
-    translations = profile.get("translations")
-    if report.lang != "en" and isinstance(translations, dict):
-        local = translations.get(report.lang)
-        if isinstance(local, dict) and isinstance(local.get("name"), str):
-            name = local["name"]
-    return f"{name} ({profile['id']})" if isinstance(name, str) and name else profile["id"]
 
 
 def _method_text(report: ReportData) -> list[str]:
@@ -491,38 +493,29 @@ def _gaps(report: ReportData) -> dict[str, Any]:
     recorded for what such a scan missed, so the check runs alone would call the
     coverage complete. The same holds for a scan whose profile turned off the
     engagement's SSH login, or turned off or lowered its web testing."""
-    lang = report.lang
-    hosts = [{"address": h.address, "note": h.note} for h in report.hosts if not h.complete]
-    ssh = [
-        {"address": g.host, "reason": verdict_reason_text(lang, ssh_reason(g))}
-        for g in report.ssh_gaps
-    ]
-    ssh += [{"address": a, "reason": t(lang, "gaps_windows")} for a in open_windows_hosts(report)]
-    ssh += [
-        {"address": a, "reason": t(lang, "gaps_windows_settings")}
-        for a in unread_settings_hosts(report)
-    ]
-    ssh += [{"address": a, "reason": why} for a, why in program_gap_texts(report).items()]
-    off = report.info.get("checks_enabled") is False
-    checks = [
-        {"address": g.hosts[0], "reason": stage_status_text(lang, g.reason)}
-        for g in report.stage_gaps
-        if g.key == "checks_incomplete"
-    ]
-    web = [
-        {"label": g.web_target, "reason": stage_status_text(lang, g.reason)}
-        for g in report.stage_gaps
-        if g.key == "web_incomplete"
-    ]
+    lang, found = report.lang, host_gaps(report)
+
+    def rows_of(kind: GapKind) -> list[dict[str, str]]:
+        return [
+            {"address": gap.label or gap.hosts[0], "reason": gap.reason}
+            for gap in found
+            if gap.kind == kind
+        ]
+
+    off, checks = checks_off(report), rows_of("checks")
+    servers: dict[str, list[str]] = {}
+    for gap in found:
+        if gap.kind == "openssh":
+            servers.setdefault(gap.reason, []).append(gap.label)
     rows: dict[str, Any] = {
         "off": t(lang, "gaps_checks_off") if off else "",
-        "hosts": hosts,
+        "hosts": rows_of("scan"),
         "checks": checks,
-        "web": web,
-        "by_profile": [*_web_reduced(report), *_ssh_not_run(report)],
-        "sites": _sites_not_asked(report),
-        "ssh": ssh,
-        "openssh": openssh_gaps(report),
+        "web": rows_of("web"),
+        "by_profile": by_profile(report),
+        "sites": sites_texts(report),
+        "ssh": rows_of("ssh"),
+        "openssh": {why: ", ".join(names) for why, names in servers.items()},
     }
     if not report.check_runs:
         # Nothing recorded, and the lines above do not say why.
@@ -546,58 +539,6 @@ def _gaps(report: ReportData) -> dict[str, Any]:
         for (plugin_id, status, detail), targets in sorted(grouped.items())
     ]
     return {"text": t(lang, "gaps_intro"), "groups": groups, **rows}
-
-
-def _sites_not_asked(report: ReportData) -> list[str]:
-    """The sites that ports send visitors to and nobody asked. The target chose the names, so
-    the advice is to look at the agreement, not to list them."""
-    lang = report.lang
-    named: dict[tuple[str, int], list[str]] = {}
-    for host, port, url in report.sites_not_asked:
-        named.setdefault((host, port), []).append(url)
-    lines = []
-    for (host, port), urls in named.items():
-        more = len(urls) - MAX_SITES_SHOWN
-        shown = ", ".join(urls[:MAX_SITES_SHOWN])
-        if more > 0:
-            shown = t(lang, "gaps_site_more", urls=shown, n=more)
-        lines.append(t(lang, "gaps_site", target=_target(host, port, "tcp"), urls=shown))
-    listed = report.info.get("resolved_names") or {}
-    if any(urlsplit(url).hostname not in listed for _, _, url in report.sites_not_asked):
-        lines.append(t(lang, "gaps_site_scope"))
-    return lines
-
-
-def _web_reduced(report: ReportData) -> list[str]:
-    """That the scan's profile turned off or lowered the engagement's web testing, what
-    the scan did not do because of it, and the web applications the engagement lists."""
-    web, lang = report.web_reduced, report.lang
-    if web is None:
-        return []
-    profile = _profile_name(report)
-    if web.reason == "level_off_in_profile":
-        lines = [t(lang, "gaps_web_off", level=web.level, profile=profile)]
-    else:
-        lines = []
-        if web.reason == "level_lowered_in_profile":
-            key = f"gaps_web_lowered_{web.scan_level}"  # to passive or to active
-            lines.append(t(lang, key, level=web.level, profile=profile))
-        if web.intrusive_off:
-            lines.append(t(lang, "gaps_web_no_intrusive", profile=profile))
-    if web.targets:
-        lines.append(t(lang, "gaps_web_targets", targets=", ".join(web.targets)))
-    return lines
-
-
-def _ssh_not_run(report: ReportData) -> list[str]:
-    """That the scan's profile turned the engagement's SSH login off, and for which hosts."""
-    off, lang = report.ssh_not_run, report.lang
-    if off is None:
-        return []
-    lines = [t(lang, "gaps_ssh_off", level=off.level, profile=_profile_name(report))]
-    if off.hosts:
-        lines.append(t(lang, "gaps_ssh_off_hosts", hosts=", ".join(off.hosts)))
-    return lines
 
 
 def _vulndb(report: ReportData) -> dict[str, Any]:
@@ -673,12 +614,16 @@ def _kev_count(report: ReportData) -> str:
     return "–" if unknown else str(count)  # noqa: RUF001
 
 
-def _finding(report: ReportData, item: ReportFinding) -> dict[str, Any]:
+def _finding(
+    report: ReportData, item: ReportFinding, listed: Mapping[str, tuple[str, str]]
+) -> dict[str, Any]:
+    """``listed``: where the open findings stand in the list of actions, or why they do not."""
     lang, f = report.lang, item.finding
     kind = _KIND_LABEL.get(f.plugin_id)
     return {
         "id": f.id,
         "anchor": f"f-{f.id}",
+        "action": listed.get(f.id),
         "heading": item.name,
         "kind": t(lang, kind) if kind else "",
         "stored_title": f.title if f.title != item.name else "",
@@ -734,6 +679,16 @@ _LEVEL_CSS = {
 }
 
 
+def _verdict_counts(report: ReportData) -> str:
+    """How many hosts have each level, for the summary: the table has a row per host."""
+    levels: list[str] = [verdict.level for verdict in report.verdicts]
+    counts = ", ".join(
+        f"{t(report.lang, f'level_{level}')}: {format_count(report.lang, levels.count(level))}"
+        for level in _LEVEL_CSS
+    )
+    return t(report.lang, "verdict_counts", counts=counts)
+
+
 def _verdicts(report: ReportData) -> list[dict[str, Any]]:
     """One row per host: the level that holds, why it was suggested, and any override."""
     lang = report.lang
@@ -786,7 +741,7 @@ def _program_views(report: ReportData) -> dict[str, Any]:
         only = [site or t(lang, "prog_by_address") for site in r.access_sites]
         row: dict[str, Any] = {
             "name": f"{r.name} {r.version}".strip(),
-            "where": _target(r.host, r.port, r.proto),
+            "where": shown_at(r.host, r.port, r.proto),
             "sites": ", ".join(names) if any(r.sites) else "",
             "access": t(lang, f"access_{r.access}") if r.access else "",
             "access_sites": ", ".join(only) if len(only) < len(names) else "",
@@ -825,9 +780,9 @@ def _program_views(report: ReportData) -> dict[str, Any]:
     }
 
 
-def _installed_views(report: ReportData) -> dict[str, Any]:
+def _installed_views(report: ReportData, actions: ActionList) -> dict[str, Any]:
     """The installed programs of each Windows host, and the line under the summary tiles."""
-    lang, blocks = report.lang, program_blocks(report)
+    lang, blocks = report.lang, program_blocks(report, told_of_programs(actions))
     for block in blocks:
         for row in block["rows"]:
             severity = row["severity"]
@@ -847,7 +802,7 @@ def _installed_views(report: ReportData) -> dict[str, Any]:
     }
 
 
-def _package_views(report: ReportData) -> dict[str, Any]:
+def _package_views(report: ReportData, listed: Mapping[str, tuple[str, str]]) -> dict[str, Any]:
     """The per-host package summaries and the findings section's open and folded
     articles (docs/report-package-summary.md)."""
     lang = report.lang
@@ -863,7 +818,7 @@ def _package_views(report: ReportData) -> dict[str, Any]:
         elif where is None and item.finding.host in folding:
             where = (item.finding.host,)
         if where is None or keeps_article(item, top_ids):
-            open_items.append(_finding(report, item))
+            open_items.append(_finding(report, item, listed))
         else:
             folded.setdefault(where, []).append(item)
     views = []
@@ -883,9 +838,11 @@ def _package_views(report: ReportData) -> dict[str, Any]:
                 "host": s.host,
                 "text": " ".join(facts),
                 "upstream": t(lang, "pkg_upstream", n=s.upstream) if s.upstream else "",
-                "command": s.command,
+                "command": "" if s.restart_only else s.command,
                 "command_all": "" if s.security_only else t(lang, "pkg_command_all"),
-                "reboot": t(lang, "pkg_reboot") if s.reboot else "",
+                "reboot": t(lang, "act_restart" if s.restart_only else "pkg_reboot")
+                if s.reboot
+                else "",
                 "top": [
                     {
                         "anchor": f"f-{i.finding.id}",
@@ -905,7 +862,10 @@ def _package_views(report: ReportData) -> dict[str, Any]:
         ),
         "findings_open": open_items,
         "findings_folded": [
-            {"label": _folded_label(lang, items), "findings": [_finding(report, i) for i in items]}
+            {
+                "label": _folded_label(lang, items),
+                "findings": [_finding(report, i, listed) for i in items],
+            }
             for items in folded.values()
         ],
     }
@@ -1178,7 +1138,7 @@ def _web_location(f: Finding) -> str:
 
 
 def _where(f: Finding) -> str:
-    return _web_location(f) or _target(f.host, f.port, f.proto) + f.only_at
+    return _web_location(f) or shown_at(f.host, f.port, f.proto) + f.only_at
 
 
 def _host_finding(lang: Lang, item: ReportFinding) -> dict[str, str]:

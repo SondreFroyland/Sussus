@@ -15,6 +15,8 @@ import re
 from typing import Any
 
 from sussus.findings.models import Severity
+from sussus.report.actions import actions_record, build_actions, finding_ids
+from sussus.report.gaps import gap_hosts, not_scanned
 from sussus.report.model import ReportData, ReportFinding
 from sussus.report.packages import package_summaries
 from sussus.report.programs import program_rows
@@ -162,10 +164,13 @@ def report_to_dict(report: ReportData) -> dict[str, Any]:
         },
         "hosts": [
             host.model_dump(mode="json")
-            | {"finding_ids": [f.id for f in every if f.host == host.address]}
+            | {"finding_ids": [rf.finding.id for rf in report.found_on(host.address)]}
             | ({"verdict": verdicts[host.address].record()} if host.address in verdicts else {})
             for host in report.hosts
         ],
+        # What to do with them (report/actions.py).
+        "action_list": actions_record(build_actions(report))
+        | {"gap_hosts": gap_hosts(report), "not_scanned": not_scanned(report)},
         "findings": [_finding(rf, report.lang) for rf in report.findings],
         # Findings a triage decision held on: recorded by the scan, set aside by
         # a decision. Same shape as ``findings``.
@@ -203,7 +208,7 @@ def to_json(report: ReportData) -> str:
     return json.dumps(report_to_dict(report), indent=2, ensure_ascii=False, sort_keys=False)
 
 
-MAX_CSV_CVES = 1000
+MAX_CSV_IDS = 1000
 CSV_HEADER = (
     "priority",
     "severity",
@@ -234,6 +239,34 @@ CSV_HEADER = (
     "triage",
     "triage_reason",
     "sites",
+    "action",  # the key in the list of actions; empty when none takes care of it
+)
+
+# One row per action, host and place: for a ticket system, or several customers' in one sheet.
+ACTIONS_CSV_HEADER = (
+    "engagement",
+    "client",
+    "scan_id",
+    "scan_started_at",
+    "action",
+    "name",
+    "kind",
+    "severity",
+    "exploited",
+    "check_first",
+    "state",
+    "advice",
+    "command",
+    "host",
+    "hostname",
+    "about",
+    "line",
+    "place",
+    "port",
+    "proto",
+    "finding_ids",
+    "later_finding_ids",
+    "found_after_scan",
 )
 
 # A spreadsheet reads a cell starting with one of these as a formula (OWASP
@@ -267,13 +300,13 @@ def guard_cell(value: str | float | None) -> str | float | None:
     return value
 
 
-def _cves(cves: tuple[str, ...]) -> str:
+def _ids(ids: tuple[str, ...]) -> str:
     """Excel cuts a cell at 32,767 characters: at most 1,000, and how many more there are."""
-    more = len(cves) - MAX_CSV_CVES
-    return " ".join(cves[:MAX_CSV_CVES]) + (f" (+{more} more)" if more > 0 else "")
+    more = len(ids) - MAX_CSV_IDS
+    return " ".join(ids[:MAX_CSV_IDS]) + (f" (+{more} more)" if more > 0 else "")
 
 
-def _row(rf: ReportFinding) -> list[str | float | None]:
+def _row(rf: ReportFinding, action: str) -> list[str | float | None]:
     f = rf.finding
     top = max(f.cvss, key=lambda metric: metric.base_score, default=None)
     cells: list[str | float | None] = [
@@ -290,7 +323,7 @@ def _row(rf: ReportFinding) -> list[str | float | None]:
         f.id,
         rf.name,
         f.title,
-        _cves(f.cve),
+        _ids(f.cve),
         " ".join(f.cwe),
         None if top is None else top.base_score,
         "" if top is None else top.vector,
@@ -308,6 +341,7 @@ def _row(rf: ReportFinding) -> list[str | float | None]:
         + (f", through {rf.triage.until}" if rf.triage.until else "")
         + ")",
         f.shown_as,
+        action,
     ]
     return [guard_cell(cell) for cell in cells]
 
@@ -321,5 +355,77 @@ def to_csv(report: ReportData) -> str:
     # ``report.findings`` is already in ``sort_key`` order: unrated findings sit
     # just below a High with CVSS 7.0 and no EPSS (inside the KEV range when in
     # KEV), confidence breaks ties. Sorting on the score column would undo that.
-    writer.writerows(_row(rf) for rf in report.all_findings())
+    listed = {i: a.key for a in build_actions(report).actions for i in finding_ids(a)}
+    writer.writerows(_row(rf, listed.get(rf.finding.id, "")) for rf in report.all_findings())
+    return out.getvalue()
+
+
+def to_actions_csv(report: ReportData) -> str:
+    """One row per action, host and place, in the order of the list, and then what the earlier
+    scan asked for and this one does not. Written as ``to_csv``."""
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\r\n")
+    writer.writerow(ACTIONS_CSV_HEADER)
+    scan, engagement = report.scan, report.engagement
+    client = engagement.info.client if engagement is not None else ""
+    actions = build_actions(report)
+    for action in actions.actions:
+        for group in action.groups:
+            for row in group.hosts:
+                for place in row.places:
+                    cells = [
+                        scan.engagement_id,
+                        client,
+                        scan.id,
+                        scan.started_at,
+                        action.key,
+                        action.name,
+                        group.kind,
+                        group.severity.value,
+                        "true" if group.exploited else "false",
+                        "true" if group.check_first else "false",
+                        row.state,
+                        group.text,
+                        group.command,
+                        row.host,
+                        row.hostname,
+                        row.about,
+                        row.line,
+                        place.full,
+                        place.port,
+                        place.proto,
+                        _ids(place.finding_ids),
+                        _ids(place.later_ids),
+                        "" if place.found is None else place.found.isoformat(),
+                    ]
+                    writer.writerow([guard_cell(cell) for cell in cells])
+    for state, some in (("done", actions.done), ("not_retested", actions.not_retested)):
+        for past in some:
+            for host, ids in past.finding_ids.items():
+                cells = [
+                    scan.engagement_id,
+                    client,
+                    scan.id,
+                    scan.started_at,
+                    past.key,
+                    past.name,
+                    "",
+                    past.severity.value,
+                    "true" if past.exploited else "false",
+                    "",
+                    state,
+                    "",
+                    "",
+                    host,
+                    "",
+                    "",
+                    "",
+                    host,
+                    None,
+                    "",
+                    _ids(ids),
+                    "",
+                    "",
+                ]
+                writer.writerow([guard_cell(cell) for cell in cells])
     return out.getvalue()

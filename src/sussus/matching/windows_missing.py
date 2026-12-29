@@ -99,6 +99,17 @@ NEEDS_MORE = {
         " No update turns it on.",
     ),
 }
+
+
+def asks_for_more(f: Finding) -> bool:
+    """Whether the login showed that the host has the updates for all of a guess, so that only
+    what they do not do remains (``_summary_note`` joins the advice for several)."""
+    rest = f.remediation
+    for _, advice in NEEDS_MORE.values():
+        rest = rest.replace(advice, "")
+    return bool(f.remediation) and not rest.strip()
+
+
 # What the login says of a guess or a direct test is the last part of its evidence: a
 # scan that is matched again replaces it.
 _FROM_LOGIN = " From the login: "

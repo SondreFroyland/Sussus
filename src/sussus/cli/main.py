@@ -1258,8 +1258,8 @@ def report(
         typer.Option("--scan", metavar="SCAN_ID", help="Scan to report (default: latest)."),
     ] = None,
     formats: Annotated[
-        str, typer.Option("--format", help="Comma-separated: html, json, csv.")
-    ] = "html,json,csv",
+        str, typer.Option("--format", help="Comma-separated: html, json, csv, actions.")
+    ] = "html,json,csv,actions",
     lang: Annotated[
         str | None, typer.Option("--lang", help="nb or en (default: from the engagement file).")
     ] = None,
@@ -1285,7 +1285,8 @@ def report(
     ] = False,
     data_dir: DataDirOption = Path("engagements"),
 ) -> None:
-    """Write HTML, JSON and CSV reports of a scan. Reads local data only; sends nothing."""
+    """Write HTML, JSON and CSV reports of a scan, and its list of actions as CSV. Reads
+    local data only; sends nothing."""
     loaded = _load(file)
     eng = loaded.engagement
     wanted = [f.strip().lower() for f in formats.split(",") if f.strip()]

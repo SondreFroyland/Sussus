@@ -90,6 +90,14 @@ def test_report_writes_every_format_with_a_baseline(tmp_path: Path) -> None:
     assert document["diff"]["counts"]["closed"] == 1
     csv_text = (out / f"{stem}.csv").read_bytes().decode("utf-8-sig")
     assert "'=HYPERLINK" in csv_text  # formula neutralised
+    actions = (out / f"{stem}-actions.csv").read_bytes().decode("utf-8-sig").splitlines()
+    assert actions[0].startswith("engagement,client,scan_id,")
+    assert all(line.startswith("LAB-2026-001,") and new in line for line in actions[1:])
+    assert len(actions) > 1
+    # Every file the command wrote is named to the operator.
+    assert {p.name for p in out.iterdir()} == {
+        f"{stem}{end}" for end in (".html", ".json", ".csv", "-actions.csv")
+    }
 
     english = runner.invoke(
         app,

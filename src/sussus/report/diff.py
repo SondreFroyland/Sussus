@@ -196,7 +196,14 @@ V. Rule 6 closes a match on a version (``cve-version-match``), but the version i
    the sources had been read (``vulndb_readers``), is another, or the older scan kept
    neither. (For what a check read: ``component_matching`` and ``component_readers``.)
    Else closed [``data_changed``]: only the data can have changed. The same for the flaws of an
-   installed program (rule WP).
+   installed program (rule WP), and [``data_changed``] always for an end of life
+   (``software-eol``, ``os-eol``, ``windows-eol``) of the same version or release, for the
+   update of a package that is installed in the same version (of the kernel: and runs; on
+   Debian and Ubuntu only that one counts), for a
+   guess about a Windows whose build the network showed again, unless a direct test answered
+   it, and for missing Windows updates when the login read the same as before. But an end of
+   life that a login shows not to hold, because the host gets paid updates (ESU) or has an
+   edition with longer support, is closed [``login_showed_support``].
 7. Otherwise -> not re-tested [``check_not_run``]; ``detail`` carries the
    newer check run's status and detail when there is one (for example
    ``not_run: needs Nmap``).
@@ -259,6 +266,9 @@ SW. A Windows end-of-life finding from a login (``windows-eol`` with ``via``
     -> not re-tested [``support_not_judged``]. So is the network's finding when
     the newer login could not judge the support and its build can be the same
     machine: the login took the finding over (``replaced_by_login``).
+SN. An exploited flaw without an update (``ssh-package-no-update``) that the newer scan has
+    an ``ssh-package-update`` finding of: the update came out, and is missing -> closed
+    [``replaced``].
 WU. ``windows-update-missing`` and ``windows-dotnet-missing``
     (``matching/windows_missing.py``): the newer scan could not judge them, for
     example without Microsoft's data (``matching.updates``, ``matching.dotnet``),
@@ -390,7 +400,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from enum import StrEnum
 from functools import lru_cache
-from typing import Any
+from typing import Any, Final
 from urllib.parse import urlsplit
 
 from sussus.discovery.models import Host, Service
@@ -424,6 +434,7 @@ from sussus.matching.versions import release_numbers
 from sussus.matching.windows import (
     DIRECT_TESTS,
     NO_SMBV1,
+    OTHER_SERVER,
     SMBV1_CHECK,
     UNNAMED_SERVER,
     other_parts,
@@ -451,7 +462,12 @@ from sussus.matching.windows_gaps import (
     version_change,
     versions_judged,
 )
-from sussus.matching.windows_host import another_machine, can_be_build, same_windows
+from sussus.matching.windows_host import (
+    another_machine,
+    can_be_build,
+    finding_build,
+    same_windows,
+)
 from sussus.matching.windows_missing import DOTNET_PLUGIN_ID, UPDATE_PLUGIN_ID
 from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
 from sussus.matching.windows_openssh import exploited_in
@@ -496,6 +512,9 @@ class DiffEntry:
     previous: Finding | None = None  # unchanged, or new at one more name: the older copy
     # New, and told already: ``sussus watch`` found it between the scans.
     told: datetime | None = None
+    # New: whether the older scan looked and had nothing there. None: that cannot be told, or
+    # ``reason`` says why the finding is no news.
+    looked: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -523,6 +542,39 @@ class ScanSnapshot:
     # finding id -> when ``sussus watch`` found it on what an earlier scan read (schema 9).
     # Where the id changes with the data: what the finding is about (``_told_of``).
     told: dict[str, list[str]] = field(default_factory=dict)
+    # ``installed``, by host and name.
+    _installed: dict[str, dict[str, set[tuple[str, ...]]]] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
+
+    # By host: most rules look among a host's own, and a large scan has thousands of each.
+    _found: dict[str, list[Finding]] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
+    _runs: dict[str, list[CheckRun]] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
+
+    def found_on(self, host: str) -> Sequence[Finding]:
+        if not self._found:
+            for f in self.findings:
+                self._found.setdefault(f.host, []).append(f)
+        return self._found.get(host, ())
+
+    def runs_on(self, host: str) -> Sequence[CheckRun]:
+        if not self._runs:
+            for run in self.check_runs:
+                self._runs.setdefault(run.host, []).append(run)
+        return self._runs.get(host, ())
+
+    def installed(self, host: str, package: str) -> set[tuple[str, ...]]:
+        """The host's packages of that name or source package, each with its version."""
+        if host not in self._installed:
+            by_name = self._installed[host] = {}
+            for one in (self.ssh_hosts.get(host) or {}).get("packages") or ():
+                for name in {one[0], one[3]}:
+                    by_name.setdefault(name, set()).add(tuple(one))
+        return self._installed[host].get(package, set())
 
     @classmethod
     def from_store(cls, store: EngagementStore, scan_id: str) -> ScanSnapshot:
@@ -635,6 +687,9 @@ _FOLLOWS_A_NAME = frozenset(
 _BY_EVERY_NAME = frozenset({PRODUCT_CHECK})
 # The sources each kind of version finding rests on (vulndb/sync.py, SOURCE_ORDER).
 CVE_SOURCES = frozenset({"nvd", "cvelist", "osv"})
+_END_OF_LIFE = frozenset(
+    {EOL_PLUGIN_ID, OS_EOL_PLUGIN_ID, WINDOWS_EOL_PLUGIN_ID, PROGRAM_EOL_PLUGIN_ID}
+)
 _MASKED_VALUE = re.compile(r"<\d+>")  # a query value in a masked URL: its length
 # Where a stored marker was seen: the evidence of web/probes.py and web/submit.py.
 _SHOWN_ON = re.compile(r"^seen on: (POST )?(\S+)|is stored and shown on (\S+) in ")
@@ -687,10 +742,7 @@ def diff_scans(old: ScanSnapshot, new: ScanSnapshot) -> DiffResult:
     change (new, closed, not re-tested, unchanged), then by priority."""
     old_by_id = {f.id: f for f in old.findings}
     new_by_id = {f.id: f for f in new.findings}
-    runs = _by_key(new.check_runs, new.programs)
-    hosts = {h.address: h for h in new.hosts}
-    found: set[_RunKey] = {(f.host, f.proto, f.port, f.plugin_id) for f in new.findings}
-    no_check_data = "checks_enabled" not in new.info and not new.check_runs
+    now, before, earlier = _Seen.of(new), _Seen.of(old), _as_asked(old)
 
     entries: list[DiffEntry] = []
     continued = set(old_by_id) & set(new_by_id)
@@ -710,7 +762,10 @@ def diff_scans(old: ScanSnapshot, new: ScanSnapshot) -> DiffResult:
                 why = "program_was_unknown"
             if not why:
                 why, name = _under_another_id(finding, old, new) or ("", name)
-            entries.append(DiffEntry(Change.NEW, finding, why, name, told=told))
+            looked = None if why else _looked(finding, earlier, new, before)
+            if looked:
+                looked = _had_the_sources(finding, old, new)
+            entries.append(DiffEntry(Change.NEW, finding, why, name, told=told, looked=looked))
             continue
         if names := about_another_name(previous, finding):
             entries.append(DiffEntry(Change.NEW, finding, detail=name))
@@ -729,9 +784,89 @@ def diff_scans(old: ScanSnapshot, new: ScanSnapshot) -> DiffResult:
             entries.append(DiffEntry(Change.UNCHANGED, finding, previous=previous))
     for fid, finding in old_by_id.items():
         if fid not in continued:
-            entries.append(_gone(finding, old, new, hosts, runs, found, no_check_data))
+            entries.append(_gone(finding, old, new, now))
     entries.sort(key=lambda e: (_ORDER[e.change], sort_key(e.finding)))
     return DiffResult(old=old.scan, new=new.scan, entries=entries)
+
+
+@dataclass(frozen=True, slots=True)
+class _Seen:
+    """A scan's hosts, check runs and findings, to look up in."""
+
+    hosts: dict[str, Host]
+    runs: _Runs
+    found: set[_RunKey]
+    no_check_data: bool
+
+    @classmethod
+    def of(cls, scan: ScanSnapshot) -> _Seen:
+        return cls(
+            {h.address: h for h in scan.hosts},
+            _by_key(scan.check_runs, scan.programs),
+            {(f.host, f.proto, f.port, f.plugin_id) for f in scan.findings},
+            "checks_enabled" not in scan.info and not scan.check_runs,
+        )
+
+
+# Reasons for "not re-tested" that say that the scan did not look, or got no answer.
+NOT_LOOKED: Final = frozenset(
+    {
+        "check_not_run",
+        "command_failed",
+        "config_not_checked",
+        "host_incomplete",
+        "host_key_unverified",
+        "host_not_scanned",
+        "login_failed",
+        "module_not_checked",
+        "name_not_checked",
+        "no_check_data",
+        "no_database",
+        "page_not_crawled",
+        "parameter_not_probed",
+        "port_not_in_scan",
+        "service_differs",
+        "setting_not_read",
+        "site_not_asked",
+        "ssh_not_run",
+        "support_not_judged",
+        "updates_not_judged",
+        "upstream_not_checked",
+        "web_target_not_scanned",
+    }
+)
+_LIST_NOT_LOOKED_AT = frozenset(
+    {"no_list", "not_read", "no_database", "no_data", "old_data", "no_msrc", "no_kev", "no_eol"}
+)
+
+
+def _looked(f: Finding, old: ScanSnapshot, new: ScanSnapshot, before: _Seen) -> bool | None:
+    """``DiffEntry.looked`` of a new finding: what the rules say with the scans the other way
+    around, as if ``f`` had been found first. ``old``: from ``_as_asked``."""
+    entry = _gone(f, new, old, before)
+    if entry.change is Change.CLOSED or entry.detail == "older_data":
+        return True
+    if entry.reason in NOT_LOOKED or entry.detail in _LIST_NOT_LOOKED_AT:
+        return False
+    return None
+
+
+def _had_the_sources(f: Finding, old: ScanSnapshot, new: ScanSnapshot) -> bool | None:
+    """Whether the older scan's database could have shown a new finding that rests on a
+    version. One with older data could (``_as_asked``), one without a source could not. None:
+    it lacked some of the sources that name flaws, and had others."""
+    had, has = _synced(old.info, f), _synced(new.info, f)
+    if had is None or has is None:
+        return True
+    if f.plugin_id in _END_OF_LIFE:
+        return "eol" in had
+    if f.plugin_id not in (MATCH_PLUGIN_ID, WINDOWS_KEV_PLUGIN_ID, WINDOWS_KEV_OTHER_PLUGIN_ID):
+        return True
+    if had.keys().isdisjoint(CVE_SOURCES):
+        return False
+    if f.plugin_id != MATCH_PLUGIN_ID and "kev" not in had:
+        return False
+    return None if (has.keys() - had.keys()) & CVE_SOURCES else True
 
 
 def _of_a_program(f: Finding) -> bool:
@@ -794,7 +929,9 @@ def _exploited_since(f: Finding, old: ScanSnapshot, new: ScanSnapshot) -> list[s
     """The exploited flaws that ``f``, a finding about an installed program, names and the one
     of ``old`` about the same program and version line did not. None when ``old`` has no such
     finding, or one of the records does not say which are exploited."""
-    known = next((g for g in old.findings if same_program(f, g)), None)
+    if program_of(f) is None:
+        return None
+    known = next((g for g in old.found_on(f.host) if same_program(f, g)), None)
     if known is None:
         return None
     names = exploited_in_program(f, new.ssh_hosts.get(f.host) or {})
@@ -971,8 +1108,8 @@ def _judged_before(f: Finding, old: ScanSnapshot, new: ScanSnapshot, kev_moved: 
         return False  # a part of .NET that was not there, or had another version
     earlier = [
         g
-        for g in old.findings
-        if g.plugin_id in _FLAWS_OF_PROGRAMS and (g.host, g.component) == (f.host, f.component)
+        for g in old.found_on(f.host)
+        if g.plugin_id in _FLAWS_OF_PROGRAMS and g.component == f.component
     ]
     if not kev_moved or not (earlier or f.plugin_id == PROGRAM_NO_UPDATE_PLUGIN_ID):
         return True
@@ -1043,7 +1180,7 @@ def new_names(
     asked, paths = (f.host, f.port, f.via or f.plugin_id), _paths_of(f, new)
     clean = {
         r.site
-        for r in old.check_runs
+        for r in old.runs_on(f.host)
         if (r.host, r.port, r.plugin_id) == asked
         and (r.status == "ran" or _asked_for(r, paths))
         and (not r.moved_to or (paths and paths.isdisjoint(r.moved_to) and REST not in r.moved_to))
@@ -1055,12 +1192,10 @@ def _gone(
     f: Finding,
     old: ScanSnapshot,
     new: ScanSnapshot,
-    hosts: dict[str, Host],
-    runs: _Runs,
-    found: set[_RunKey],
-    no_check_data: bool,
+    now: _Seen,
 ) -> DiffEntry:
     """Apply the coverage rules of the module docstring to a finding the newer scan lacks."""
+    hosts, runs, found = now.hosts, now.runs, now.found
 
     def not_retested(reason: str, detail: str = "") -> DiffEntry:
         return DiffEntry(Change.NOT_RETESTED, f, reason=reason, detail=detail)
@@ -1069,7 +1204,7 @@ def _gone(
         return _web_gone(f, new, not_retested)
     if f.via.startswith("ssh:"):
         return _ssh_gone(f, old, new, not_retested)
-    if no_check_data:
+    if now.no_check_data:
         return not_retested("no_check_data")
     host = hosts.get(f.host)
     if host is None:
@@ -1077,24 +1212,28 @@ def _gone(
     if not host.complete:
         return not_retested("host_incomplete")
     if f.plugin_id == WINDOWS_KEV_PLUGIN_ID and f.cve:
-        for g in new.findings:
-            if g.host == f.host and f.cve[0] in DIRECT_TESTS.get(g.plugin_id, ()):
+        for g in new.found_on(f.host):
+            if f.cve[0] in DIRECT_TESTS.get(g.plugin_id, ()):
                 return not_retested("found_directly", g.title)
     if f.plugin_id == WINDOWS_EOL_PLUGIN_ID:
         # Rule SW: the login took the network's finding over and could not judge it.
         record = new.ssh_hosts.get(f.host) or {}
         matching, info = record.get("matching") or {}, record.get("windows") or {}
         release = str(matching.get("release") or "")
-        if release and not matching.get("eol_checked") and can_be_build(f, info.get("build")):
-            return not_retested("support_not_judged", release)
+        if release and can_be_build(f, info.get("build")):
+            if not matching.get("eol_checked"):
+                return not_retested("support_not_judged", release)
+            still = any(g.plugin_id == WINDOWS_EOL_PLUGIN_ID for g in new.found_on(f.host))
+            reason = "replaced" if still else "login_showed_support"
+            return DiffEntry(Change.CLOSED, f, reason=reason)
     if answers := _answers(f, new):
         if "undecided" in answers:
             return not_retested("updates_not_judged", "undecided")
         if "missing" in answers:
             named = {
                 cve
-                for g in new.findings
-                if g.host == f.host and g.plugin_id in (UPDATE_PLUGIN_ID, DOTNET_PLUGIN_ID)
+                for g in new.found_on(f.host)
+                if g.plugin_id in (UPDATE_PLUGIN_ID, DOTNET_PLUGIN_ID)
                 for cve in g.cve
             }
             if named.isdisjoint(_guessed(f)):
@@ -1120,10 +1259,8 @@ def _gone(
         summary = next(
             (
                 g
-                for g in new.findings
-                if g.host == f.host
-                and g.plugin_id == WINDOWS_KEV_OTHER_PLUGIN_ID
-                and f.cve[0] in g.description
+                for g in new.found_on(f.host)
+                if g.plugin_id == WINDOWS_KEV_OTHER_PLUGIN_ID and f.cve[0] in g.description
             ),
             None,
         )
@@ -1144,7 +1281,7 @@ def _gone(
             by = "" if plugin_id in _VERSION_PLUGINS else site
             run = runs.get((f.host, f.proto, f.port, plugin_id, by))
             if run is None and by:
-                if any((r.host, r.port, r.site) == (f.host, f.port, by) for r in new.check_runs):
+                if any((r.port, r.site) == (f.port, by) for r in new.runs_on(f.host)):
                     return not_retested("check_not_run", f"{prefix}no run recorded as {by}")
                 return not_retested("name_not_checked", f"{prefix}{_not_asked(by, f, new)}")
             if run is None or (plugin_id == f.via and read_again):
@@ -1177,8 +1314,8 @@ def _gone(
         if answered is not None and (f.host, f.proto, int(answered[1]), plugin_id) in found:
             return not_retested("check_not_run", f"{prefix}{run.detail}, still reported there")
         if any(
-            (r.host, r.plugin_id, r.detail) == (f.host, plugin_id, NO_SMBV1) for r in new.check_runs
-        ) and any((g.host, g.plugin_id) == (f.host, SMBV1_CHECK) for g in new.findings):
+            (r.plugin_id, r.detail) == (plugin_id, NO_SMBV1) for r in new.runs_on(f.host)
+        ) and any(g.plugin_id == SMBV1_CHECK for g in new.found_on(f.host)):
             return not_retested("check_not_run", f"{NO_SMBV1}, but {SMBV1_CHECK} found SMBv1")
         if run.detail == UNNAMED_SERVER:
             return not_retested("check_not_run", run.detail)
@@ -1217,7 +1354,28 @@ def _gone(
     if f.plugin_id == MATCH_PLUGIN_ID and _same_version(f, old, new):
         reason = "compared_anew" if _another_way(f, old, new) else "data_changed"
         return DiffEntry(Change.CLOSED, f, reason=reason)
+    if (f.plugin_id == EOL_PLUGIN_ID and _same_version(f, old, new)) or _same_build(f, new):
+        return DiffEntry(Change.CLOSED, f, reason="data_changed")
     return DiffEntry(Change.CLOSED, f, reason="check_ran")
+
+
+def _same_build(f: Finding, new: ScanSnapshot) -> bool:
+    """Whether what rests on the Windows version that the network shows is gone, with the same
+    build there: then only the data can have changed. Not for a guess that a direct test
+    answered."""
+    if f.via != _WINDOWS_VIA or (build := finding_build(f)) is None:
+        return False
+    if any(
+        r.status == "ran"
+        and r.detail not in (OTHER_SERVER, UNNAMED_SERVER)
+        and not DIRECT_TESTS.get(r.plugin_id, frozenset()).isdisjoint(f.cve)
+        for r in new.runs_on(f.host)
+    ):
+        return False
+    return any(
+        g.plugin_id == _WINDOWS_VIA and g.port == f.port and finding_build(g) == build
+        for g in new.found_on(f.host)
+    )
 
 
 def _by_key(runs: Iterable[CheckRun], programs: Iterable[ProgramSeen] = ()) -> _Runs:
@@ -1277,7 +1435,7 @@ def _paths_of(f: Finding, old: ScanSnapshot) -> set[str]:
     source = (f.host, f.port, f.via, f.component)
     seen = [
         g.evidence.request
-        for g in (f, *old.findings)
+        for g in (f, *old.found_on(f.host))
         if g is f or (g.host, g.port, g.plugin_id, g.component) == source
     ]
     return {plain_path(path) for request in seen for path in _REQUEST_PATH.findall(request)}
@@ -1409,7 +1567,7 @@ def _still_shown(f: Finding, there: list[CheckRun], new: ScanSnapshot) -> str:
         first = _REQUEST_PATH.search(g.evidence.request)
         return g.host, g.plugin_id, g.title, first[1] if first else g.evidence.request
 
-    for g in new.findings if there else ():
+    for g in new.found_on(f.host) if there else ():
         if what(g) == what(f):
             by_us = PRODUCT_CHECK in (g.plugin_id, g.via)
             at = {(g.port, site) for site in _sites_seen(g, new)} if by_us else _places(g)
@@ -1420,7 +1578,7 @@ def _still_shown(f: Finding, there: list[CheckRun], new: ScanSnapshot) -> str:
 
 
 def _not_asked(site: str, f: Finding, new: ScanSnapshot) -> str:
-    asked = sorted({r.site for r in new.check_runs if (r.host, r.port) == (f.host, f.port)})
+    asked = sorted({r.site for r in new.runs_on(f.host) if r.port == f.port})
     return f"{site}; checked: {', '.join(name or f.host for name in asked) or 'no name'}"
 
 
@@ -1445,8 +1603,8 @@ def port_it_moved_to(f: Finding, new: ScanSnapshot) -> int | None:
         return None
     # ``via``: a login's end-of-life finding is of the same check, but rests on no port
     # (rule SW).
-    same = (f.host, f.plugin_id, f.cve, f.via)
-    found = (g.port for g in new.findings if (g.host, g.plugin_id, g.cve, g.via) == same)
+    same = (f.plugin_id, f.cve, f.via)
+    found = (g.port for g in new.found_on(f.host) if (g.plugin_id, g.cve, g.via) == same)
     return next(found, None)
 
 
@@ -1548,12 +1706,7 @@ def _missing_source(f: Finding, old: ScanSnapshot, new: ScanSnapshot) -> str | N
         return None
     had = _synced(old.info, f) or {}
     advisories: set[str] = set()
-    if f.plugin_id in (
-        EOL_PLUGIN_ID,
-        OS_EOL_PLUGIN_ID,
-        WINDOWS_EOL_PLUGIN_ID,
-        PROGRAM_EOL_PLUGIN_ID,
-    ):
+    if f.plugin_id in _END_OF_LIFE:
         needed = {"eol"}
     elif f.plugin_id in _FLAWS_OF_PROGRAMS:
         # endoflife.date says which release of a program is the newest one.
@@ -1847,14 +2000,53 @@ def _ssh_gone(
         return _windows_updates_gone(f, old, new, not_retested)
     kernel_sources = matching.get("kernel_sources") or []
     if f.plugin_id == UPSTREAM_PLUGIN_ID:
-        return _upstream_gone(f, new, matching, not_retested)
+        return _upstream_gone(f, old, new, matching, not_retested)
     package = finding_package(f.title) if f.plugin_id != REBOOT_PLUGIN_ID else None
     kernel = f.plugin_id == REBOOT_PLUGIN_ID or (package is not None and package in kernel_sources)
     if kernel and not matching.get("kernel"):
         return not_retested("kernel_not_matched", "")
     if package is not None and package in (matching.get("unchecked_sources") or []):
         return not_retested("module_not_checked", package)
-    return DiffEntry(Change.CLOSED, f, reason="check_ran")
+    if f.plugin_id == NO_UPDATE_PLUGIN_ID and any(
+        g.plugin_id == PACKAGE_PLUGIN_ID
+        and finding_package(g.title) == package
+        and not set(f.cve).isdisjoint(g.cve)
+        for g in new.found_on(f.host)
+    ):
+        return DiffEntry(Change.CLOSED, f, reason="replaced")
+    if f.plugin_id == WINDOWS_EOL_PLUGIN_ID and matching.get("esu") is True:
+        return DiffEntry(Change.CLOSED, f, reason="login_showed_support")  # paid updates
+    same = _same_on_host(f, package, kernel, old, new)
+    return DiffEntry(Change.CLOSED, f, reason="data_changed" if same else "check_ran")
+
+
+def _same_on_host(
+    f: Finding, package: str | None, kernel: bool, old: ScanSnapshot, new: ScanSnapshot
+) -> bool:
+    """Whether the two logins read the same of what ``f`` rests on, a package or the release
+    (rule V)."""
+    record, before = (s.ssh_hosts.get(f.host) or {} for s in (new, old))
+    now, was = (r.get("matching") or {} for r in (record, before))
+    if f.plugin_id in (OS_EOL_PLUGIN_ID, WINDOWS_EOL_PLUGIN_ID):
+        editions = [(r.get("windows") or {}).get("edition") for r in (record, before)]
+        releases = [m.get("release") or _release_read(r) for m, r in ((now, record), (was, before))]
+        return bool(releases[0]) and releases[0] == releases[1] and editions[0] == editions[1]
+    if package is None or (kernel and now.get("kernel") != was.get("kernel")):
+        return False
+    if kernel and record.get("package_format") == before.get("package_format") == "dpkg":
+        return True  # judged by the kernel that runs, whose source has another name
+    installed = new.installed(f.host, package)
+    return bool(installed) and installed == old.installed(f.host, package)
+
+
+def _release_read(record: Mapping[str, Any]) -> tuple[str, ...]:
+    """The release of a distribution that has no advisories in the database, as ``os-release``
+    has it. A minor version of these two is the same release (``matching/distro.py``)."""
+    os = record.get("os") or {}
+    name, version = str(os.get("id") or ""), str(os.get("version_id") or "")
+    if name in ("ol", "centos"):
+        version = version.partition(".")[0]
+    return (name, version, str(os.get("name") or "")) if name and version else ()
 
 
 def _one_build(old: Mapping[str, Any], new: Mapping[str, Any]) -> bool:
@@ -1881,8 +2073,8 @@ def _setting_gone(
     if settings is None:
         return not_retested("config_not_checked", "level config not run")
     before = old.ssh_hosts.get(f.host) or {}
-    seen = [g for g in new.findings if g.host == f.host]
-    two = another_machine((g for g in old.findings if g.host == f.host), before)
+    seen = new.found_on(f.host)
+    two = another_machine(old.found_on(f.host), before)
     if not _one_build(before, record) and (two or another_machine(seen, record)):
         return not_retested("setting_other_machine", "")
     judged = judge(settings)[f.plugin_id]
@@ -1900,6 +2092,14 @@ def _setting_gone(
         return DiffEntry(Change.CLOSED, f, reason=reason)
     reason = "setting_not_set" if judged.verdict == "not_set" else "check_ran"
     return DiffEntry(Change.CLOSED, f, reason=reason)
+
+
+def _as_asked(earlier: ScanSnapshot) -> ScanSnapshot:
+    """An earlier scan, to be asked whether it could have had a finding of a later one. Another
+    finding in its place proves nothing then: what it left undecided counts. That its data is
+    older is no reason to doubt it either: an earlier scan's always is."""
+    kept = {k: v for k, v in earlier.info.items() if k not in ("vulndb", "component_sources")}
+    return replace(earlier, findings=[], info=kept)
 
 
 def shown_gone(f: Finding, scan: ScanSnapshot, earlier: ScanSnapshot) -> bool:
@@ -1938,15 +2138,19 @@ def shown_gone(f: Finding, scan: ScanSnapshot, earlier: ScanSnapshot) -> bool:
         return before.get("status") == LOGGED_IN and not _program_unsure(f, before, record)[0]
     if any(says_no_more(g, before, f, record) for g in earlier.findings):
         return False  # it had the finding, with less in it
-    # Another finding in its place proves nothing here: what it left undecided counts. That its
-    # data is older is no reason to doubt it either: an earlier scan's always is.
-    kept = {k: v for k, v in earlier.info.items() if k not in ("vulndb", "component_sources")}
-    earlier = replace(earlier, findings=[], info=kept)
+    earlier = _as_asked(earlier)
 
     def not_retested(reason: str, detail: str = "") -> DiffEntry:
         return DiffEntry(Change.NOT_RETESTED, f, reason=reason, detail=detail)
 
     return _ssh_gone(f, scan, earlier, not_retested).change is Change.CLOSED
+
+
+def _nothing_installed(before: Mapping[str, Any], now: Mapping[str, Any]) -> bool:
+    """Whether two logins read the same Windows, its updates and its packages included."""
+    windows = now.get("windows") or {}
+    read = all(windows.get(key) is not None for key in ("revision", "packages"))
+    return read and windows == before.get("windows")
 
 
 def _windows_updates_gone(
@@ -1965,7 +2169,7 @@ def _windows_updates_gone(
         return not_retested("updates_not_judged", "another_machine")
     if older_data(was, matching):
         return not_retested("updates_not_judged", "older_data")
-    still = any(g.host == f.host and g.plugin_id == f.plugin_id for g in new.findings)
+    still = any(g.plugin_id == f.plugin_id for g in new.found_on(f.host))
     undecided = {str(u.get("cve")): u.get("why") for u in judged.get("undecided") or []}
     dotnet = matching.get("dotnet") or {}
     if f.plugin_id == UPDATE_PLUGIN_ID and not dotnet.get("checked"):
@@ -1981,7 +2185,10 @@ def _windows_updates_gone(
         if len(open_cves) == len(f.cve):
             return not_retested("updates_not_judged", "undecided")
     detail = NOT_DECIDED + _named(open_cves) if open_cves else ""
-    return DiffEntry(Change.CLOSED, f, reason="replaced" if still else "check_ran", detail=detail)
+    reason = "replaced" if still else "check_ran"
+    if reason == "check_ran" and _nothing_installed(before, now):
+        reason = "data_changed"
+    return DiffEntry(Change.CLOSED, f, reason=reason, detail=detail)
 
 
 def _named(cves: Sequence[str]) -> str:
@@ -2018,13 +2225,15 @@ def _installed_gone(
 
     before = old.ssh_hosts.get(f.host) or {}
     unsure, now = _program_unsure(f, record, before)
-    if now.here and f.plugin_id != PROGRAM_EOL_PLUGIN_ID:
-        about = (f.host, f.component)
-        if any(
-            (g.host, g.component) == about and g.plugin_id in _FLAWS_OF_PROGRAMS
-            for g in new.findings
-        ):
-            return closed("replaced")
+    if (
+        now.here
+        and f.plugin_id != PROGRAM_EOL_PLUGIN_ID
+        and any(
+            g.component == f.component and g.plugin_id in _FLAWS_OF_PROGRAMS
+            for g in new.found_on(f.host)
+        )
+    ):
+        return closed("replaced")
     if unsure:
         return not_retested("programs_not_judged", unsure)
     if not now.here:
@@ -2066,6 +2275,7 @@ def _installed_gone(
 
 def _upstream_gone(
     f: Finding,
+    old: ScanSnapshot,
     new: ScanSnapshot,
     matching: dict[str, Any],
     not_retested: Callable[[str, str], DiffEntry],
@@ -2077,13 +2287,12 @@ def _upstream_gone(
     if package is not None and package in (matching.get("unchecked_sources") or []):
         return not_retested("module_not_checked", package)
     if package is not None and any(
-        g.host == f.host
-        and g.plugin_id == PACKAGE_PLUGIN_ID
-        and finding_package(g.title) == package
-        for g in new.findings
+        g.plugin_id == PACKAGE_PLUGIN_ID and finding_package(g.title) == package
+        for g in new.found_on(f.host)
     ):
         return DiffEntry(Change.CLOSED, f, reason="superseded_by_distribution")
-    return DiffEntry(Change.CLOSED, f, reason="check_ran")
+    same = _same_on_host(f, package, False, old, new)
+    return DiffEntry(Change.CLOSED, f, reason="data_changed" if same else "check_ran")
 
 
 def _posted_path(f: Finding) -> str | None:
@@ -2163,13 +2372,14 @@ _REASONS = {
     "compared_anew": (
         "the version is the same; Sussus compares in a new way, or the data has changed"
     ),
-    "data_changed": "the version is the same; the vulnerability data no longer lists it",
+    "data_changed": "the version is the same; the data no longer lists it",
     "web_target_not_scanned": "web target not crawled in newer scan",
     "page_not_crawled": "page not crawled in newer scan",
     "parameter_not_probed": "parameter not probed in newer scan",
     "set_aside": "set aside into the summary finding, not fixed",
     "replaced": "another finding of the host replaces it; not a sign that it is fixed",
     "login_showed_fix": "the login showed that the host has the fix",
+    "login_showed_support": "the login showed that this Windows still gets security updates",
     "other_release": "the login showed another Windows release than the flaw is in",
     "answered_before": "the older scan's login had answered it; in this scan no login did",
     "updates_not_judged": "the newer scan could not judge the host's updates",

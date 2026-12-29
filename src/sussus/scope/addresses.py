@@ -82,6 +82,15 @@ def normalize_ip(value: str | IPAddress) -> IPAddress:
     return ip
 
 
+def by_address(host: str) -> tuple[int, int, str]:
+    """The order of a list of hosts: 10.0.0.9 before 10.0.0.11."""
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return 0, 0, host
+    return address.version, int(address), ""
+
+
 def _bounds(net: IPNetwork) -> tuple[int, int]:
     return int(net.network_address), int(net.broadcast_address)
 

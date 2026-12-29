@@ -4569,3 +4569,33 @@ After these fixes every pair of 480 states of a host with two Remote Desktop por
 One report was refuted: a triage decision on the login's finding also keeps the network's finding out of the next notice. That follows from counting the two as one weakness, and `windows-eol` works the same way. The report still lists the network's finding as open.
 
 **Not verified.** A real machine with the SMBv1 server: GitHub's do not have its files. Windows Server 2016 and 2019, Windows 10, a domain member, settings from Intune, and a shell with a profile that prints.
+
+### Installed programs on Windows: design note, nothing built (2026-12-29)
+
+**Why.** 368 of the 1870 flaws in CISA's catalogue are in programs from other vendors that normally stand in Windows' list of installed programs, against 288 in Windows itself. Sussus reads none of them.
+
+**Status.** `docs/ssh-windows-programs.md` is a proposal. The owner has said yes to reading names and versions, and to the build once the note is merged. One question needs an explicit answer: two more commands for Office and SQL Server, which read outside the list. Only documents changed; section 2 stands as written.
+
+**Measured before writing** (`docs/data-sources.md`, "Installed programs on Windows"): the four commands over SSH as a standard account, on thirteen GitHub machines, about 60 programs installed on ten of them. A trial version of the comparison on NVD's real data: 707 cases, and 56 flaws drawn at random whose 428 answers were written down first (410 as expected). The cases and the trial's known faults are in `tests/cases/windows_programs/`.
+
+**What the trial changed.** The first draft compared an installed program the way the network scan compares a service.
+
+- **That comparison is itself wrong for five programs.** Most of PostgreSQL's own records are marked `rpm` and are never compared, so 89 flaws are missed on some or all versions without a word. The newest MySQL, nginx and Jenkins get false hits, and part of Grafana's flaws are never looked up. They are repaired first, in a pull request of their own.
+- **Neither source is enough alone.** Taking NVD's and the vendor's rows together gives false hits on updated programs; NVD alone lacks half of Firefox's flaws from 2026. NVD decides, and the vendor fills in.
+- **The version in the list is not always the program's.** Jenkins 2.426.1 stands there as 2.255.4261. A row is built only when its name and version were seen in a real registry, so nine server programs wait, and Exchange.
+- **The list shows SQL Server's build after a cumulative update**, in an entry of its own, and Office's build right after installation. The first draft said that it shows neither. Office after an update was not tried.
+- **Not every rule for the installed programs fits the network scan.** Leaving out records for other systems and records without a version lost true hits when tried there.
+
+**What the review changed** (72 reports, 71 of them held in whole or in part):
+
+- **An updated host could be called "most likely vulnerable"** for a flaw that nobody has fixed. A program that is the newest release of its line is no longer "outdated"; such flaws are counted, as for Linux packages.
+- **The end-of-life data calls every browser version "ended" when the next one comes.** Four programs never get that finding.
+- **Chrome and Edge have a second channel for companies.** Its updated builds got over a thousand false hits.
+- **The command's last line is in the host's language.** Only the number in it is read. The draft would have called the list unread on every Windows that is not English.
+- **A triage decision would have hidden a flaw that is exploited later**, against what the owner chose for the Windows updates.
+- **A program whose name only resembles a known one vanished in a count.** It is named as not compared.
+- **The numbers for PostgreSQL were too high in one place**: 50 flaws are never found and 39 on some versions, not 89 and never.
+- **Two rules answered the same case differently** (found by a second check of the rewritten note, 30 reports). For old Firefox and Thunderbird lines the answer is "not settled", for other programs "possible".
+- **The rule for Extended Stable would have cleared old browsers**: Google gives Windows two builds of one release, and the records name the lower one. The rule now also asks how old the version is.
+
+**Not verified.** A complete run on a host, the CVE List itself (the trial read the vendors' rows from NVD's feeds), Windows 10, Server 2016 and 2019, a domain member, a Windows that is not English, any Exchange or SharePoint server, and what Microsoft Defender for Endpoint makes of the commands (section 10 of the note).

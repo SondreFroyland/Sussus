@@ -21,9 +21,13 @@ from sussus.vulndb.models import Affected
 # PostgreSQL marks its own records "rpm" and writes ordinary versions in them ("16.16"). The
 # version of a package ("0:16.4-1.el9") still compares with nothing.
 _POSTGRESQL = ("postgresql", frozenset({"", "postgresql"}))
-# Oracle writes a range as one text since 2026: "8.4.0-8.4.13".
+# A range as one text, both ends included: "12.1.0 to 12.1.12" (Atlassian). Without the word it
+# can be a version and its build; Oracle ("8.4.0-8.4.13", since 2026) and Joomla mean a range.
 _ORACLE = ("oracle_corporation", "oracle")
-_FROM_TO = re.compile(r"([0-9]{1,6}(?:\.[0-9]{1,6}){1,3})-([0-9]{1,6}(?:\.[0-9]{1,6}){1,3})")
+_DASH_IS_TO = (*_ORACLE, "joomla_project")
+_FROM_TO = re.compile(
+    r"([0-9]{1,6}(?:\.[0-9]{1,6}){1,3})(-| - | to | through )([0-9]{1,6}(?:\.[0-9]{1,6}){1,3})"
+)
 _WILDCARD = re.compile(r"([0-9]{1,6}(?:\.[0-9]{1,6}){0,3})\.\*")
 
 
@@ -35,8 +39,9 @@ def meant(row: Affected) -> Affected:
     if row.version_type.strip().lower() == "rpm" and row.product == product:
         if row.vendor in vendors and not row.cpe.startswith("cpe:2.3:o:"):
             return replace(row, version_type="custom")
-    elif row.vendor in _ORACLE and (both := _FROM_TO.fullmatch(row.version)):
-        return replace(row, version="", start_incl=both[1], end_incl=both[2])
+    elif both := _FROM_TO.fullmatch(row.version):
+        if both[2] != "-" or row.vendor in _DASH_IS_TO:
+            return replace(row, version="", start_incl=both[1], end_incl=both[3])
     elif row.status == "unaffected" and (row.end_incl or row.end_excl):
         # Jenkins: unaffected from 2.580.2 to 2.580.*, the end of that line. In an affected
         # row the same text is a guess of the vendor's, and gave false matches (MariaDB).

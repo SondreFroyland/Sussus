@@ -148,8 +148,17 @@ class TestMeant:
         said = cna("oracle", "oracle", "mysql_server", version=text)
         assert meant(said) == said
 
-    def test_a_dash_is_a_range_with_oracle_only(self) -> None:
+    def test_a_bare_dash_is_a_range_with_few(self) -> None:
         assert meant(row(version="1.2.0-1.2.5")).version == "1.2.0-1.2.5"
+        joomla = cna("joomla", "joomla_project", "joomla_cms", version="2.5.0-3.9.22")
+        assert (meant(joomla).start_incl, meant(joomla).end_incl) == ("2.5.0", "3.9.22")
+
+    @pytest.mark.parametrize("word", [" to ", " through ", " - "])
+    def test_a_word_between_two_versions_is_a_range_with_all(self, word: str) -> None:
+        """Atlassian writes "12.1.0 to 12.1.12" and lists 12.1.13 as the one with the fix."""
+        read = meant(row(version=f"12.1.0{word}12.1.12"))
+        assert (read.version, read.start_incl, read.end_incl) == ("", "12.1.0", "12.1.12")
+        assert states_both_ends(read)
 
     def test_an_unaffected_line_ends_where_the_next_one_starts(self) -> None:
         read = meant(row(start_incl="2.580.2", end_incl="2.580.*", status="unaffected"))

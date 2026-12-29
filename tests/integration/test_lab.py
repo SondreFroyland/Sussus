@@ -2624,7 +2624,7 @@ def test_ssh_windows_host_with_missing_updates_old_programs_and_their_diff() -> 
     }
     old = programs["installed:7-zip/"]
     assert (old["port"], old["confidence"], old["kev"]) == (None, "probable", True)
-    assert old["cve"] == [SEVEN_ZIP_EXPLOITED[0]]
+    assert sorted(old["cve"]) == [SEVEN_ZIP_EXPLOITED[0], "CVE-2026-48095"]
     assert "7-Zip 22.01" in old["title"] and "26.01" in old["remediation"]
     assert [record["programs"][view]["entries"] for view in ("64", "32")] == [5, 1]
     assert record["programs"]["64"]["unknown"] == 1  # the number, never the name

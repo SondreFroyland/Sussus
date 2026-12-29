@@ -1,12 +1,13 @@
-"""Compare what Sussus and Microsoft's update agent say a Windows machine misses.
+"""Compare what Sussus and Windows itself say of a Windows machine.
 
 usage: windows_compare.py AGENT.json VULNDB.sqlite --report REPORT.json [--build BUILD]
        windows_compare.py AGENT.json VULNDB.sqlite --registry DIR --expect-missing
+       windows_compare.py --settings SETTINGS.json --report REPORT.json [--expect-weak]
        windows_compare.py --write-registry-commands FILE
 
-AGENT.json is windows_agent.ps1's answer. Sussus's comes from a scan over SSH (--report), or
-from the registry answers of an image in DIR (--registry), which its own reader and rule judge
-here, without a login.
+**What it misses.** AGENT.json is windows_agent.ps1's answer. Sussus's comes from a scan over
+SSH (--report), or from the registry answers of an image in DIR (--registry), which its own
+reader and rule judge here, without a login.
 
 Two updates are compared, Windows' own and .NET Framework's, each by one question: is a
 security update missing? The KB numbers are shown, not compared: the agent can offer an
@@ -23,6 +24,11 @@ earlier update that must come first, and names .NET Framework's by another numbe
 Exit status: 0 when neither product is ``matcher`` or ``only-sussus`` and nothing kept the two
 from being compared; 1 otherwise. ``--expect-missing`` also fails a machine that lacks
 nothing: it is there to show that a missing update is found.
+
+**Its settings** (level ``config``). SETTINGS.json is windows_settings.ps1's answer: what
+Windows' own tools say, as an administrator. Exit status 0 when Sussus read every setting and
+has the findings that this answer gives, and no other. ``--expect-weak`` also fails a machine
+where nothing is weak.
 """
 
 from __future__ import annotations
@@ -45,7 +51,10 @@ from sussus.vulndb.models import WindowsFix
 
 FINDINGS = {"windows": "windows-update-missing", "dotnet": "windows-dotnet-missing"}
 NAMES = {"windows": "Windows", "dotnet": ".NET Framework"}
-WINDOWS_COMMANDS = [c for c in COMMANDS.values() if c.platform == "windows"]
+# Of an image only the updates are compared: its settings are changed for containers.
+IMAGE_COMMANDS = [
+    c for c in COMMANDS.values() if c.platform == "windows" and c.level == "inventory"
+]
 ADDRESS = "192.0.2.1"  # documentation address: an image has none
 
 # "2026-12 Cumulative Update for Microsoft server operating system version 21H2 for x64-based
@@ -186,7 +195,7 @@ def classify(
 def write_registry_commands(path: Path) -> None:
     """registry.cmd: each command of the table, its output and its exit status in files."""
     lines = ["@echo off", "cd /d %~dp0"]
-    for command in WINDOWS_COMMANDS:
+    for command in IMAGE_COMMANDS:
         lines.append(f"{command.text} > {command.id}.txt 2> nul")
         lines.append(f"> {command.id}.exit echo %errorlevel%")
     path.write_bytes(("\r\n".join([*lines, "exit /b 0"]) + "\r\n").encode("ascii"))
@@ -218,6 +227,49 @@ def compare(agent: Mapping[str, Any], side: Side, db: VulnDb, label: str) -> tup
     return not failed, "\n".join([*lines, ""])
 
 
+def weak_settings(admin: Mapping[str, Any]) -> dict[str, bool]:
+    """The findings that Windows' own answer gives. Written out here on purpose, from
+    docs/ssh-windows-config.md 2.1, without Sussus's own rule."""
+    stopped = ("", "Disabled")
+    return {
+        "windows-smb1-on": admin["smb1_driver"] not in stopped
+        and admin["smb1_on"]
+        and admin["file_sharing"] != "Disabled",
+        "windows-nla-off": admin["remote_desktop"] == 1
+        and admin["remote_service"] != "Disabled"
+        and admin["login_first"] == 0,
+        # A value that is not there is None, and both must be.
+        "windows-lsa-protection-off": 0 in (admin["lsa_protection"], admin["lsa_policy"])
+        and not (admin["lsa_protection"] or admin["lsa_policy"]),
+    }
+
+
+def compare_settings(
+    admin: Mapping[str, Any], side: Side, label: str, *, expect_weak: bool = False
+) -> tuple[bool, str]:
+    """Whether Sussus read the settings as Windows gives them, and the summary."""
+    said = ", ".join(f"{k} {'-' if v in (None, '') else v}" for k, v in admin.items())
+    lines, wrong = [f"### {label}: settings", "", f"- Windows says: {said}"], []
+    if side.record.get("status") != "ok":
+        wrong.append(f"login status {side.record.get('status')}")
+    settings = (side.record.get("config") or {}).get("settings") or {}
+    if not settings:
+        wrong.append("Sussus read no settings")
+    wrong += [f"{k} was not read: {v}" for k, v in settings.items() if v["state"] == "not_read"]
+    expected = weak_settings(admin)
+    for plugin, weak in expected.items():
+        found = side.findings.get(plugin)
+        lines.append(f"- `{plugin}`: {'weak' if weak else 'not weak'}")
+        if (found is not None) is not weak:
+            wrong.append(f"{plugin}: Windows says {'weak' if weak else 'not weak'}, Sussus not")
+        if found is not None:
+            lines.append(f"  - Sussus: {found['evidence']['summary']}")
+    if expect_weak and not any(expected.values()):
+        wrong.append("a machine where nothing is weak proves nothing")
+    lines += [f"- **fail**: {w}" for w in wrong]
+    return not wrong, "\n".join([*lines, ""])
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("agent", type=Path, nargs="?")
@@ -225,6 +277,8 @@ def main() -> int:
     parser.add_argument("--report", type=Path)
     parser.add_argument("--registry", type=Path)
     parser.add_argument("--expect-missing", action="store_true")
+    parser.add_argument("--settings", type=Path)
+    parser.add_argument("--expect-weak", action="store_true")
     parser.add_argument("--label", default="")
     parser.add_argument("--summary", type=Path)
     parser.add_argument("--write-registry-commands", type=Path)
@@ -232,15 +286,27 @@ def main() -> int:
     if args.write_registry_commands:
         write_registry_commands(args.write_registry_commands)
         return 0
-    if args.agent is None or args.db is None or (args.report is None) == (args.registry is None):
-        parser.error("AGENT.json, VULNDB.sqlite and one of --report and --registry are needed")
-    agent = json.loads(args.agent.read_text(encoding="utf-8"))
-    with VulnDb(args.db, read_only=True) as db:
-        side = from_report(args.report) if args.report else from_registry(args.registry, db)
-        passed, text = compare(agent, side, db, args.label or args.agent.parent.name)
-    if args.expect_missing and set(FINDINGS.values()) - set(side.findings):
-        text += "- **problem**: an old image that lacks nothing proves nothing\n"
-        passed = False
+    if args.settings:
+        if args.report is None:
+            parser.error("--settings needs --report")
+        admin = json.loads(args.settings.read_text(encoding="utf-8"))
+        passed, text = compare_settings(
+            admin, from_report(args.report), args.label, expect_weak=args.expect_weak
+        )
+    else:
+        if (
+            args.agent is None
+            or args.db is None
+            or (args.report is None) == (args.registry is None)
+        ):
+            parser.error("AGENT.json, VULNDB.sqlite and one of --report and --registry are needed")
+        agent = json.loads(args.agent.read_text(encoding="utf-8"))
+        with VulnDb(args.db, read_only=True) as db:
+            side = from_report(args.report) if args.report else from_registry(args.registry, db)
+            passed, text = compare(agent, side, db, args.label or args.agent.parent.name)
+        if args.expect_missing and set(FINDINGS.values()) - set(side.findings):
+            text += "- **problem**: an old image that lacks nothing proves nothing\n"
+            passed = False
     print(text)  # noqa: T201
     if args.summary:
         with args.summary.open("a", encoding="utf-8") as out:

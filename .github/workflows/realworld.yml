@@ -207,6 +207,7 @@ jobs:
       - name: The account, as the guide says
         run: uv run python lab/realworld/windows_account.py work
       - name: Scan
+        id: scan
         run: |
           uv run python lab/realworld/engagement.py "$ID" 22 work/host_key.pub --no-sudo > work/engagement.yaml
           uv run sussus scan work/engagement.yaml --ports 22 --engine connect \
@@ -218,6 +219,27 @@ jobs:
         run: |
           uv run python lab/realworld/windows_compare.py work/agent.json work/vulndb.sqlite \
             --report work/report.json --label "${{ matrix.os }}" --summary "$GITHUB_STEP_SUMMARY"
+      # First as the machine is, then with weak values: the second scan must find them.
+      - name: Compare the settings
+        if: ${{ !cancelled() && steps.scan.outcome == 'success' }}
+        run: |
+          compare() {
+            uv run python lab/realworld/windows_compare.py --settings "$1.json" --report "$2" \
+              --summary "$GITHUB_STEP_SUMMARY" "${@:3}"
+          }
+          # Without PowerShell 7's module path, which keeps Windows PowerShell from its own modules.
+          admin="env -u PSModulePath powershell -NoProfile -ExecutionPolicy Bypass -File lab/realworld/windows_settings.ps1"
+          failed=0
+          $admin -Out "$PWD/work/settings.json"
+          compare work/settings work/report.json --label "${{ matrix.os }}" || failed=1
+          $admin -Out "$PWD/work/settings-weak.json" -Weaken
+          uv run sussus scan work/engagement.yaml --ports 22 --engine connect \
+            --ssh-credentials work/credentials.yaml --db work/vulndb.sqlite --data-dir work/data \
+            --confirm-authorization "$ID"
+          uv run sussus report work/engagement.yaml --data-dir work/data --format json --lang en --out work/rep-2
+          cp work/rep-2/*.json work/report-weak.json
+          compare work/settings-weak work/report-weak.json --expect-weak --label "${{ matrix.os }}, made weak" || failed=1
+          exit $failed
       - name: Positive control - read older images
         if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
         shell: pwsh
@@ -240,7 +262,8 @@ jobs:
         with:
           name: realworld-${{ matrix.os }}
           path: |
-            work/report.json
+            work/report*.json
+            work/settings*.json
             work/agent.json
             work/engagement.yaml
             work/images/

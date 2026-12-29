@@ -10,6 +10,7 @@ import json
 import subprocess
 import sys
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -17,9 +18,14 @@ from typing import Any
 import pytest
 import yaml
 
+from sussus.matching.windows_settings import settings_findings
 from sussus.net.ssh import COMMANDS
+from sussus.ssh.windows import INVENTORY
+from sussus.ssh.windows_settings import settings_record
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.sources.msrc import parse_document
+from tests.unit.test_ssh_windows import recorded_settings
+from tests.unit.test_windows_settings import answers as settings_answers
 
 ROOT = Path(__file__).parents[2]
 FIXTURES = ROOT / "tests" / "fixtures"
@@ -236,11 +242,74 @@ def test_main_and_expect_missing(
     assert (tmp_path / "summary.md").read_text("utf-8").count("### ") == 2
 
 
+PLAIN = {
+    "smb1_feature": "Disabled", "smb1_driver": "", "smb1_on": True, "file_sharing": "Automatic",
+    "remote_desktop": 1, "remote_service": "Manual", "login_first": 1,
+    "lsa_protection": None, "lsa_policy": None,
+}  # fmt: skip
+
+
+def logged_in(state: str, **changes: dict[str, Any]) -> Any:
+    """What a scan of the recorded Server 2022 reported, with settings replaced."""
+    settings = settings_record(settings_answers(recorded_settings("server2022", state)))
+    settings |= {k.replace("_", "-"): v for k, v in changes.items()}
+    record = {"host": check.ADDRESS, "status": "ok", "platform": "windows",
+              "config": {"settings": settings}}  # fmt: skip
+    found = settings_findings([record], [], [], datetime.now(UTC)).changed
+    return check.Side(record, {f.plugin_id: f.model_dump(mode="json") for f in found})
+
+
+def test_the_settings_as_an_administrator_sees_them() -> None:
+    passed, text = check.compare_settings(PLAIN, logged_in("default"), "x")
+    assert passed, text
+    assert text.count("`: not weak") == 3
+    assert not check.compare_settings(PLAIN, logged_in("default"), "x", expect_weak=True)[0]
+    # Made weak, first as Server 2022 with its SMBv1 server added.
+    on = {"state": "set", "value": 2}
+    off = {"state": "set", "value": 0}
+    weak = PLAIN | {"smb1_driver": "Auto", "login_first": 0, "lsa_protection": 0}
+    side = logged_in("weak", win_smb1_driver=on, win_lsa_protection=off)
+    passed, text = check.compare_settings(weak, side, "x", expect_weak=True)
+    assert passed, text
+    assert text.count("`: weak") == 3 and "UserAuthentication is 0" in text
+    # Without it: the same value of SMB1 says nothing.
+    side = logged_in("weak", win_lsa_protection=off)
+    assert check.compare_settings(weak | {"smb1_driver": ""}, side, "x", expect_weak=True)[0]
+
+
+@pytest.mark.parametrize(
+    ("admin", "side", "says"),
+    [
+        (PLAIN | {"login_first": 0}, logged_in("default"), "windows-nla-off: Windows says weak"),
+        (PLAIN, logged_in("weak"), "windows-nla-off: Windows says not weak"),
+        (PLAIN, logged_in("default", win_rdp={"state": "not_read", "reason": "refused"}),
+         "win-rdp was not read"),
+        (PLAIN, check.Side({"status": "ok", "config": None}, {}), "Sussus read no settings"),
+        (PLAIN, check.Side({"status": "auth_failed"}, {}), "login status auth_failed"),
+    ],
+)  # fmt: skip
+def test_settings_that_do_not_agree_fail(admin: dict[str, Any], side: Any, says: str) -> None:
+    passed, text = check.compare_settings(admin, side, "x")
+    assert not passed and f"**fail**: {says}" in text
+
+
+def test_main_compares_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    side = logged_in("default")
+    report, admin = tmp_path / "report.json", tmp_path / "settings.json"
+    report.write_text(json.dumps({"ssh_hosts": [side.record], "findings": []}), encoding="utf-8")
+    admin.write_text(json.dumps(PLAIN), encoding="utf-8")
+    argv = ["x", "--settings", str(admin), "--report", str(report)]
+    monkeypatch.setattr(sys, "argv", argv)
+    assert check.main() == 0
+    monkeypatch.setattr(sys, "argv", [*argv, "--expect-weak"])
+    assert check.main() == 1
+
+
 def test_the_images_get_the_command_table(tmp_path: Path) -> None:
     check.write_registry_commands(tmp_path / "registry.cmd")
     lines = (tmp_path / "registry.cmd").read_bytes().decode("ascii").split("\r\n")
     asked = [x.split(" > ")[0] for x in lines if x.startswith("C:\\Windows\\System32\\reg.exe")]
-    assert asked == [c.text for c in COMMANDS.values() if c.platform == "windows"]
+    assert asked == [COMMANDS[i].text for i in INVENTORY] and len(asked) == 8
     assert not any("%" in x for x in asked)  # nothing for cmd to expand
 
 

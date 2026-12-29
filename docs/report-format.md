@@ -1,11 +1,13 @@
 # Report formats: JSON and CSV
 
 `sussus report` writes HTML, JSON and CSV from the same data (`ReportData`,
-built by `src/sussus/report/model.py`). This page describes the two
-machine-readable forms, written by `src/sussus/report/exports.py`. The HTML
+built by `src/sussus/report/model.py`). This page describes the
+machine-readable forms, written by `src/sussus/report/exports.py`: JSON, a CSV
+file with the findings, and a CSV file with the actions. The HTML
 report is for people; use JSON for anything a program reads.
 
-Files are named `<engagement id>-<scan id>-<language>.<format>` and written
+Files are named `<engagement id>-<scan id>-<language>.<format>`, and the actions
+`…-<language>-actions.csv`. They are written
 with owner-only permissions, by default under `reports/<engagement id>/`.
 
 Text that came from a target (titles, evidence, banners, hostnames) is data in
@@ -55,6 +57,9 @@ program, also one without a match or without a version, so its `product`, `versi
 `since_scan`, the reason key `since_scan` and `diff.entries[].told_at` came the same day
 ([`new-cves.md`](new-cves.md)), also without raising the version.
 
+The list of what to do (2026-12-29) added `action_list`, the last CSV column `action` and
+the file `-actions.csv`, also without raising the version.
+
 ### Top level
 
 | Key | Content |
@@ -66,6 +71,7 @@ program, also one without a match or without a version, so its `product`, `versi
 | `scan` | the scan, see below |
 | `summary` | counts, see below |
 | `hosts` | every host the scan recorded |
+| `action_list` | what to do with the open findings, see below |
 | `findings` | every open finding, highest priority first |
 | `suppressed` | findings a triage decision held on when the report was made, same shape as `findings`, highest priority first |
 | `programs` | one object per recognised web program, and per other program whose version matches known vulnerabilities, see below |
@@ -172,6 +178,37 @@ stopped early. `hostnames` holds every in-scope name that resolved to the addres
 one used for SNI and Host, and the `hostname` of findings. A name that led to another address when
 the scan was resumed is listed there instead. Scans an earlier version made kept one.
 `udp_ports` lists the UDP ports that were probed, open or not; it is empty when UDP was not scanned.
+
+### `action_list`
+
+What to do, on which hosts, and what comes first
+([`report-action-list.md`](report-action-list.md)). Every id in `findings` stands in one place
+only: in one group of one action, among the questions, or among those that ask for nothing.
+
+| Key | Content |
+|---|---|
+| `actions` | the actions, most urgent first, see below |
+| `questions` | choices that can be right ("Anyone can make an account in Gitea"): `[{plugin_id, name, places}]` |
+| `only_seen_finding_ids` | findings that only say what was seen, and those that an SSH login answered |
+| `done` | with `--baseline`: `[{key, name, hosts, of_hosts}]`, the hosts where the earlier scan asked for the action and it was put right, of how many |
+| `found_after_scan` | `{in_actions, only_listed}`: how many of the findings in `since_scan` are in the actions, and how many are not |
+| `gap_hosts` | hosts that may miss something in the list, because the scan did not get to the end there or could not judge all it read |
+
+Each action:
+
+| Key | Content |
+|---|---|
+| `key` | the same from scan to scan: `packages`, `packages-open`, `windows-updates`, `os`, `ssh-algorithms`, `self-updating`, `program:<name>` or `check:<plugin id>` |
+| `name` | in the report's language |
+| `groups` | hosts that are told the same and have the same mark: `kind` (`update`; `move`, the project that comes after the fix; `follow`, there is nothing to install yet; `find`, find out the version first), `advice`, `command` (null when there is none), `notes`, `severity` (the highest among the group's findings, where `unrated` stands between `high` and `medium`), `exploited`, `check_first` (nothing in it is more than possible) and `hosts` |
+
+Each host in a group has `host`, `hostname`, `about` (its release, its packages or its programs,
+where the action does not say it), `state` and `places`. `state` is null without `--baseline`.
+With it, `new` is a host that the earlier scan looked at and had nothing for in this action,
+`first_scan` a host the earlier scan did not have, and `first_login` one where it had no SSH login.
+A place has `label`, `port`, `proto`, `web_target`, `finding_ids` (most urgent first),
+`later_finding_ids` (ids in `since_scan`) and `found_after_scan` (the day the newest of those was
+found). `port` is null for what is done to the whole host.
 
 ### `findings`
 
@@ -534,6 +571,25 @@ correctly), comma-separated, with CRLF line endings and RFC 4180 quoting.
 | `triage` | `accepted_risk` or `false_positive` for a suppressed finding; empty for an open one |
 | `triage_reason` | the reason, then who decided and the last day it holds, as `reason (operator, through YYYY-MM-DD)`; empty for an open one |
 | `sites` | the names by which the service showed the finding, comma-separated, the address among them if it did too; empty when only the address did, and for what rests on `web-product` (see `sites` above) |
+| `action` | the key of the action that takes care of it; empty for a suppressed finding, a question, and a finding that asks for nothing |
+
+### The actions in a file of their own
+
+`…-actions.csv` has one row per action, host and place, in the order of the list, for a ticket
+system or a spreadsheet. It is written the same way as the findings' file. The engagement, the
+client and the scan stand on every row, so files from several customers can be put together. Compare
+two months by `engagement`, `action`, `host` and `place`.
+
+| Column | Content |
+|---|---|
+| `engagement`, `client`, `scan_id`, `scan_started_at` | which scan |
+| `action`, `name` | the action's key, and its name in the report's language |
+| `kind`, `severity`, `exploited`, `check_first`, `state` | as in `action_list` above |
+| `advice`, `command` | what to do, notes included, and the command to run on the host |
+| `host`, `hostname`, `about` | the host, and what the action's name does not say of it |
+| `place`, `port`, `proto` | the port or the web application; the host itself when it has one place |
+| `finding_ids` | space-separated, those found after the scan last. At most 1,000, as for `cve` above |
+| `found_after_scan` | the day the newest of those was found; empty when the scan itself found all of them |
 
 ### Formula guard
 

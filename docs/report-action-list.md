@@ -1,8 +1,8 @@
 # Report: one list of what to do (design note)
 
-Status: **proposal, 2026-12-29**, corrected after two rounds of readers who tried it on
-real reports (section 6). Section 4 has the questions for the owner, and until they are answered the
-list is built as recommended there. Nothing is built yet.
+Status: **built, 2026-12-29** (section 7 says how it came to differ from the proposal), after two
+rounds of readers who tried the proposal on real reports (section 6). The owner has not answered the
+questions in section 4 yet. The list is built as recommended there.
 
 ## 1. The problem
 
@@ -167,7 +167,7 @@ largest rows are there every month:
 
 ### 2.8 Other outputs
 
-- **JSON:** `actions`, with key, name, groups (advice, mark, hosts, places and finding ids), and the
+- **JSON:** `action_list`, with key, name, groups (advice, mark, hosts, places and finding ids), and the
   ids of findings made after the scan apart from the others.
 - **CSV:** the findings' file gets a column `action` at the end. A second file, `…-actions.csv`, has
   one row per action, host and place, for a ticket system or a spreadsheet. It has the engagement,

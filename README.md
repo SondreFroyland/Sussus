@@ -119,10 +119,13 @@ Custom profiles are YAML files in `profiles/` (the web UI has an editor); see
 4. **Report and compare:**
 
    ```sh
-   sussus report engagement.yaml [--scan ID] [--baseline ID] [--lang nb|en] [--format html,json,csv]
+   sussus report engagement.yaml [--scan ID] [--baseline ID] [--lang nb|en] [--format html,json,csv,actions]
    sussus diff engagement.yaml [OLD NEW] [--json]
    ```
 
+   The report starts with one list of what to do: 723 findings on eight hosts can be five
+   actions, each with its hosts, and what comes first. `actions` is the same list as a CSV
+   file with one row per action and host ([docs/report-action-list.md](docs/report-action-list.md)).
    Findings are sorted by priority (CVSS, EPSS and CISA KEV, then
    confidence; see [docs/priority.md](docs/priority.md)). Every finding carries evidence, the
    source of its severity and a confidence (`confirmed`, `probable`,

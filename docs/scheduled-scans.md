@@ -273,8 +273,8 @@ As above, with these differences:
   findings never notify. Since 2026-12-27 a known finding whose CVE has entered CISA KEV,
   or a package that gets a second, exploited CVE, is told as well, whatever
   `--min-severity` says, and what `sussus watch` has told is not told again
-  ([`new-cves.md`](new-cves.md), section 5). The report of each run (HTML, with the diff) goes to
-  `<data dir>/<engagement>/reports/`.
+  ([`new-cves.md`](new-cves.md), section 5). The report of each run (HTML, with the diff, and since
+  2026-12-29 the list of actions as CSV) goes to `<data dir>/<engagement>/reports/`.
 - **Where shown**: `sussus notices`, the engagement page of `sussus ui` (the last five,
   and the schedules, read only), and a Windows toast (`powershell.exe -EncodedCommand`
   with a fixed script; title and counts passed through `WSLENV`).

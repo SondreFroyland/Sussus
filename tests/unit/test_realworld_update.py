@@ -40,7 +40,7 @@ def report(*findings: tuple[str, str], command: str = COMMAND) -> dict[str, Any]
         "action_list": {
             "actions": [
                 {"key": "ssh-algorithms", "groups": [{"command": None}]},
-                {"key": "packages", "groups": [{"command": command}]},
+                {"key": "packages", "groups": [{"kind": "update", "command": command}]},
             ]
         },
         "ssh_hosts": [
@@ -60,8 +60,16 @@ def report(*findings: tuple[str, str], command: str = COMMAND) -> dict[str, Any]
 
 def test_the_command_is_the_reports_own(check: ModuleType) -> None:
     assert check.command(report()) == COMMAND
-    with pytest.raises(ValueError, match="too many values"):
+    with pytest.raises(ValueError, match="two commands"):
         check.command(report(command="apt-get upgrade"))
+    # A package that could not be compared has a group of its own, without a command.
+    compare = {"kind": "find", "command": None, "advice": "Compare these packages."}
+    some = report()
+    some["action_list"]["actions"][1]["groups"].append(compare)
+    assert check.command(some) == COMMAND
+    some["action_list"]["actions"][1]["groups"] = [compare]
+    with pytest.raises(ValueError, match="not enough values"):
+        check.command(some)
 
 
 def test_the_list_asks_for_the_restart_alone(check: ModuleType) -> None:
@@ -70,8 +78,11 @@ def test_the_list_asks_for_the_restart_alone(check: ModuleType) -> None:
     after = report(kernel)
     after["ssh_hosts"][0]["matching"] = {"kernel_source": "linux"}
     assert check.restart(after)  # the command is still there
-    after["action_list"]["actions"][1]["groups"] = [{"command": None, "advice": "Restart."}]
+    alone = {"kind": "update", "command": None, "advice": "Restart."}
+    after["action_list"]["actions"][1]["groups"] = [alone]
     assert check.restart(after) == []
+    after["action_list"]["actions"][1]["groups"] = [alone | {"kind": "find"}]
+    assert check.restart(after)
     more = report(kernel, ("ssh-package-update", missing.format("vim")))
     more["ssh_hosts"][0]["matching"] = {"kernel_source": "linux"}
     assert check.restart(more) == []

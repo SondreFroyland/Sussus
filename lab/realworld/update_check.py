@@ -37,10 +37,11 @@ def groups(report: dict[str, Any]) -> list[dict[str, Any]]:
 
 def command(report: dict[str, Any]) -> str:
     (host,) = report["ssh_hosts"]
-    said = {str(group["command"]) for group in groups(report)}
-    said.add(str(host["package_summary"]["command"]))
-    (one,) = said  # else the report gives two commands for one host
-    return one
+    # A group without a command is about packages that could not be compared.
+    (said,) = {str(group["command"]) for group in groups(report) if group["command"]}
+    if said != host["package_summary"]["command"]:
+        raise ValueError("the report gives two commands for one host")
+    return said
 
 
 def restart(report: dict[str, Any]) -> list[str]:
@@ -48,7 +49,8 @@ def restart(report: dict[str, Any]) -> list[str]:
     kernel = host["matching"]["kernel_source"]
     titles = [f["title"] for f in report["findings"] if f["plugin_id"] == "ssh-package-update"]
     others = [title for title in titles if finding_package(title) != kernel]
-    said = [group["advice"] for group in groups(report) if group["command"] is None]
+    asked = [group for group in groups(report) if group["kind"] == "update"]
+    said = [group["advice"] for group in asked if group["command"] is None]
     for line in [*others, *said]:
         print(line)  # noqa: T201
     return [] if others or said else ["the list does not ask for the restart alone"]

@@ -39,7 +39,7 @@ from sussus.service.schedule import (
     remove_schedule,
     run_schedule,
 )
-from sussus.store.db import EngagementStore
+from sussus.store.db import EngagementStore, ScanRecord
 from sussus.vulndb.db import VulnDb
 from tests.helpers import LOOPBACK_LIMITS, SERVER_POLL_S, engagement_dict
 
@@ -544,6 +544,23 @@ def test_notice_headline_and_severity_floor() -> None:
     assert item.headline() == "2 new finding(s) (1 high, 1 medium)"
     assert notice.at_least(Severity.UNRATED, Severity.MEDIUM)
     assert not notice.at_least(Severity.LOW, Severity.MEDIUM)
+
+
+def test_a_notice_names_the_host_of_a_new_certificate_finding() -> None:
+    now = datetime.now(UTC)
+    finding = Finding(
+        id="f", host="10.0.0.1", hostname="b.lab.test", port=443,
+        plugin_id="tls-cert-hostname-mismatch", title="t", severity=Severity.MEDIUM,
+        severity_source="test", confidence=Confidence.CONFIRMED, evidence=Evidence(summary="s"),
+        first_seen=now, last_seen=now,
+    )  # fmt: skip
+    record = ScanRecord("s", ENGAGEMENT_ID, "x", "o", "nmap", "completed", now.isoformat(), None)
+    old = ScanSnapshot(record, {}, [], [], [])
+    comparison = diff_scans(old, ScanSnapshot(record, {}, [], [finding], []))
+    item = notice.Notice(now, ENGAGEMENT_ID, "nightly")
+    names = {e.finding.id: e.detail for e in comparison.entries}
+    notice.changes(item, [finding], [], [], {}, Severity.LOW, names=names)
+    assert [f["where"] for f in item.new_findings] == ["10.0.0.1:443 (b.lab.test)"]
 
 
 def test_a_damaged_list_of_notices(tmp_path: Path) -> None:

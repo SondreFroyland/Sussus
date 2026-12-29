@@ -148,10 +148,11 @@ class Finding(_Model):
     # ``plugin_id`` itself: a version match on a component (a JavaScript
     # library) that check ``via`` found. ``diff`` needs both to have run.
     via: str = ""
-    # The product the finding is about, as in ``ComponentSeen.product``: one a check
-    # recognised, or the one a version match compared. ``diff`` closes such a match
-    # only when a version of the product was read again, and the report sums the
-    # matches up per product.
+    # The product the finding is about, as in ``ComponentSeen.product`` ("npm:jquery", "php:php"):
+    # one a check recognised, or the one a match on a version compared, also a service's own.
+    # ``diff`` closes such a match only when a version of the product was read again, and the
+    # report sums the matches up per product. Empty when there is none, and on findings from
+    # before 2026-12-27.
     component: str = ""
     matched: Matched | None = None  # version matches only
     # Version matches only: no source says it without a condition that nobody saw met.

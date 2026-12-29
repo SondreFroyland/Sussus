@@ -375,4 +375,9 @@ def check_state(record: dict[str, Any], plugin_id: str) -> tuple[bool, str]:
         return False, "not run"
     if not part.get("checked"):
         return False, str(part.get("reason") or "not checked")
+    keyword = next((k for k, checked_by, *_ in _SSHD_CHECKS if checked_by == plugin_id), None)
+    value = (part.get("values") or {}).get(keyword)
+    if isinstance(value, dict) and value.get("unread_before"):
+        # sshd uses the first value it reads, and this file comes before the one found.
+        return False, f"{value['unread_before']} not read, and a value there comes first"
     return True, ""

@@ -31,5 +31,7 @@ nb:
 access: setup
 summary: Vault says that it was not initialised.
 ask: /v1/sys/health
+# A sealed one answers with a 503, and a standby with a 429 (its documentation, not recorded).
+own_statuses: [429, 503]
 weak: [json, initialized, false]
 safe: [json, initialized, true]

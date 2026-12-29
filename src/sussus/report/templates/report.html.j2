@@ -736,7 +736,7 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
         <td class="num">{{ r.priority }}</td>
         <td><span class="badge {{ r.css }}">{{ r.severity }}</span>{% if r.was %} <span class="muted small">{{ r.was }}</span>{% endif %}</td>
         <td class="mono">{{ r.target }}</td>
-        <td>{{ r.title }}{% if r.told %} <span class="muted small">({{ r.told }})</span>{% endif %}{% if r.suppressed %} <span class="muted small">({{ r.suppressed }})</span>{% endif %}</td>
+        <td>{{ r.title }}{% if r.detail and not g.show_reason %} <span class="muted small mono">({{ r.detail }})</span>{% endif %}{% if r.told %} <span class="muted small">({{ r.told }})</span>{% endif %}{% if r.suppressed %} <span class="muted small">({{ r.suppressed }})</span>{% endif %}</td>
         {% if g.show_reason %}<td>{{ r.reason }}{% if r.detail %} <span class="muted small mono">({{ r.detail }})</span>{% endif %}</td>{% endif %}
       </tr>
     {% endfor %}

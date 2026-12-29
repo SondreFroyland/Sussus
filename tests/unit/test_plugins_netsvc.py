@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 
 from sussus.findings.models import Confidence
-from sussus.plugins.api import NoResult, Plugin
+from sussus.plugins.api import NoResult, NothingFound, NotRun, Plugin
 from sussus.plugins.replay import ReplayContext
 from tests.helpers import builtin_plugins
 
@@ -53,7 +53,7 @@ def test_every_plugin_has_a_positive_and_a_negative_recording() -> None:
     kinds: dict[str, set[bool]] = {pid: set() for pid in PLUGINS}
     for path in RECORDINGS:
         assert DATA[path]["plugin"] == path.parent.name
-        if "no_result" not in DATA[path]["expect"]:
+        if "observations" in DATA[path]["expect"]:
             kinds[path.parent.name].add(DATA[path]["expect"]["observations"] > 0)
     assert all(k == {True, False} for k in kinds.values()), kinds
 
@@ -65,12 +65,24 @@ async def test_replay(path: Path) -> None:
     ctx = ReplayContext(data)
     assert plugin.applies(ctx.service)
     expect = data["expect"]
+    if "not_run" in expect:
+        with pytest.raises(NotRun) as skipped:
+            await plugin.run(ctx)
+        ctx.finish()
+        assert not data["events"] and skipped.value.detail == expect["not_run"]
+        return
     if "no_result" in expect:
         # The check reached the service but cannot tell: a coverage gap, not "not found".
         with pytest.raises(NoResult) as raised:
             await plugin.run(ctx)
         ctx.finish()
         assert raised.value.detail == expect["no_result"], expect.get("note", "")
+        return
+    if "leaves_open" in expect:
+        with pytest.raises(NothingFound) as clean:
+            await plugin.run(ctx)
+        ctx.finish()
+        assert expect["observations"] == 0 and clean.value.detail == expect["leaves_open"]
         return
     observations = await plugin.run(ctx)
     ctx.finish()
@@ -149,6 +161,7 @@ def _claims_65535() -> bytes:
 
 
 SOA_CLAIMS_65535 = _claims_65535()
+REFUSED = axfr_reply([], flags=0x8005)
 
 
 # --- SMB ----------------------------------------------------------------------
@@ -517,22 +530,46 @@ def test_candidate_zones(hostname: str | None, zones: list[str]) -> None:
     assert AXFR.candidate_zones(hostname) == zones
 
 
-async def test_axfr_without_hostname_sends_nothing() -> None:
-    ctx = dns_ctx("dns-zone-transfer", None, [])
-    assert await PLUGINS["dns-zone-transfer"].run(ctx) == []
+@pytest.mark.parametrize("hostname", [None, "dc1"])
+async def test_axfr_without_a_zone_to_ask_for_does_not_run(hostname: str | None) -> None:
+    ctx = dns_ctx("dns-zone-transfer", hostname, [])
+    with pytest.raises(NotRun, match="needs a host name in scope"):
+        await PLUGINS["dns-zone-transfer"].run(ctx)
     ctx.finish()
+
+
+OWN_NAME_REFUSED = tcp_event(AXFR.axfr_query(f"ns1.{ZONE}"), [REFUSED])
 
 
 async def test_axfr_stops_after_twenty_records_and_keeps_five_names() -> None:
     hosts = [rr(name(f"h{i}.{ZONE}"), 1) for i in range(30)]
     first = axfr_reply([SOA, *hosts[:10]])
     second = axfr_reply(hosts[10:], question=b"")
-    events = [tcp_event(AXFR.axfr_query(ZONE), [first, second])]
+    events = [tcp_event(AXFR.axfr_query(ZONE), [first, second]), OWN_NAME_REFUSED]
     ctx = dns_ctx("dns-zone-transfer", f"ns1.{ZONE}", events)
     [obs] = await PLUGINS["dns-zone-transfer"].run(ctx)
     ctx.finish()
     assert "20 records read (the check stopped after 20 records)" in obs.summary
     assert obs.excerpt.count(",") == 4 and obs.confidence is Confidence.CONFIRMED
+
+
+async def test_axfr_of_empty_messages_ends_and_keeps_the_open_zone() -> None:
+    """One every few seconds used the check's whole minute, and the engine then drops
+    what the first zone gave."""
+    own = f"ns1.{ZONE}"
+    own_q = name(own) + struct.pack("!2H", 252, 1)
+    start = message(AXFR.QUERY_ID, 0x8400, own_q, [rr(name(own), 6, b"\x00" * 22)])
+    empty = message(AXFR.QUERY_ID, 0x8400, own_q, [])
+    whole = axfr_reply([SOA, rr(name(f"h.{ZONE}"), 1), SOA])
+    events = [
+        tcp_event(AXFR.axfr_query(ZONE), [whole]),
+        tcp_event(AXFR.axfr_query(own), [start, empty]),  # and no read after it
+    ]
+    ctx = dns_ctx("dns-zone-transfer", own, events)
+    with pytest.raises(NoResult, match="stopped after its first record") as raised:
+        await PLUGINS["dns-zone-transfer"].run(ctx)
+    ctx.finish()
+    assert len(raised.value.observations) == 1
 
 
 async def test_axfr_refused_then_tries_the_hostname_itself() -> None:
@@ -556,9 +593,26 @@ async def test_axfr_refused_then_tries_the_hostname_itself() -> None:
         axfr_reply([rr(name(ZONE), 2), SOA]),  # first record is not the SOA
         axfr_reply([rr(name("other.test"), 6)]),  # SOA of another zone
         axfr_reply([]),  # no records at all
+        axfr_reply([SOA], flags=0x8009),  # NOTAUTH
+        REFUSED,
+    ],
+)
+async def test_axfr_refused_answers(reply: bytes) -> None:
+    # Hostname ns1.<zone>: the zone is tried first, then the name itself.
+    events = [
+        tcp_event(AXFR.axfr_query(ZONE), [reply]),
+        tcp_event(AXFR.axfr_query(f"ns1.{ZONE}"), [REFUSED]),
+    ]
+    ctx = dns_ctx("dns-zone-transfer", f"ns1.{ZONE}", events)
+    assert await PLUGINS["dns-zone-transfer"].run(ctx) == []
+    ctx.finish()
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
         axfr_reply([SOA], flags=0x0400),  # QR clear
         axfr_reply([SOA], flags=0x8400 | (4 << 11)),  # opcode not QUERY
-        axfr_reply([SOA], flags=0x8009),  # NOTAUTH
         axfr_reply([SOA], question=name("other.test") + struct.pack("!2H", 252, 1)),
         axfr_reply([SOA], question=b""),  # first message without the question
         message(0x1234, 0x8400, AXFR_Q, [SOA]),  # wrong ID
@@ -569,41 +623,79 @@ async def test_axfr_refused_then_tries_the_hostname_itself() -> None:
         SOA_CLAIMS_65535,  # ANCOUNT 65535 with only the SOA in the message
     ],
 )
-async def test_axfr_hostile_or_refused_answers(reply: bytes) -> None:
-    # Hostname ns1.<zone>: the zone is tried first, then the name itself (EOF here).
+async def test_axfr_hostile_answers(reply: bytes) -> None:
+    # No finding, and no "the transfer was refused" either.
     events = [
         tcp_event(AXFR.axfr_query(ZONE), [reply]),
-        tcp_event(AXFR.axfr_query(f"ns1.{ZONE}"), [b""]),
+        tcp_event(AXFR.axfr_query(f"ns1.{ZONE}"), [REFUSED]),
     ]
     ctx = dns_ctx("dns-zone-transfer", f"ns1.{ZONE}", events)
-    assert await PLUGINS["dns-zone-transfer"].run(ctx) == []
+    with pytest.raises(NoResult, match=f"answer to the AXFR query for {ZONE}"):
+        await PLUGINS["dns-zone-transfer"].run(ctx)
     ctx.finish()
 
 
 @pytest.mark.parametrize(
-    "replies",
+    ("replies", "gap"),
     [
-        [axfr_reply([SOA]), b""],  # only the SOA, then EOF: what any SOA query returns
-        [axfr_reply([SOA]), b"\x00\x05hello"],  # only the SOA, then a malformed message
-        [axfr_reply([SOA]), axfr_reply([], flags=0x8402, question=b"")],  # SOA, then SERVFAIL
+        # Only the SOA, which is what any SOA query returns, then EOF: no transfer, and
+        # no refusal either.
+        ([axfr_reply([SOA]), b""], f"the transfer of {ZONE} stopped after its first record"),
+        # Only the SOA, then a malformed message.
+        ([axfr_reply([SOA]), b"\x00\x05hello"], f"unreadable answer to the AXFR query for {ZONE}"),
+        # The SOA, then SERVFAIL: the server said no.
+        ([axfr_reply([SOA]), axfr_reply([], flags=0x8402, question=b"")], ""),
     ],
 )
-async def test_axfr_lone_soa_is_not_a_transfer(replies: list[bytes]) -> None:
+async def test_axfr_lone_soa_is_not_a_transfer(replies: list[bytes], gap: str) -> None:
     # Regression: one SOA record was reported as a confirmed zone transfer.
     events = [
         tcp_event(AXFR.axfr_query(ZONE), replies),
-        tcp_event(AXFR.axfr_query(f"ns1.{ZONE}"), [b""]),
+        tcp_event(AXFR.axfr_query(f"ns1.{ZONE}"), [REFUSED]),
     ]
     ctx = dns_ctx("dns-zone-transfer", f"ns1.{ZONE}", events)
-    assert await PLUGINS["dns-zone-transfer"].run(ctx) == []
+    if not gap:
+        assert await PLUGINS["dns-zone-transfer"].run(ctx) == []
+    else:
+        with pytest.raises(NoResult, match=gap):
+            await PLUGINS["dns-zone-transfer"].run(ctx)
     ctx.finish()
+
+
+async def test_axfr_without_an_answer_for_one_zone_is_a_gap() -> None:
+    silent = tcp_event(AXFR.axfr_query(ZONE), [b""])
+    refused = tcp_event(AXFR.axfr_query(f"ns1.{ZONE}"), [REFUSED])
+    ctx = dns_ctx("dns-zone-transfer", f"ns1.{ZONE}", [silent, refused])
+    with pytest.raises(NoResult, match=f"no answer to the AXFR query for {ZONE}"):
+        await PLUGINS["dns-zone-transfer"].run(ctx)
+    ctx.finish()
+
+
+async def test_axfr_reports_every_open_zone() -> None:
+    # Regression: the check returned at the first zone, so the other one was never
+    # reported, and the diff closed its earlier finding.
+    own = f"ns1.{ZONE}"
+    soa = rr(name(own), 6, b"\x00" * 22)
+    question = name(own) + struct.pack("!2H", 252, 1)
+    whole = message(AXFR.QUERY_ID, 0x8400, question, [soa, rr(name(own), 1), soa])
+    parent = tcp_event(AXFR.axfr_query(ZONE), [axfr_reply([SOA, rr(name(own), 1), SOA])])
+    ctx = dns_ctx("dns-zone-transfer", own, [parent, tcp_event(AXFR.axfr_query(own), [whole])])
+    observations = await PLUGINS["dns-zone-transfer"].run(ctx)
+    ctx.finish()
+    assert [o.discriminator for o in observations] == [ZONE, own]
+    # One zone open, no answer for the other: the finding stays, and so does the gap.
+    silent = tcp_event(AXFR.axfr_query(ZONE), [b""])
+    ctx = dns_ctx("dns-zone-transfer", own, [silent, tcp_event(AXFR.axfr_query(own), [whole])])
+    with pytest.raises(NoResult, match=f"no answer to the AXFR query for {ZONE}") as raised:
+        await PLUGINS["dns-zone-transfer"].run(ctx)
+    assert [o.discriminator for o in raised.value.observations] == [own]
 
 
 async def test_axfr_compressed_owner_names_are_followed() -> None:
     # Owner "netsvc.lab.test" as a pointer to the question name at offset 12.
     soa = b"\xc0\x0c" + SOA[len(name(ZONE)) :]
     host = b"\x03www\xc0\x0c" + struct.pack("!HHIH", 1, 1, 300, 4) + b"\x00" * 4
-    events = [tcp_event(AXFR.axfr_query(ZONE), [axfr_reply([soa, host, soa])])]
+    events = [tcp_event(AXFR.axfr_query(ZONE), [axfr_reply([soa, host, soa])]), OWN_NAME_REFUSED]
     ctx = dns_ctx("dns-zone-transfer", f"ns1.{ZONE}", events)
     [obs] = await PLUGINS["dns-zone-transfer"].run(ctx)
     ctx.finish()
@@ -612,7 +704,7 @@ async def test_axfr_compressed_owner_names_are_followed() -> None:
 
 async def test_axfr_keeps_records_read_before_a_malformed_message() -> None:
     first = axfr_reply([SOA, rr(name(f"a.{ZONE}"), 1)])
-    events = [tcp_event(AXFR.axfr_query(ZONE), [first, b"\x00\x05hello"])]
+    events = [tcp_event(AXFR.axfr_query(ZONE), [first, b"\x00\x05hello"]), OWN_NAME_REFUSED]
     ctx = dns_ctx("dns-zone-transfer", f"ns1.{ZONE}", events)
     [obs] = await PLUGINS["dns-zone-transfer"].run(ctx)
     ctx.finish()
@@ -623,7 +715,7 @@ async def test_axfr_keeps_records_read_before_an_error_rcode() -> None:
     # Regression: a SERVFAIL partway through used to discard the records already sent.
     first = axfr_reply([SOA, *(rr(name(f"h{i}.{ZONE}"), 1) for i in range(5))])
     servfail = axfr_reply([], flags=0x8402, question=b"")
-    events = [tcp_event(AXFR.axfr_query(ZONE), [first, servfail])]
+    events = [tcp_event(AXFR.axfr_query(ZONE), [first, servfail]), OWN_NAME_REFUSED]
     ctx = dns_ctx("dns-zone-transfer", f"ns1.{ZONE}", events)
     [obs] = await PLUGINS["dns-zone-transfer"].run(ctx)
     ctx.finish()
@@ -633,7 +725,7 @@ async def test_axfr_keeps_records_read_before_an_error_rcode() -> None:
 
 async def test_axfr_empty_zone_is_still_a_transfer() -> None:
     # SOA, SOA: a complete transfer of a zone with nothing else in it.
-    events = [tcp_event(AXFR.axfr_query(ZONE), [axfr_reply([SOA, SOA])])]
+    events = [tcp_event(AXFR.axfr_query(ZONE), [axfr_reply([SOA, SOA])]), OWN_NAME_REFUSED]
     ctx = dns_ctx("dns-zone-transfer", f"ns1.{ZONE}", events)
     [obs] = await PLUGINS["dns-zone-transfer"].run(ctx)
     ctx.finish()
@@ -694,9 +786,9 @@ def a_record(address: bytes = bytes([192, 0, 2, 1])) -> bytes:
         (0x8580, [a_record()], Confidence.PROBABLE, "authoritatively"),  # AA and RA
         (0x8100, [a_record()], None, ""),  # RA clear
         (0x8185, [], None, ""),  # REFUSED with RA set
-        (0x8183, [], None, ""),  # NXDOMAIN
-        (0x0180, [a_record()], None, ""),  # QR clear
-        (0x8180 | (2 << 11), [a_record()], None, ""),  # opcode STATUS
+        (0x8183, [], Confidence.PROBABLE, "rcode 3"),  # NXDOMAIN: it may resolve other names
+        (0x8583, [], Confidence.PROBABLE, "rcode 3"),  # Unbound's local-zone: AA as well
+        (0x8103, [], None, ""),  # NXDOMAIN, RA clear
     ],
 )
 async def test_resolver_flags(
@@ -715,6 +807,8 @@ async def test_resolver_flags(
     "reply",
     [
         message(0x1111, 0x8180, Q, [a_record()]),  # wrong ID
+        message(RESOLVER.QUERY_ID, 0x0180, Q, [a_record()]),  # QR clear
+        message(RESOLVER.QUERY_ID, 0x8180 | (2 << 11), Q, [a_record()]),  # opcode STATUS
         message(RESOLVER.QUERY_ID, 0x8180, name("example.org") + Q[-4:], [a_record()]),
         message(RESOLVER.QUERY_ID, 0x8180, b"", [a_record()]),  # no question
         message(RESOLVER.QUERY_ID, 0x8180, Q, [a_record()])[:-2],  # truncated message
@@ -723,8 +817,24 @@ async def test_resolver_flags(
         b"",
     ],
 )
-async def test_resolver_hostile_answers(reply: bytes) -> None:
-    assert await PLUGINS["dns-open-resolver"].run(resolver_ctx(reply)) == []
+async def test_resolver_unreadable_answers(reply: bytes) -> None:
+    # No finding, and no "not an open resolver" either.
+    with pytest.raises(NoResult, match="answer to the query"):
+        await PLUGINS["dns-open-resolver"].run(resolver_ctx(reply))
+
+
+@pytest.mark.parametrize(
+    ("rcode", "refused"),
+    [(1, True), (4, True), (5, True), (0, False), (2, False), (3, False)],
+)
+async def test_a_refusal_may_leave_out_the_question(rcode: int, refused: bool) -> None:
+    # Unbound answers a client it does not serve with the header alone.
+    ctx = resolver_ctx(message(RESOLVER.QUERY_ID, 0x8180 | rcode, b"", []))
+    if refused:
+        assert await PLUGINS["dns-open-resolver"].run(ctx) == []
+    else:
+        with pytest.raises(NoResult):
+            await PLUGINS["dns-open-resolver"].run(ctx)
 
 
 def test_resolver_question_is_case_insensitive() -> None:

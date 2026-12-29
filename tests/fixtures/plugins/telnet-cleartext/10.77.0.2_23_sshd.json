@@ -1,0 +1,39 @@
+{
+ "format": 1,
+ "plugin": "telnet-cleartext",
+ "address": "10.77.0.2",
+ "hostname": null,
+ "service": {
+  "port": 23,
+  "proto": "tcp",
+  "state": "open",
+  "name": "ssh",
+  "product": "OpenSSH",
+  "version": "9.6p1 Ubuntu 3ubuntu13.20",
+  "extra_info": "Ubuntu Linux; protocol 2.0",
+  "os_hint": "Linux",
+  "banner": "OpenSSH 9.6p1 Ubuntu 3ubuntu13.20 (Ubuntu Linux; protocol 2.0)",
+  "tls": false,
+  "cpe23": [
+   "cpe:2.3:a:openbsd:openssh:9.6:p1:*:*:*:*:*:*"
+  ],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "read",
+     "max": 1024,
+     "data": "U1NILTIuMC1PcGVuU1NIXzkuNnAxIFVidW50dS0zdWJ1bnR1MTMuMjANCg=="
+    }
+   ]
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "Negative control, recorded in a network namespace (not the lab): OpenSSH on port 23 speaks first, and not Telnet."
+ }
+}

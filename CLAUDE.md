@@ -344,6 +344,26 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   `sussus notices`, `engagement.info.recurring`; `schedule/` (model, notice),
   `service/schedule.py`, `net/desktop.py` (toast, schtasks; composition roots only).
   Tested against 127.0.0.1; nothing verified on Windows (toast, schtasks, Task Scheduler).
+- No answer is not "nothing found" (2026-12-27, branch `claude/cool-hopper-ho0b08`): a check returns
+  `[]` only on an answer that says no; silence, half an answer or a full server is `no_result`
+  (`Plugin.no_answer`, `NoResult(why, found)` keeps what was found), and the engine does the same for
+  HTTP 429, 502, 503 and 504 (`NOT_SERVED`). `tests/unit/test_plugins_silence.py` holds every check to
+  it, the 93 of one web program each on a recording (such a status is never `safe`; `own_statuses` in
+  the row for Vault and OpenBao). MongoDB secondaries and binary-only Memcached are read; NFS asks
+  rpcbind for mountd. Checked against real servers and 63 lab hosts in a cloud session (612 check runs unchanged); lab job green on
+  `wsl-lab` (e75ed93: 30 passed, 4 skipped), but no lab host is silent (decision log entry of that
+  name).
+- An answer to another question is not a no (2026-12-27, same branch): `NotRun` (nothing to ask
+  with), `NothingFound(detail)` (clean, but leaves something open), `landing`/`own_path` (redirects on
+  the same service), `path_refusal` before asking for a path an answer chose (it knows the
+  engagement's `exclude`). `diff` closes a finding only for the same name, product, database sources and
+  version depth, UDP only when scanned, and web findings only when the application itself answered
+  (`report/diff.py` docstring; a new check that uses the host's name goes in `_ABOUT_A_NAME`,
+  `_FOLLOWS_A_NAME` or `_BY_EVERY_NAME`; one about a certificate also in `_CERTIFICATE_CHECKS`). Quoted
+  answer headers never show a cookie's value, and a value at all only for the headers the row asks about
+  (`yaml_plugin._shown_header`). Merged with `main` on 2026-12-28 (what the merge decided: end of that
+  decision log entry); the lab job has not run since. One reproduced case is left: a site that sends
+  everyone to its own name (decision log "More checks that called something else a no").
 - Windows over SSH (2026-12-26; design `docs/ssh-windows.md`, approved, all eight questions as
   recommended; decision log "Windows hosts over SSH"). Built: phase W1. A server named
   `OpenSSH_for_Windows_` gets the login and eight `reg.exe` commands (`platform` in `net/ssh.py`'s
@@ -439,7 +459,7 @@ wsl -d Debian -e bash -lc 'export PATH="$HOME/.local/bin:$PATH" \
   UV_PROJECT_ENVIRONMENT="$HOME/.venvs/sussus" UV_LINK_MODE=copy; \
   cd "/mnt/d/Sårbarhetsscanner" && uv run --locked pytest -n 8 --dist worksteal -p no:cacheprovider'
 # lab + integration tests (pytest 26 minutes on GitHub's 4-CPU runner, 2026-12-27);
-# SUSSUS_LAB_KEEP=1 leaves the lab running
+# SUSSUS_LAB_KEEP=1 leaves the lab running, and uses one that runs; without it a leftover lab is taken down first
 ... && SUSSUS_LAB=1 uv run --locked pytest tests/integration -p no:cacheprovider
 ```
 

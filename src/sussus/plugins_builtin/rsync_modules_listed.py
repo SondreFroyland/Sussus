@@ -34,34 +34,57 @@ GREETING_WAIT, LIST_WAIT = 12.0, 3.0
 # module line is at column 15 or later.
 TAB_COLUMN = 15
 _SERVER = re.compile(rb"^@RSYNCD: ([0-9]{1,3})(?:\.[0-9]{1,3})?")
-_NAME = re.compile(r"^[\x21-\x7e][\x20-\x7e]{0,63}$")
+MAX_NAME = 64  # characters shown
+
+
+_PLAIN = re.compile(r"[\x21-\x7e][\x20-\x7e]{0,63}")
+
+
+def listing_lines(data: bytes) -> list[bytes]:
+    """The lines of the listing in what the daemon sent after its greeting line.
+
+    The daemon may first send a message of the day, whose lines a client cannot
+    tell from module lines by format alone (clientserver.c says so). But
+    exchange_protocols() always ends the motd with an extra newline, and a
+    listing has no empty lines, so an empty line starts over: everything before
+    it was the motd.
+    """
+    lines: list[bytes] = []
+    for raw in data.split(b"\n")[:-1]:  # complete lines only
+        line = raw.rstrip(b"\r")
+        if line == b"@RSYNCD: EXIT":
+            break  # the end of the listing
+        if line:
+            lines.append(line)
+        else:
+            lines = []
+    return lines
+
+
+def _module(line: bytes) -> str:
+    """The name in a module line, else empty."""
+    tab = line.find(b"\t")  # in bytes, as the daemon pads: "Ø" takes two
+    if tab < TAB_COLUMN or line[:1] == b" ":
+        return ""
+    name = line[:tab].rstrip(b" ").decode("utf-8", "replace")[:MAX_NAME]
+    return "".join(c if c.isprintable() else "?" for c in name)
 
 
 def module_names(data: bytes) -> list[str] | None:
-    """Module names in what the daemon sent after its greeting line.
+    """Module names in what the daemon sent after its greeting line; None when it
+    refused (@ERROR)."""
+    lines = listing_lines(data)
+    if any(line.startswith(b"@ERROR") for line in lines):
+        return None  # the daemon closes the connection after a real one
+    return list(dict.fromkeys(name for line in lines if (name := _module(line))))[:MAX_MODULES]
 
-    None when the daemon refused (@ERROR). The daemon may first send a
-    message of the day, whose lines a client cannot tell from module lines by
-    format alone (clientserver.c says so). But exchange_protocols() always
-    ends the motd with an extra newline, and a listing has no empty lines, so
-    an empty line starts over: everything before it was the motd.
-    """
-    names: list[str] = []
-    refused = False
-    for raw in data.decode("utf-8", "replace").split("\n")[:-1]:  # complete lines only
-        line = raw.rstrip("\r")
-        tab = line.find("\t")
-        if not line:
-            names, refused = [], False  # the end of the motd
-        elif line == "@RSYNCD: EXIT":
-            break  # the end of the listing
-        elif line.startswith("@ERROR"):
-            refused = True  # the daemon closes the connection after a real one
-        elif tab >= TAB_COLUMN:
-            name = line[:tab].rstrip(" ")
-            if _NAME.match(name) and name not in names:
-                names.append(name)
-    return None if refused else names[:MAX_MODULES]
+
+def is_prose(data: bytes) -> bool:
+    """Text with a TAB in it rather than a listing: some lines are no module lines, and no
+    name is a plain word (a motd "Velkommen til filtjeneren på Øya<TAB>..." without the
+    empty line after it)."""
+    names = [_module(line) for line in listing_lines(data)]
+    return "" in names and not any(_PLAIN.fullmatch(name) for name in names)
 
 
 class RsyncModulesListed(Plugin):
@@ -112,13 +135,20 @@ class RsyncModulesListed(Plugin):
             greeting = await session.read_until(b"\n", 1024, wait=GREETING_WAIT)
             match = _SERVER.match(greeting)
             if match is None:
+                if not greeting:
+                    return self.no_answer(ctx.service, "no rsync greeting")
                 return []  # not an rsync daemon
             await session.send(GREETING + LIST)
             reply = await session.read_until(b"@RSYNCD: EXIT\n", 65536, wait=LIST_WAIT)
         # The greeting read may already hold the motd, or even the listing.
-        names = module_names(greeting.partition(b"\n")[2] + reply)
+        answer = greeting.partition(b"\n")[2] + reply
+        names = module_names(answer)
         if not names:
+            if names is not None and b"@RSYNCD: EXIT" not in answer:
+                return self.no_answer(ctx.service, "the module list was not answered to its end")
             return []
+        if is_prose(answer):
+            return self.no_answer(ctx.service, "the answer does not read as a module list")
         version = match.group(1).decode()
         return [
             Observation(

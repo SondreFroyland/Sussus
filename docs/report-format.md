@@ -157,11 +157,12 @@ null. The full engagement file is deliberately not included.
 ### `hosts`
 
 Each host as stored (`address`, `hostnames`, `services`, `engine`,
-`up_reason`, `complete`, `note`), plus `finding_ids`: the ids of the findings on
+`up_reason`, `complete`, `note`, `udp_ports`), plus `finding_ids`: the ids of the findings on
 that host, open ones in priority order, then suppressed ones. `complete` is false when the scan of the host
 stopped early. `hostnames` holds every in-scope name that resolved to the address; the first is the
 one used for SNI and Host, and the `hostname` of findings. A name that led to another address when
 the scan was resumed is listed there instead. Scans an earlier version made kept one.
+`udp_ports` lists the UDP ports that were probed, open or not; it is empty when UDP was not scanned.
 
 ### `findings`
 
@@ -174,7 +175,7 @@ Each finding has every field of the finding model (`id`, `host`, `hostname`,
 | Key | Content |
 |---|---|
 | `priority` | 0 to 100, or null for an unrated finding (see `docs/priority.md`) |
-| `first_seen_any_scan` | when this finding id was first seen in any scan in the engagement store |
+| `first_seen_any_scan` | when this finding id was first seen in any scan in the engagement store; for a certificate finding, a scan that found it for another name does not count |
 | `report_text` | `{language, name, description, remediation, translated}`: the check's text in the report language; `translated` is false when the Norwegian text is missing and the English text is used instead |
 | `triage` | null for an open finding; in `suppressed`: `{finding_id, state, reason, until, operator, decided_at, sites}`, see "Triage" below |
 
@@ -259,7 +260,7 @@ never stored; this is the parsed result:
 | `notes` | why something was not read |
 | `matching` | what matching against the distribution's advisories did (absent when the scan had no vulnerability database, or the comparison did not run): `release` (`debian:12`, `ubuntu:24.04`, `alpine:3.20`, `rhel:9`, `rocky:9`, `almalinux:8`, or null for a distribution without advisory data), `data` (the local database had advisories for that release), `packages_matched`, `packages_missing_updates`, `no_fix_cves` (CVEs the release's tracker lists without a fix: counted, not findings), `kernel` (the running kernel's image package and version, "" when not found), `kernel_source` and `kernel_sources` (the kernel source matched, and those set aside; none set aside on rpm hosts), `module_packages`, `modules_not_checked` and `unchecked_sources` (RPM module packages judged in their stream, those whose stream was not known, and their source RPMs; `docs/ssh-rpm.md`), `upstream_fixes` (Rocky and AlmaLinux: source packages with a Red Hat fallback finding, `ssh-package-upstream-fix`; null when Red Hat's advisories were not read, `docs/ssh-rhel-fallback.md`), `eol_checked` (whether the end of support could be judged; on Windows `notes` says why not, elsewhere false means that the local database did not have the release's dates; null in a Linux record from before 2026-12-26), `notes`. On Windows `release` is a name like `windows:server-2022`, or null when the release could not be told (`notes` says why), and `data` is true when Microsoft's update data covers the release. Windows hosts also have `updates`, `dotnet`, `esu` and `answered`, see below |
 | `package_summary` | only for a host with open `ssh-package-update` findings (`docs/report-package-summary.md`): `packages` (their count), `kev_packages` (package names with a CVE in KEV), `epss_at_least_0_1`, `highest_severity` (null when none is rated), `upstream_fixes` (Red Hat fallback findings, not counted in `packages`), `command` and `security_only` (one command that installs the updates, and whether it installs security updates only), `reboot`, `top_finding_ids` (the five highest-ranked package findings) |
-| `config` | level config only (null otherwise): `sshd` (`checked`, `reason`; when checked, `values` with the general value of `permitrootlogin`, `passwordauthentication` and `permitemptypasswords`, each `{value, file, line, match, default}`, `narrowed` (the same keyword set inside a specific Match block), `unread_includes`, `unreadable`, `notes`) and `world_writable` (`checked`, `reason`, `paths` (at most 200), `count`, `count_at_least` (true when `count` is a lower bound: the output was cut at `max_output` or 10,000 paths were read), `partial`); with `ssh.sudo` also `sudo`: `sshd` (`checked`, `reason`, `values`: the three keywords as `sshd -T` printed them) and `sudoers` (`checked`, `reason`, `grants` (at most 50) of `{users, excluded, hosts, runas, why, certain, notes}`, `count`, `notes`) |
+| `config` | level config only (null otherwise): `sshd` (`checked`, `reason`; when checked, `values` with the general value of `permitrootlogin`, `passwordauthentication` and `permitemptypasswords`, each `{value, file, line, match, default, unread_before}` (`unread_before`: a file that sshd reads before the value and Sussus could not, or ""), `narrowed` (the same keyword set inside a specific Match block), `unread_includes`, `unreadable`, `notes`) and `world_writable` (`checked`, `reason`, `paths` (at most 200), `count`, `count_at_least` (true when `count` is a lower bound: the output was cut at `max_output` or 10,000 paths were read), `partial`); with `ssh.sudo` also `sudo`: `sshd` (`checked`, `reason`, `values`: the three keywords as `sshd -T` printed them) and `sudoers` (`checked`, `reason`, `grants` (at most 50) of `{users, excluded, hosts, runas, why, certain, notes}`, `count`, `notes`) |
 
 On a Windows host (`docs/ssh-windows.md`) `matching` also has:
 
@@ -295,7 +296,8 @@ sshd finding closes when the files or `sshd -T` were checked, and `sudo-nopasswd
 when cvtsudoers ran. Each entry in `commands` also has `seconds` (since S3).
 A guess from the network (`windows-kev`, `windows-kev-other`) that the newer login answered closes with
 `login_showed_fix`, `other_release` or `replaced` (the CVE is in the host's own finding). A
-`windows-kev` guess whose flaw a direct test found, such as `smb-ms17-010`, also closes with `replaced`.
+`windows-kev` guess whose flaw a direct test found, such as `smb-ms17-010`, is not re-tested, with
+`found_directly`.
 One that is new because the newer login failed or did not read enough has the reason `answered_before`. So has a
 `windows-eol` that is new because the newer login did not see the Extended Security Updates that the
 older one saw.
@@ -317,9 +319,10 @@ engagement's `web.targets`, or found as an HTTP service), from the store's
 | `skip_counts` | links not requested, by reason (`deny_list`, `excluded`, `other_origin`, `outside_base`, `too_deep`, `variants`, `extension`, `invalid`) |
 | `skipped` | the first 200 of those, `{url, reason}`, values masked |
 | `other_origins` | hosts of links to other origins and how often (never requested) |
-| `checks` | page check id -> `ran` or `error: ...` |
+| `checks` | page check id -> `ran`, `error: ...`, `not_run: ...` or, for `web-xss-dom`, `no_result: ...` when the browser loaded no page to the end |
 | `finding_ids` | ids of this target's findings |
-| `probes`, `intrusive` | level `active` and up: the query parameter probes (`params`, `probed`, `not_probed`, `requests`, `errors`, `stopped`, `refetched`) |
+| `probes`, `intrusive` | level `active` and up: the query parameter probes (`params`, `probed`, `not_probed`, `requests`, `errors`, `stopped`, `refetched`, `not_refetched`, `unanswered`, and in `probes` also `probed_on`: the page, values masked, on which each parameter was probed). `unanswered` counts parameters where a probe got no answer from the application (a lost connection, a 429, 502, 503 or 504, or the session ended); they are part of `not_probed`. `not_refetched` counts pages that could not be fetched again after the probes |
+| `dom` | the browser's visits (`visits`, `visited`, `not_loaded`, `requests`, `errors`, `stopped`); a page is in `visited` only when it loaded to the end, its scripts and what they asked for were served, and so was every other page with the same masked URL |
 | `forms_intrusive` | level `full` with `intrusive: true`: the intrusive probes of form fields, same keys |
 | `forms` | level `full` only: the form phase, below |
 
@@ -333,6 +336,9 @@ engagement's `web.targets`, or found as an HTTP service), from the store's
 | `session` | true when the operator's session (`--web-session-file`) went with them; the cookie itself is never in the store or the report |
 | `stopped` | `""`, `budget`, `host_degraded` or `server_errors` |
 | `stored_confirmed`, `csrf_tested` | stored XSS confirmations, forms tested for CSRF |
+| `stored_unconfirmed` | fields whose stored XSS confirmation got no usable answer |
+| `stored_looked_for` | true when that confirmation was made for every stored marker, also when the budget ran out in the CSRF test after it |
+| `csrf_answered` | the forms where the normal submission was accepted and the forged one answered, so that no finding means no CSRF |
 | `submissions` | the data left behind: one `{path, field, markers, check, status}` per submission; every value written holds one of `markers` (each starts with `sus`) |
 
 The HTML report shows `submissions` in the section "Data left behind by this
@@ -371,6 +377,10 @@ cover, apart from the open findings.
 `sussus diff` does not change what it calls new, closed or unchanged because
 of a decision. The text marks each entry under a decision that holds, and
 `--json` gives each entry a `triage` key in the same shape (null when none).
+A `finding_id` can occur in two entries, once `new` and once `not_retested`: a
+certificate finding for another name than in the older scan (a mismatch, or
+another certificate). A decision on that id holds for both. The `detail` of a new
+certificate finding is the name it is for.
 
 ## CSV
 

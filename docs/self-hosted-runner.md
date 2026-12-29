@@ -200,7 +200,9 @@ Notes:
 
 - If the PC is off or WSL is stopped, the job waits in the queue. GitHub fails it if no runner
   picks it up within 24 hours.
-- The runner takes one job at a time.
+- The runner takes one job at a time. A job that is cancelled (a new push to its pull request)
+  leaves its lab running, in whatever state its tests had put it. The next lab job takes it down
+  before it starts its own, unless `SUSSUS_LAB_KEEP=1` is set.
 - The lab leaves images behind. Clean up now and then with `sudo -u ghrunner docker image
   prune`, or `docker system df` to see the space used.
 - The runner updates itself.

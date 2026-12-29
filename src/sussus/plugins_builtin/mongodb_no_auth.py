@@ -5,6 +5,11 @@ Two read-only commands over the wire protocol (OP_MSG, opcode 2013, MongoDB
 ``nameOnly: true`` against ``admin``. With access control enabled the second
 one fails with code 13 (Unauthorized). Database names are not reported, only
 their number and a hash.
+
+A secondary of a replica set answers code 13435 (NotPrimaryNoSecondaryOk) until
+the command says that a secondary will do (``$readPreference``). It checks the
+rights first: with access control the answer is code 13 there too (checked with
+MongoDB 7.0). Any other error, and no answer, leave the question open: ``NoResult``.
 """
 
 from __future__ import annotations
@@ -15,12 +20,14 @@ from sussus.plugins.api import (
     AppliesTo,
     Confidence,
     LocalizedText,
+    NoResult,
     Observation,
     Plugin,
     PluginMeta,
     ProbeContext,
     Session,
     Severity,
+    answers_in_tls,
     fingerprint,
 )
 
@@ -28,14 +35,24 @@ OP_MSG = 2013
 MAX_MESSAGE = 256 * 1024
 MAX_DEPTH = 6
 WAIT = 3.0
+UNAUTHORIZED = 13
+NOT_PRIMARY = 13435  # NotPrimaryNoSecondaryOk
+NAMES = {"_db": "$db", "_read_preference": "$readPreference"}  # no Python identifiers
 
 
-def bson(**fields: int | bool | str) -> bytes:
-    """A flat BSON document of int32, boolean and string fields (bsonspec.org)."""
+class NoReplyError(Exception):
+    """The server sent nothing, or stopped in the middle of its answer."""
+
+
+def bson(**fields: int | bool | str | bytes) -> bytes:
+    """A BSON document of int32, boolean and string fields, and of documents already
+    encoded by this function (bsonspec.org)."""
     out = b""
     for name, value in fields.items():
-        key = name.replace("_db", "$db").encode() + b"\x00"
-        if isinstance(value, bool):
+        key = NAMES.get(name, name).encode() + b"\x00"
+        if isinstance(value, bytes):
+            out += b"\x03" + key + value
+        elif isinstance(value, bool):
             out += b"\x08" + key + (b"\x01" if value else b"\x00")
         elif isinstance(value, int):
             out += b"\x10" + key + struct.pack("<i", value)
@@ -52,6 +69,15 @@ def op_msg(request_id: int, body: bytes) -> bytes:
 
 BUILD_INFO = op_msg(1, bson(buildInfo=1, _db="admin"))
 LIST_DBS = op_msg(2, bson(listDatabases=1, nameOnly=True, _db="admin"))
+LIST_DBS_SECONDARY = op_msg(
+    3,
+    bson(
+        listDatabases=1,
+        nameOnly=True,
+        _db="admin",
+        _read_preference=bson(mode="secondaryPreferred"),
+    ),
+)
 
 # Fixed-size BSON types (https://bsonspec.org/spec.html): value length in bytes.
 _FIXED = {0x01: 8, 0x07: 12, 0x08: 1, 0x09: 8, 0x0A: 0, 0x10: 4, 0x11: 8, 0x12: 8, 0x13: 16}
@@ -124,14 +150,21 @@ def parse_reply(header: bytes, rest: bytes, request_id: int) -> dict[str, object
 
 
 async def command(session: Session, message: bytes, request_id: int) -> dict[str, object] | None:
+    """The reply document; None for an answer that is no OP_MSG reply. Raises NoReplyError."""
     await session.send(message)
     header = await session.read_exactly(16, wait=WAIT)
+    if not header:
+        raise NoReplyError("no answer")
+    if answers_in_tls(header):
+        raise NoReplyError("the port wants TLS; asked without it")
     if len(header) != 16:
         return None
     (length,) = struct.unpack_from("<i", header)
     if not 21 <= length <= MAX_MESSAGE:
         return None
     rest = await session.read_exactly(length - 16, wait=WAIT)
+    if len(rest) < length - 16:
+        raise NoReplyError("an answer that stopped halfway")
     try:
         return parse_reply(header, rest, request_id)
     except (ValueError, IndexError, struct.error):
@@ -180,14 +213,30 @@ class MongoDbNoAuth(Plugin):
     )
 
     async def run(self, ctx: ProbeContext) -> list[Observation]:
-        async with ctx.tcp() as session:
-            info = await command(session, BUILD_INFO, 1)
-            if info is None:
-                return []  # no OP_MSG reply: not MongoDB, or older than 3.6
-            listing = await command(session, LIST_DBS, 2)
+        asked = "buildInfo"
+        try:
+            async with ctx.tcp() as session:
+                info = await command(session, BUILD_INFO, 1)
+                if info is None:
+                    return []  # not MongoDB
+                asked = "listDatabases"
+                listing = await command(session, LIST_DBS, 2)
+                if listing is not None and listing.get("code") == NOT_PRIMARY:
+                    listing = await command(session, LIST_DBS_SECONDARY, 3)
+        except NoReplyError as exc:
+            # MongoDB before 3.6 does not know OP_MSG and closes the connection.
+            if ctx.service.name == "http":
+                # What Nmap calls MongoDB when it goes by the text that a browser gets
+                # there (4.4 in the lab), so the name does not speak against MongoDB.
+                raise NoResult(f"{asked}: {exc}") from exc
+            return self.no_answer(ctx.service, f"{asked}: {exc}")
         databases = listing.get("databases") if listing is not None else None
         if listing is None or listing.get("ok") != 1 or not isinstance(databases, list):
-            return []  # e.g. code 13 Unauthorized: access control is on
+            code = listing.get("code") if listing is not None else None
+            if code == UNAUTHORIZED:
+                return []  # access control is on
+            shown = code if isinstance(code, int) else "unknown"
+            return self.no_answer(ctx.service, f"listDatabases failed (code {shown})")
         names = sorted(str(d.get("name", "")) for d in databases if isinstance(d, dict))
         version = info.get("version") if info.get("ok") == 1 else None
         shown = version if isinstance(version, str) and version.isprintable() else "unknown"

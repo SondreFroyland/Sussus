@@ -38,8 +38,8 @@ from typing import Protocol
 from sussus.engagement.web import Origin
 from sussus.findings.models import Confidence
 from sussus.net.forms import FormField, FormRefusedError, FormSpec, method_override
-from sussus.net.http import HttpResult
-from sussus.plugins.api import PluginMeta, Severity
+from sussus.net.http import TRANSPORT_ERRORS, HttpResult
+from sussus.plugins.api import NOT_SERVED, PluginMeta, Severity
 from sussus.scope.guard import PermitError, SubmissionPermit, form_allowed, unusual_path
 from sussus.web.checks import Seen, web_meta
 from sussus.web.context import WebBudgetError, WebOriginError
@@ -57,6 +57,7 @@ from sussus.web.probes import (
 )
 from sussus.web.reflect import (
     PROBE_CHARS,
+    Context,
     breakable,
     confirm_probe,
     confirmed_attribute,
@@ -65,6 +66,7 @@ from sussus.web.reflect import (
     new_marker,
     reflections,
 )
+from sussus.web.session import session_ended
 from sussus.web.urls import ACTION_PARAMS, WebUrl, denied_name, inside
 
 STORED_XSS = "web-xss-stored"
@@ -73,6 +75,9 @@ FOREIGN_ORIGIN = "https://example.invalid"
 FORM_ENCODING = "application/x-www-form-urlencoded"
 MAX_FORMS = 50  # allowed forms per target
 MAX_FORM_PARAMS = 200
+# Refused before sending, or sent without an answer.
+NO_ANSWER: tuple[type[Exception], ...] = (ValueError, *TRANSPORT_ERRORS)
+MAX_SHOWN = 5  # pages one stored marker is confirmed on
 # Hidden fields that carry an anti-CSRF token (left out by the CSRF check).
 TOKEN_NAME = re.compile(
     r"csrf|xsrf|token|nonce|authenticity|requestverification|__viewstate", re.IGNORECASE
@@ -241,6 +246,7 @@ class FormContext:
         self.label = label
         self.budget = budget
         self._cookie = cookie
+        self.session = bool(cookie)
         self.requests = 0
         self.submissions: list[Submission] = []
 
@@ -301,31 +307,37 @@ class FormContext:
 class FormChecks:
     seen: dict[str, list[Seen]] = field(default_factory=dict)
     stored_confirmed: int = 0
+    # "<parameter key> -> <page path>" of markers the confirmation got no answer about.
+    unconfirmed: list[str] = field(default_factory=list)
+    stored_looked_for: bool = False  # to the end, also when the budget ends the CSRF check
     csrf_tested: int = 0
+    # Actions of the forms whose test gave an answer: the normal submission was accepted.
+    csrf_answered: list[str] = field(default_factory=list)
 
 
 async def confirm_stored(
     prober: Prober,
-    params: Sequence[FormParam],
     pages: Sequence[Page],
     fetcher: ProbeFetcher,
     poster: FormContext,
     out: FormChecks,
 ) -> None:
     """``web-xss-stored`` for each form field whose marker a later page showed."""
-    by_key = {p.key: p for p in params}
-    by_path = {page.url.path: page.url for page in pages}
-    for stored in prober.result.seen.get(STORED, []):
-        key, _, shown_on = stored.discriminator.partition(" -> ")
-        param = by_key.get(key)
-        page = by_path.get(shown_on)
-        if param is None or page is None:
+    for seen in prober.result.seen.get(STORED, []):
+        stored = prober.stored[seen.discriminator]
+        param, shown_on = stored.param, seen.discriminator.partition(" -> ")[2]
+        if not isinstance(param, FormParam):
             continue
+        # A front controller shows several pages at one path: look where the marker was. One
+        # seen only in an answer to a POST is looked for on the crawled pages of that path.
+        shown = stored.pages or [p.url for p in pages if p.url.path == shown_on]
         m2, m3 = new_marker(), new_marker()
-        text = await _submit_then_get(param, m2 + PROBE_CHARS + m3, page, fetcher, poster)
-        if text is None:
+        page, text, found = await _look_again(
+            param, m2 + PROBE_CHARS + m3, shown[:MAX_SHOWN], fetcher, poster, (m2, m3)
+        )
+        if page is None:
+            out.unconfirmed.append(seen.discriminator)
             continue
-        found = [(c, raw) for c, raw in reflections(text, m2, m3) if breakable(c, raw)]
         if not found:
             continue
         ctx, raw = next(((c, r) for c, r in found if confirm_probe(c, "", "")), found[0])
@@ -348,7 +360,7 @@ async def confirm_stored(
         )
         out.seen.setdefault(STORED_XSS, []).append(
             Seen(
-                f"{key} -> {shown_on}",
+                seen.discriminator,
                 param.location,
                 f"The form field {param.name!r} ({param.form.action.masked}) is stored and "
                 f"shown on {page.masked} in {ctx.describe()}; {how} (raw: {chars}).",
@@ -360,15 +372,69 @@ async def confirm_stored(
         )
 
 
+async def _look_again(
+    param: FormParam,
+    value: str,
+    shown: Sequence[WebUrl],
+    fetcher: ProbeFetcher,
+    poster: FormContext,
+    markers: tuple[str, str],
+) -> tuple[WebUrl | None, str, list[tuple[Context, set[str]]]]:
+    """Submit ``value`` once and read the pages in ``shown`` until one of them shows it
+    unencoded: that page, its text and the places. No page when one of them, or the form,
+    gave no usable answer, and none of the others showed anything."""
+    if not shown or not await _submitted(param, value, poster):
+        return None, "", []
+    clean: WebUrl | None = shown[0]
+    for page in shown:
+        text = await _page_text(page, fetcher, poster)
+        if text is None:
+            clean = None
+            continue
+        found = [(c, raw) for c, raw in reflections(text, *markers) if breakable(c, raw)]
+        if found:
+            return page, text, found
+    return clean, "", []
+
+
 async def _submit_then_get(
     param: FormParam, value: str, page: WebUrl, fetcher: ProbeFetcher, poster: FormContext
 ) -> str | None:
-    try:
-        await poster.post(param.with_value(value), check=STORED_XSS)
-        response = await fetcher.fetch(page, max_body=PROBE_BODY, check=STORED_XSS)
-    except ValueError:
+    """The page after ``value`` was submitted; None when either got no usable answer."""
+    if not await _submitted(param, value, poster):
         return None
-    return _text(response) if _is_html(response) else None
+    return await _page_text(page, fetcher, poster)
+
+
+async def _submitted(param: FormParam, value: str, poster: FormContext) -> bool:
+    try:
+        response = await poster.post(param.with_value(value), check=STORED_XSS)
+    except NO_ANSWER:
+        return False
+    return _served(response, poster)
+
+
+async def _page_text(page: WebUrl, fetcher: ProbeFetcher, poster: FormContext) -> str | None:
+    try:
+        response = await fetcher.fetch(page, max_body=PROBE_BODY, check=STORED_XSS)
+    except NO_ANSWER:
+        return None
+    return _text(response) if _served(response, poster) and _is_html(response) else None
+
+
+def _served(response: HttpResult, poster: FormContext) -> bool:
+    """Whether the application answered, and still knew the session when there is one."""
+    return response.status not in NOT_SERVED and not (poster.session and session_ended(response))
+
+
+def _goes_to(response: HttpResult, marker: str) -> tuple[str, ...]:
+    """Where a redirect leads: a refusal is often one as well, with the same empty body, to an
+    error page. Ids differ between two accepted submissions, so parts with a digit are masked."""
+    location = (response.header("location") or "")[:2048]
+    path, _, query = location.partition("#")[0].partition("?")
+    parts = ["#" if marker in s or any(c.isdigit() for c in s) else s for s in path.split("/")]
+    names = sorted({pair.partition("=")[0] for pair in query.split("&")})
+    return *parts, "?", *names
 
 
 async def check_csrf(forms: Sequence[PostForm], poster: FormContext, out: FormChecks) -> None:
@@ -390,10 +456,16 @@ async def check_csrf(forms: Sequence[PostForm], poster: FormContext, out: FormCh
         try:
             first = await poster.post(normal, check=CSRF)
             second = await poster.post(forged, check=CSRF)
-        except ValueError:
-            continue
+        except NO_ANSWER:
+            continue  # also a firewall that drops the foreign Origin: no answer to compare
         out.csrf_tested += 1
-        if first.status >= 400 or second.status >= 400:
+        # A normal submission that fails, or finds the session over, tests nothing; a
+        # refusal of the forged one is the answer looked for.
+        if first.status >= 400 or session_ended(first):
+            continue
+        if second.status not in NOT_SERVED:
+            out.csrf_answered.append(form.action.masked)
+        if second.status >= 400 or _goes_to(first, marker) != _goes_to(second, marker):
             continue
         if not same_answer(first, second, (marker,)):
             continue

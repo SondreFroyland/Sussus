@@ -125,6 +125,10 @@ FORWARDED = frozenset({"accept", "accept-language", "cookie"})
 NOT_RETURNED = frozenset({"content-length", "transfer-encoding", "connection", "keep-alive"})
 
 
+# Playwright's resource types that decide what a page's script does; images do not.
+RUNS_THE_PAGE = frozenset({"document", "script", "xhr", "fetch"})
+
+
 class BrowserUnavailableError(RuntimeError):
     """No contained browser can be started here; the reason says why."""
 
@@ -142,6 +146,9 @@ class BrowserVisit:
     final_url: str = ""
     fetched: int = 0
     refused: dict[str, int] = field(default_factory=dict)  # reason -> count
+    # The status of each document, script and request made by a script; 0: no answer. With one
+    # of them missing the page did not run as it does for a visitor.
+    ran_on: list[int] = field(default_factory=list)
     error: str = ""
     inspected: Any = None  # what ``visit(inspect=...)`` returned from the page
     budget: int = PAGE_REQUEST_BUDGET  # requests this visit may fetch
@@ -433,8 +440,12 @@ class BrowserSession:
             )
         except (OutOfScopeError, UnresolvableHostError, ValueError, *TRANSPORT_ERRORS):  # type: ignore[misc]
             self._refuse("failed", method, url)
+            if request.resource_type in RUNS_THE_PAGE:
+                visit.ran_on.append(0)
             await route.abort("failed")
             return
+        if request.resource_type in RUNS_THE_PAGE:
+            visit.ran_on.append(result.status)
         await route.fulfill(
             status=result.status, headers=_response_headers(result.headers), body=result.body
         )

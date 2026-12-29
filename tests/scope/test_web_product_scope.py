@@ -3,12 +3,15 @@ outside the service that answered is asked for."""
 
 from __future__ import annotations
 
+from contextlib import suppress
+
 import httpx
 import pytest
 
 from sussus.discovery.models import Host, Service
 from sussus.net.guarded import GuardedNet
 from sussus.net.http import GuardedHttpClient
+from sussus.plugins.api import NoResult
 from sussus.plugins.context import LiveProbeContext
 from sussus.plugins.engine import CheckEngine
 from sussus.plugins_builtin.web_product import PLUGIN
@@ -19,7 +22,9 @@ ICON = '<title>Uptime Kuma</title><link rel="icon" href="{}">'
 
 
 async def asked(
-    answers: dict[str, httpx.Response], missing: httpx.Response | None = None
+    answers: dict[str, httpx.Response],
+    missing: httpx.Response | None = None,
+    exclude: tuple[str, ...] = (),
 ) -> list[tuple[str, str]]:
     def site(request: httpx.Request) -> httpx.Response:
         path = request.url.raw_path.decode()
@@ -29,7 +34,10 @@ async def asked(
     net = GuardedNet(make_guard(["10.20.0.0/24"], ["10.20.0.66"]), fast_limiter(), backend, None)
     http = GuardedHttpClient(net, "test")
     service = Service(port=3000, proto="tcp", state="open", name="http")
-    await PLUGIN.run(LiveProbeContext(net, http, "10.20.0.5", service, "web-product"))
+    with suppress(NoResult):  # a start page it did not read
+        await PLUGIN.run(
+            LiveProbeContext(net, http, "10.20.0.5", service, "web-product", web_exclude=exclude)
+        )
     assert {r.method for r in backend.http_requests} == {"GET"}
     assert backend.contacted_hosts == {"10.20.0.5"} and backend.lookups == []
     assert {r.url.port for r in backend.http_requests} == {3000}
@@ -56,6 +64,18 @@ async def test_a_page_cannot_send_the_check_elsewhere(target: str) -> None:
     assert await asked({"/": moved}) == only
     assert await asked({"/": httpx.Response(200, html=ICON.format(target))}) == only
     assert await asked({"/favicon.ico": moved}) == only
+
+
+async def test_a_page_cannot_send_the_check_to_a_path_the_engagement_excludes() -> None:
+    def answers(case: str) -> dict[str, httpx.Response]:
+        if case == "names an icon":
+            return {"/": httpx.Response(200, html=ICON.format("/app/icon.png"))}
+        return {case: httpx.Response(302, headers={"location": "/app/start"})}
+
+    only = [("GET", "/"), ("GET", "/favicon.ico")]
+    for case in ("/", "/favicon.ico", "names an icon"):
+        assert await asked(answers(case), exclude=("/app/",)) == only
+        assert len(await asked(answers(case), exclude=("/other/",))) == 3  # the control
 
 
 async def test_a_site_that_moves_everything_costs_eight_requests() -> None:

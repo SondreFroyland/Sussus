@@ -91,6 +91,14 @@ class ForbiddenMethodError(ValueError):
 TRANSPORT_ERRORS: tuple[type[Exception], ...] = (httpx.TransportError,)
 
 
+def unreadable_header(exc: Exception) -> bool:
+    """Whether the server did answer, with a header line that is not HTTP.
+
+    A value the application writes into a header with its line breaks does this. Every
+    other transport error may also be no answer at all."""
+    return isinstance(exc, httpx.RemoteProtocolError) and str(exc).startswith("illegal header line")
+
+
 # How long the rest of an answer is waited for, when the caller has ``enough`` of it.
 REST_TIMEOUT = 5.0
 

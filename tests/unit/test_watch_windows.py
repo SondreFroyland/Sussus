@@ -609,11 +609,11 @@ def test_a_report_and_a_diff_tell_of_one_state(
     real = getattr(EngagementStore, read)
     waiting: list[str] = []
 
-    def stored_meanwhile(self: EngagementStore, *args: Any) -> Any:
+    def stored_meanwhile(self: EngagementStore, *args: Any, **named: Any) -> Any:
         if waiting:
             waiting.clear()
             assert finalize_findings(summary, scan, world.path, world.db.path).error is None
-        return real(self, *args)
+        return real(self, *args, **named)
 
     monkeypatch.setattr(EngagementStore, read, stored_meanwhile)
 

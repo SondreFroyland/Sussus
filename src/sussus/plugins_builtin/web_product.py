@@ -21,14 +21,15 @@ shows the same page, byte for byte, costs one request (or the redirects to it).
 A service that stops answering is left alone, before it costs the host its other
 checks: no name is asked for after two failures in a row, 60 requests or 30 seconds,
 and no version path after one that got no answer. What was found by then is reported,
-and the names that were not looked at are a coverage gap ("no result").
+and what got no answer, or was not looked at, is a coverage gap ("no result"). Only a
+service that answers by name and not at all by address has none for the address.
 
 A page can say anything, so the finding is "probable". The evidence is the ids
 of the recognisers, the path the version came from, its status and the version;
 nothing else of an answer is stored (one that gives a version can hold an API key),
 nor where the page redirected to (a path can hold a token). An overloaded or
-restarting service, and a page that fits more than three programs, give "no
-result": the program may still be there.
+restarting service, a page that names no program and was cut off, and one that fits
+more than three programs, give "no result": the program may still be there.
 """
 
 from __future__ import annotations
@@ -38,6 +39,7 @@ from dataclasses import dataclass
 
 from sussus.plugins.api import (
     MAX_VERSION_PATHS,
+    NOT_SERVED,
     AppliesTo,
     Component,
     Confidence,
@@ -52,10 +54,13 @@ from sussus.plugins.api import (
     Recognised,
     Severity,
     SiteSeen,
+    http_gap,
     icon_path,
+    path_refusal,
     read_version,
     recognise,
     redirect_path,
+    redirect_target,
 )
 
 MAX_REDIRECTS = 3
@@ -86,7 +91,7 @@ class Site:
             if answer.status == 200:
                 return None if answer.truncated else answer.body or None
             moved = redirect_path(answer.url, answer)
-            if moved is None or moved == path:
+            if moved is None or moved == path or path_refusal(self.ctx, moved):
                 return None
             path = moved
         return None
@@ -147,6 +152,8 @@ async def find_version(site: Site, product: Recognised, pages: list[HttpResponse
         status = answer.status
         found = read_from(product, name, path, answer)
         if found is not None:
+            if status in NOT_SERVED:
+                site.ctx.visit.own_statuses.append(status)
             return found
     return Found(product, name, asked, status, cpe=product.cpe)
 
@@ -160,9 +167,10 @@ def shape(site: SiteSeen) -> tuple[int, bytes]:
     return last.status, _TOKEN.sub(b"", body)
 
 
-async def look(ctx: ProbeContext, name: str | None) -> list[Found]:
-    """The programs one site shows. For a page that an earlier site showed as well, the icon
-    is not asked for again. The version is: two servers of one program share a start page."""
+async def look(ctx: ProbeContext, name: str | None) -> tuple[list[Found], str]:
+    """The programs one site shows, and which request got no answer ("" for none). For a page
+    that an earlier site showed as well, the icon is not asked for again. The version is: two
+    servers of one program share a start page."""
     site = Site(ctx, SiteSeen(name))
     site.seen.pages.append(("/", await site.get("/")))
     ctx.visit.sites.append(site.seen)
@@ -174,7 +182,7 @@ async def look(ctx: ProbeContext, name: str | None) -> list[Found]:
         while len(asked) <= MAX_REDIRECTS:
             last = site.seen.pages[-1][1]
             path = redirect_path(last.url, last)
-            if path is None or path in asked:
+            if path is None or path in asked or path_refusal(ctx, path):
                 break
             asked.append(path)
             site.seen.pages.append((path, await site.get(path)))
@@ -187,7 +195,10 @@ async def look(ctx: ProbeContext, name: str | None) -> list[Found]:
         if earlier and last.status == 200 and last.body:
             icons = earlier[0].icons
         else:
-            for place in dict.fromkeys((icon_path(last.url, last), "/favicon.ico")):
+            named = icon_path(last.url, last)
+            if named is not None and path_refusal(ctx, named):
+                named = None
+            for place in dict.fromkeys((named, "/favicon.ico")):
                 icon = await site.icon(place) if place is not None else None
                 if icon is not None:
                     icons += (icon,)
@@ -201,6 +212,11 @@ async def look(ctx: ProbeContext, name: str | None) -> list[Found]:
         raise NoResult(f"{len(products)} programs fit the start page, so none is named")
     if not products and (pages[-1].status >= 500 or pages[-1].status == 429):
         raise NoResult(f"the start page answered {pages[-1].status}")
+    if not products and not pages[-1].end_read:
+        raise NoResult("the start page was not read to its end")
+    if not products and redirect_target(pages[-1].url, pages[-1]) is not None:
+        # Another path of the same service, refused, asked for already or one too many.
+        raise NoResult("the start page redirects to a page that this check did not read")
     names = [product.name for product in products]
     mine = shape(site.seen)
     alike = (one for one in ctx.visit.sites[:-1] if one.known and shape(one) == mine)
@@ -209,7 +225,10 @@ async def look(ctx: ProbeContext, name: str | None) -> list[Found]:
     site.seen.same_as = next((e for e in alike if [p.name for p in e.programs] == names), None)
     found = [await find_version(site, product, pages) for product in products]
     site.seen.programs = tuple(ProgramAt(f.product.name, f.version, f.cpe) for f in found)
-    return found
+    silent = [f"GET {path}" for path, answer in site.seen.answers.items() if answer is None]
+    if lost is not None:  # not its path: a redirect can hold a token
+        silent.insert(0, "a page or an icon that the start page leads to")
+    return found, f"no answer to {' and '.join(silent)}" if silent else ""
 
 
 def observation(found: Found, discriminator: str) -> Observation:
@@ -321,21 +340,32 @@ class WebProduct(Plugin):
                 )
                 if why:
                     raise NoResult(f"not looked at: {why}")
-                for found in await look(ctx, name):
+                shown, silent = await look(ctx, name)
+                for found in shown:
                     programs.setdefault(found.product.name, {}).setdefault(found.version, found)
+                if silent:
+                    raise NoResult(silent)
             except (ConnectionError, TimeoutError, NoResult) as error:
                 failed.append((name, error))
         if failed and not programs:
-            raise failed[0][1]
+            first = failed[0][1]
+            statuses = [page.status for site in ctx.visit.sites for _, page in site.pages]
+            if isinstance(first, NoResult) and all(s in NOT_SERVED for s in statuses):
+                raise NoResult(http_gap(statuses) or first.detail)  # as every check says it
+            raise first
         seen = self.observations(programs)
         # A server that shows its programs by name only often has no answer by address.
-        lost = [(name, error) for name, error in failed if name is not None]
-        if lost:
-            said = (
-                f"{name} ({error.detail if isinstance(error, NoResult) else type(error).__name__})"
-                for name, error in lost
-            )
-            raise NoResult("asked by name: " + ", ".join(said), seen)
+        answered = any(site.name is None for site in ctx.visit.sites)
+        said = [
+            (name, error.detail if isinstance(error, NoResult) else type(error).__name__)
+            for name, error in failed
+            if name is not None or answered
+        ]
+        gaps = [f"asked by address: {what}" for name, what in said if name is None]
+        if by_name := ", ".join(f"{name} ({what})" for name, what in said if name is not None):
+            gaps.append(f"asked by name: {by_name}")
+        if gaps:
+            raise NoResult("; ".join(gaps), seen)
         return seen
 
     @staticmethod

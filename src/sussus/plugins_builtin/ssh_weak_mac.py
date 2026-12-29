@@ -240,8 +240,10 @@ class SshWeakMac(Plugin):
     async def run(self, ctx: ProbeContext) -> list[Observation]:
         try:
             _, ident, kexinit = await converse(ctx, kexinit=True)
-        except SshError:
-            return []
+        except SshError as exc:
+            # Also "Exceeded MaxStartups" and "Not allowed at this time", which sshd
+            # writes instead of its identification when it turns a connection away.
+            return self.no_answer(ctx.service, f"no complete SSH answer: {exc}")
         if kexinit is None:
             return []
         weak = sorted(

@@ -6,8 +6,10 @@ desired) set, as approved by the owner (ARCHITECTURE.md section 17). The
 query makes the target contact other name servers once; nothing else is sent.
 
 - RA set, NOERROR, not authoritative, at least one answer: confirmed.
-- RA set but no answer came back (NOERROR without answers, or SERVFAIL):
-  probable; the server says it recurses for us.
+- RA set but no answer came back (NOERROR without answers, SERVFAIL, or
+  NXDOMAIN): probable; the server says it recurses for us. A resolver behind
+  an internal root zone, or a filter, says NXDOMAIN for ``example.com`` and
+  still resolves other names for the same client (seen with Unbound 1.19).
 - RA clear, or REFUSED: nothing to report.
 """
 
@@ -33,6 +35,9 @@ CLASS_IN = 1
 FLAG_QR, FLAG_AA, FLAG_RD, FLAG_RA = 0x8000, 0x0400, 0x0100, 0x0080
 MAX_POINTERS = 16
 MAX_ANSWERS = 10
+# FORMERR, NOTIMP, REFUSED: Unbound refuses a client with a bare header, without the
+# question (seen with 1.19).
+NO_QUESTION = (1, 4, 5)
 QUESTION = b"\x07example\x03com\x00" + struct.pack("!2H", TYPE_A, CLASS_IN)
 
 
@@ -77,6 +82,8 @@ def parse_response(msg: bytes) -> tuple[int, int, list[str]]:
     ident, flags, qdcount, ancount, _, _ = struct.unpack("!6H", msg[:12])
     if ident != QUERY_ID or not flags & FLAG_QR or (flags >> 11) & 0xF != 0:
         raise Malformed("not a response to this query")
+    if qdcount == ancount == 0 and flags & 0xF in NO_QUESTION:
+        return flags, 0, []
     # The question must be echoed exactly (names compare case-insensitively).
     end = 12 + len(QUESTION)
     if qdcount != 1 or msg[12:end].lower() != QUESTION:
@@ -145,17 +152,15 @@ class DnsOpenResolver(Plugin):
             await session.send(query())
             prefix = await session.read_exactly(2, wait=5.0)
             if len(prefix) < 2:
-                return []
+                return self.no_answer(ctx.service, "no answer to the query")
             (size,) = struct.unpack("!H", prefix)
-            if size < 12:
-                return []
-            msg = await session.read_exactly(size, wait=5.0)
+            msg = await session.read_exactly(size, wait=5.0) if size >= 12 else b""
         try:
             flags, ancount, addresses = parse_response(msg)
-        except Malformed:
-            return []
+        except Malformed as exc:
+            return self.no_answer(ctx.service, f"unreadable answer to the query: {exc}")
         rcode = flags & 0xF
-        if not flags & FLAG_RA or rcode not in (0, 2):
+        if not flags & FLAG_RA or rcode not in (0, 2, 3):
             return []
         request = f"one recursive query (RD=1) for {QNAME} A over TCP"
         if rcode == 0 and ancount > 0 and not flags & FLAG_AA:

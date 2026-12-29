@@ -983,7 +983,14 @@ class ScanSession:
             def context(host: Host, service: Service, plugin: Plugin) -> ProbeContext:
                 names = tuple(h for h in host.hostnames if guard.listed_name((h,)))
                 live = LiveProbeContext(
-                    net, http, host.address, service, plugin.meta.id, hostnames=names, nse=nse
+                    net,
+                    http,
+                    host.address,
+                    service,
+                    plugin.meta.id,
+                    hostnames=names,
+                    nse=nse,
+                    web_exclude=eng.web.excluded_at({host.address, *host.hostnames}, service.port),
                 )
                 return live if record_dir is None else RecordingContext(live)
 
@@ -1006,7 +1013,14 @@ class ScanSession:
                     # answers from its port only the status is kept.
                     ours = plugin.meta.id == PRODUCT_CHECK or not paths
                     events = without_answers(events, paths if ours else None)
-                data = transcript(plugin.meta.id, ctx.address, ctx.hostnames, ctx.service, events)
+                data = transcript(
+                    plugin.meta.id,
+                    ctx.address,
+                    ctx.hostnames,
+                    ctx.service,
+                    events,
+                    ctx.web_exclude,
+                )
                 record_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
                 name = f"{plugin.meta.id}__{ctx.address.replace(':', '_')}_{port}.json"
                 (record_dir / name).unlink(missing_ok=True)  # an old one can be readable by all
@@ -1031,6 +1045,8 @@ class ScanSession:
                 on_component=components if have_vulndb else None,
                 port_answers=lambda host, service: port_answers(net, http, host, service),
             )
+
+            self._record_component_sources(vulndb_path)
 
         stop = asyncio.Event()
         self._stop = stop
@@ -1059,6 +1075,27 @@ class ScanSession:
             await http.aclose()
             self._loop = None
             self._stop = None
+
+    def _record_component_sources(self, vulndb_path: Path) -> None:
+        """Which data the checks match components against, for the diff.
+
+        That happens during the scan, not at its end as for ``vulndb``: an interrupted
+        scan may have checked hosts before there was a database. On a resume the oldest
+        state of each source stands, and a source one part lacked is left out.
+        """
+        now: dict[str, str] = {}
+        if vulndb_path.is_file():
+            try:
+                with VulnDb(vulndb_path, read_only=True) as db:
+                    now = {s.source: s.last_success for s in db.all_sync_states()}
+            except (sqlite3.Error, OSError, ValueError):
+                now = {}  # unreadable: the scan says so when it matches versions
+        if self.request.resume is not None:
+            before = self._store.scan_info(self.scan_id).get("component_sources")
+            if not isinstance(before, dict):
+                return  # the first part ran before this was recorded
+            now = {s: min(at, before[s]) for s, at in now.items() if s in before}
+        self._store.update_scan_info(self.scan_id, component_sources=now)
 
 
 # -- after the scan: version matching (local database only) ------------------------

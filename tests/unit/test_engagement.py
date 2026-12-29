@@ -9,6 +9,7 @@ import yaml
 
 from sussus.engagement.confirm import AuthorizationNotConfirmedError, confirm_authorization
 from sussus.engagement.models import EngagementError, load_engagement, parse_engagement
+from sussus.engagement.web import WebConfig, WebTarget
 from sussus.scope.addresses import count_public, normalize_ip
 from sussus.scope.targets import HostnameTarget, NetworkTarget, RangeTarget, parse_target
 from tests.helpers import engagement_dict, load
@@ -484,3 +485,22 @@ class TestConfirmation:
         eng = load(["10.0.0.0/24"]).engagement
         with pytest.raises(AuthorizationNotConfirmedError):
             confirm_authorization(eng, supplied=None, prompt=None)
+
+
+def test_the_excluded_paths_of_a_service_follow_its_address_names_and_port() -> None:
+    def target(url: str, *exclude: str) -> WebTarget:
+        return WebTarget(url=url, environment="test", exclude=exclude)
+
+    web = WebConfig(
+        targets=(
+            target("http://192.0.2.5/", "/old/"),
+            target("http://shop.example.test/app/", "/app/fragile/", "/old/"),
+            target("https://192.0.2.5/", "/tls/"),
+            target("http://192.0.2.6/", "/other-host/"),
+        )
+    )
+    known = {"192.0.2.5", "shop.example.test"}
+    assert web.excluded_at(known, 80) == ("/old/", "/app/fragile/")
+    assert web.excluded_at(known, 443) == ("/tls/",)
+    assert web.excluded_at(known, 8080) == ()
+    assert web.excluded_at({"192.0.2.5"}, 80) == ("/old/",)

@@ -145,3 +145,17 @@ def test_a_check_that_cannot_tell_fails_also_where_another_finds_a_weakness(
         answers[:] = [said]
         ok, _, _, why = module.check(tmp_path, "teamcity", program)
         assert (ok, why.startswith(remark)) == (right, True), why
+
+
+def test_a_named_program_whose_start_page_is_a_503_is_not_unsure() -> None:
+    """TeamCity's first start: ``web-product`` names it and leaves a gap (HTTP 503)."""
+    run = {"plugin_id": "web-product", "status": "no_result"}
+    found = {"plugin_id": "web-product", "title": "TeamCity 2026.3.1 recognised"}
+    weak = {"plugin_id": "teamcity-setup-open", "title": ""}
+    unsure = {"plugin_id": "teamcity-guest-login", "status": "no_result"}
+    module = _programs()
+    said = module.read({"check_runs": [run], "findings": [found, weak]})
+    assert said == module.Said((found["title"],), frozenset({"teamcity-setup-open"}))
+    assert module.read({"check_runs": [run, unsure], "findings": []}).unsure == {
+        "teamcity-guest-login"
+    }

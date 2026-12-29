@@ -289,7 +289,7 @@
   },
   "checks": {
    "": {
-    "joomla-setup-open": "safe"
+    "joomla-setup-open": "cannot_tell"
    }
   },
   "note": "Joomla 6.2, installed, in offline mode."

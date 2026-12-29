@@ -93,7 +93,7 @@
   }
  ],
  "expect": {
-  "observations": 0,
+  "no_result": "the start page redirects to a page that this check did not read",
   "note": "adguard/adguardhome:v0.107.30 before it is set up: it sends / to /install.html, which Sussus does not follow"
  }
 }

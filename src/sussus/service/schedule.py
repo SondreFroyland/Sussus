@@ -786,6 +786,7 @@ def _compare(
                 schedule.notify.min_severity,
                 _urgency(store, eng.info.id, comparison, new, news, known, judged_by),
                 [entry.finding for entry in known],
+                {e.finding.id: e.detail for e in comparison.entries if e.change is Change.NEW},
             )
         result.held_back = held
         incomplete = _not_to_the_end(store, new)

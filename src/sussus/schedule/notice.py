@@ -153,12 +153,13 @@ def changes(
     floor: Severity,
     urgency: Urgency | None = None,
     known: Iterable[Finding] = (),
+    names: Mapping[str, str] | None = None,
 ) -> None:
     """Fill the notice with what is new since the previous run of the same schedule. (The
     first run of a schedule has none: nothing is "new" yet.) ``known``: the scan's other
     findings, which are told only when one is more urgent than it was. What a run holds back
-    is in neither."""
-    urgency = urgency or Urgency()
+    is in neither. ``names``: the host's name that a finding is new at, by finding id."""
+    urgency, names = urgency or Urgency(), names or {}
     for finding, new in [*((f, True) for f in news), *((f, False) for f in known)]:
         what = thing(finding)
         if what in urgency.decided:
@@ -171,11 +172,13 @@ def changes(
             worse = {c: s for c, s in worse.items() if s is Step.EXPLOITED}
             if decision.state != "accepted_risk" or not worse:
                 continue
+        where = finding.location or f"{finding.host}:{finding.port}"
+        name = names.get(finding.id)
         row = {
             "id": finding.id,
             "severity": finding.severity.value,
             "title": finding.title,
-            "where": finding.location or f"{finding.host}:{finding.port}",
+            "where": f"{where} ({name})" if name else where,
         }
         if new and decision is None:
             told = what in urgency.compared and not worse

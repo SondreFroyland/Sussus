@@ -53,15 +53,15 @@ api/database/security.rst; couchdb-docker 2.3.1 and 3.5.1 docker-entrypoint.sh;
 couchbase/sync_gateway rest/api.go; observed in containers couchdb:2.3.1 and
 couchdb:3.5.1 (lab/infra/couchdb).
 
-Not covered: CouchDB on ports other than 5984/6984 (Nmap's version detection
-names it ``http``, product "CouchDB httpd", never ``couchdb``); port 5986 (the
-2.x node-local interface lists shard names such as
-``shards/00000000-1fffffff/db.1796360939``, which are not probed); an open
-database whose name holds ``/`` (counted, not probed); a 3.x server whose
-``/_all_dbs`` is closed but which has an explicitly opened database (it cannot
-be found without guessing names); CouchDB 1.x; whether anonymous users can
-write documents (a ``validate_doc_update`` function can refuse that; nothing
-is written).
+Not covered: CouchDB on ports other than 5984/6984 (Nmap's version detection names it
+``http``, product "CouchDB httpd", never ``couchdb``); port 5986 (the 2.x node-local
+interface lists shard names such as ``shards/00000000-1fffffff/db.1796360939``, which
+are not probed); an open database whose name holds ``/`` (counted, not probed); a 3.x
+server whose ``/_all_dbs`` is closed but which has an explicitly opened database (it
+cannot be found without guessing names; the run then carries ``LIST_CLOSED``, so that
+``sussus diff`` does not close an older finding about such a database); CouchDB 1.x;
+whether anonymous users can write documents (a ``validate_doc_update`` function can
+refuse that; nothing is written).
 """
 
 from __future__ import annotations
@@ -74,6 +74,7 @@ from sussus.plugins.api import (
     Component,
     Confidence,
     LocalizedText,
+    NothingFound,
     Observation,
     Plugin,
     PluginMeta,
@@ -94,6 +95,12 @@ MAX_DOC_COUNT = 10**15
 _UNRESERVED = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
 OPEN_DATA = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"
 LISTING_ONLY = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"
+# report/diff.py has the same three texts (pinned in tests/unit/test_report_diff.py).
+OPEN_TITLES = (
+    "CouchDB databases readable without authentication",
+    "CouchDB has empty databases open to anonymous users",
+)
+LIST_CLOSED = "the database list is closed, so no database was asked for"
 PARTY = "party"
 PROXIED = "proxied"
 
@@ -281,8 +288,10 @@ class CouchdbNoAuth(Plugin):
             if listing.status == 200
             else None
         )
+        if listing.status in (401, 403):
+            raise NothingFound(LIST_CLOSED)  # the 3.x default: a database may still be open
         if names is None or not any(not n.startswith("_") for n in names):
-            return []  # 401 (the 3.x default), or nothing but system databases
+            return []  # nothing but system databases
         more = " or more" if listing.truncated or len(names) >= LIMIT else ""
         targets = [(n, p) for n in names if (p := database_path(n)) is not None][:MAX_PROBES]
         readable = documents = 0
@@ -314,7 +323,7 @@ class CouchdbNoAuth(Plugin):
                     request=request,
                     confidence=Confidence.CONFIRMED,
                     redacted=True,
-                    title="CouchDB databases readable without authentication",
+                    title=OPEN_TITLES[0],
                     component=part,
                     cvss_v31=OPEN_DATA,
                 )
@@ -333,7 +342,7 @@ class CouchdbNoAuth(Plugin):
                     request=request,
                     confidence=Confidence.CONFIRMED,
                     redacted=True,
-                    title="CouchDB has empty databases open to anonymous users",
+                    title=OPEN_TITLES[1],
                     component=part,
                     cvss_v31=LISTING_ONLY,
                 )

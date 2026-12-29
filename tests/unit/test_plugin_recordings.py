@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from sussus.plugins.api import NoResult
+from sussus.plugins.api import NoResult, NothingFound, NotRun
 from sussus.plugins.loader import load_plugins
 from sussus.plugins.programs import ProgramCheck
 from sussus.plugins.replay import ReplayContext
@@ -36,7 +36,7 @@ def test_every_plugin_has_a_positive_and_a_negative_recording() -> None:
     by_plugin: dict[str, set[bool]] = {}
     for path in RECORDINGS:
         expect = DATA[path]["expect"]
-        if "no_result" not in expect:
+        if "observations" in expect:
             by_plugin.setdefault(path.parent.name, set()).add(expect["observations"] > 0)
     missing = sorted(p for p, kinds in by_plugin.items() if kinds != {True, False})
     assert missing == [], f"needs both a planted weakness and a hardened twin: {missing}"
@@ -49,12 +49,25 @@ async def test_replay(path: Path) -> None:
     ctx = ReplayContext(data)
     assert plugin.applies(ctx.service)
     expect = data["expect"]
+    if "not_run" in expect:
+        with pytest.raises(NotRun) as skipped:
+            await plugin.run(ctx)
+        ctx.finish()
+        assert not data["events"] and skipped.value.detail == expect["not_run"]
+        return
     if "no_result" in expect:
         # The check reached the service but cannot tell: a coverage gap, not "not found".
         with pytest.raises(NoResult) as raised:
             await plugin.run(ctx)
         ctx.finish()
         assert raised.value.detail == expect["no_result"], expect.get("note", "")
+        return
+    if "leaves_open" in expect:
+        # A clean run that says what its answer does not cover.
+        with pytest.raises(NothingFound) as clean:
+            await plugin.run(ctx)
+        ctx.finish()
+        assert expect["observations"] == 0 and clean.value.detail == expect["leaves_open"]
         return
     observations = await plugin.run(ctx)
     ctx.finish()

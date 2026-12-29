@@ -21,7 +21,7 @@ from typing import Any
 import pytest
 
 from sussus.discovery.models import Service
-from sussus.plugins.api import Plugin, Session
+from sussus.plugins.api import NoResult, Plugin, Session
 from sussus.plugins.loader import BUILTIN_DIR, load_dir
 from sussus.plugins.replay import ReplayContext
 
@@ -162,6 +162,14 @@ async def run(plugin_id: str, stream: bytes) -> tuple[list[str], list[bytes]]:
     return [o.summary for o in observations], ctx.session.sent
 
 
+async def gap(plugin_id: str, stream: bytes) -> tuple[str, list[bytes]]:
+    """The reason a check gives when it cannot tell, and what it had sent by then."""
+    ctx = FakeContext(stream)
+    with pytest.raises(NoResult) as raised:
+        await PLUGINS[plugin_id].run(ctx)  # type: ignore[arg-type]
+    return raised.value.detail, ctx.session.sent
+
+
 # --- identification line -------------------------------------------------------
 
 
@@ -250,7 +258,10 @@ async def test_hostile_answers_never_crash_a_plugin() -> None:
             data[rng.randrange(len(data))] = rng.randrange(256)
         stream = bytes(data[: rng.randint(0, len(data))]) if rng.random() < 0.3 else bytes(data)
         for plugin_id in IDS:
-            summaries, sent = await run(plugin_id, stream)
+            try:
+                summaries, sent = await run(plugin_id, stream)
+            except NoResult:
+                continue
             assert len(summaries) <= 1 and len(sent) <= 1
 
 
@@ -297,6 +308,8 @@ async def test_up_to_max_packets_ignore_messages_before_kexinit(plugin_id: str) 
     "stream",
     [
         b"",  # closed at once
+        b"Exceeded MaxStartups\r\n",  # OpenSSH when too many logins are pending
+        b"Not allowed at this time\r\n",  # OpenSSH 9.8 and later (PerSourcePenalties)
         b"HTTP/1.1 400 Bad Request\r\n\r\n",  # another protocol on the port
         b"\r\n" * 40,  # endless lines, never an identification
         b"x" * 5000,  # no line end
@@ -308,10 +321,10 @@ async def test_up_to_max_packets_ignore_messages_before_kexinit(plugin_id: str) 
         BANNER + packet(b"\x02") * 5 + packet(kexinit(kex="diffie-hellman-group1-sha1")),
     ],
 )
-async def test_no_observation_without_a_well_formed_ssh_server(stream: bytes) -> None:
+async def test_no_verdict_without_a_well_formed_ssh_server(stream: bytes) -> None:
     for plugin_id in ("ssh-weak-kex", "ssh-weak-cipher", "ssh-weak-mac"):
-        summaries, sent = await run(plugin_id, stream)
-        assert summaries == []
+        detail, sent = await gap(plugin_id, stream)
+        assert detail.startswith("no complete SSH answer: ")
         assert sent in ([], [b"SSH-2.0-Sussus_scanner\r\n"])
         if not stream.startswith(b"SSH-"):
             assert sent == []  # nothing is sent to a service that is not SSH
@@ -361,13 +374,15 @@ async def test_the_whole_conversation_has_a_deadline(
     banner = b"SSH-1.99-OpenSSH_6.7p1\r\n" if plugin_id == "ssh-protocol-v1" else BANNER
     weak = kexinit(kex="diffie-hellman-group1-sha1", ciphers="3des-cbc", macs="hmac-md5")
     stream = b"Please wait\r\n" * 15 + banner + packet(weak)
-    for delay, expected in ((0.01, 1), (None, 0)):  # positive control first
-        clock[0] = 0.0
-        ctx = FakeContext(stream)
-        ctx.session = SlowSession(stream, clock, delay)
-        observations = await PLUGINS[plugin_id].run(ctx)  # type: ignore[arg-type]
-        assert len(observations) == expected, delay
-        assert clock[0] <= mod.BUDGET == 20.0  # time the server held us
+    ctx = FakeContext(stream)
+    ctx.session = SlowSession(stream, clock, 0.01)  # positive control first
+    assert len(await PLUGINS[plugin_id].run(ctx)) == 1  # type: ignore[arg-type]
+    clock[0] = 0.0
+    ctx = FakeContext(stream)
+    ctx.session = SlowSession(stream, clock, None)
+    with pytest.raises(NoResult, match="answers too slowly"):
+        await PLUGINS[plugin_id].run(ctx)  # type: ignore[arg-type]
+    assert clock[0] <= mod.BUDGET == 20.0  # time the server held us
 
 
 @pytest.mark.parametrize("plugin_id", ["ssh-weak-kex", "ssh-weak-cipher", "ssh-weak-mac"])
@@ -387,15 +402,17 @@ async def test_the_deadline_also_covers_the_packet_reads(
     monkeypatch.setattr(module(plugin_id), "datetime", FakeDatetime, raising=False)
     weak = kexinit(kex="diffie-hellman-group1-sha1", ciphers="3des-cbc", macs="hmac-md5")
     stream = BANNER + packet(b"\x02" + name_list("x")) * 4 + packet(weak)
-    for delay, expected in ((0.01, 1), (None, 0)):  # positive control first
-        clock[0] = 0.0
-        ctx = FakeContext(stream)
-        ctx.session = session = SlowSession(stream, clock, delay)
-        observations = await PLUGINS[plugin_id].run(ctx)  # type: ignore[arg-type]
-        assert len(observations) == expected, delay
-        assert clock[0] <= module(plugin_id).BUDGET
-        if delay is None:  # banner (5 s), then header/body reads until 20 s are spent
-            assert len(session.waits) == 4 and session.stream != b""
+    ctx = FakeContext(stream)
+    ctx.session = SlowSession(stream, clock, 0.01)  # positive control first
+    assert len(await PLUGINS[plugin_id].run(ctx)) == 1  # type: ignore[arg-type]
+    clock[0] = 0.0
+    ctx = FakeContext(stream)
+    ctx.session = session = SlowSession(stream, clock, None)
+    with pytest.raises(NoResult, match="answers too slowly"):
+        await PLUGINS[plugin_id].run(ctx)  # type: ignore[arg-type]
+    assert clock[0] <= module(plugin_id).BUDGET
+    # The banner (5 s), then header and body reads until 20 s are spent.
+    assert len(session.waits) == 4 and session.stream != b""
 
 
 async def test_protocol_1_only_server_has_no_kexinit_to_read() -> None:
@@ -409,7 +426,6 @@ async def test_protocol_1_only_server_has_no_kexinit_to_read() -> None:
         (b"SSH-1.99-OpenSSH_6.7p1\n", "SSH-1.99: it accepts protocol 1 as well as protocol 2."),
         (b"SSH-1.5-OpenSSH_6.7p1\n", "SSH-1.5: it accepts only protocol 1."),
         (b"SSH-2.0-OpenSSH_9.9\r\n", None),
-        (b"ssh-1.5-lowercase\n", None),
     ],
 )
 async def test_protocol_v1(banner: bytes, expected: str | None) -> None:

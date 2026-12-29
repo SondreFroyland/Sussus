@@ -146,8 +146,10 @@ A tool that calls every day must be right, or it is switched off.
 - **A program that was updated or removed.** Every scan of the last 90 days counts, not only the newest, because a
   quick scan of a few ports says nothing about the rest. An older scan's match is dropped as soon as a newer scan
   closes it, with the rules of `diff` (`report/diff.py`): the port is closed, another version was read, the package
-  was upgraded. "Not re-tested" keeps the match, with its date. A program that comes back in the old version is news
-  again.
+  was upgraded. The rule about a scan whose database lacked a source is left out, since every scan is matched with the
+  data of today here. "Not re-tested" keeps the match, with its date, unless the newer scan has it in another finding:
+  a guess about Windows that a check has confirmed since, or the same one on another port. A program that comes back in
+  the old version is news again.
 - **A CVE that is taken back.** When a CVE is rejected or its versions are corrected, the match ends: it leaves the
   output, the report and the host's mark. When a whole source is missing, after the database was made again for
   example, nothing that came from it ends: the output says that the source was there before, and what it said stands.

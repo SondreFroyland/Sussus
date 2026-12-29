@@ -29,6 +29,8 @@ def response(status: int, server: str, body: str) -> HttpResponse:
         (Service(port=80, name="http", product="Microsoft IIS httpd"), True),
         (Service(port=5985, name="http", product="Microsoft HTTPAPI httpd"), True),
         (Service(port=8080, name="http"), True),  # connect engine: no product
+        (Service(port=8080, name="http-proxy"), True),
+        (Service(port=3128, name="http-proxy", product="Squid http proxy"), False),
         (Service(port=47001, name="unknown"), True),
         (Service(port=80, name="http", product="Apache httpd"), False),
         (Service(port=443, name="https", product="nginx"), False),
@@ -37,6 +39,13 @@ def response(status: int, server: str, body: str) -> HttpResponse:
 )
 def test_asks_only_servers_that_can_be_http_sys(service: Service, asked: bool) -> None:
     assert PLUGIN.applies(service) is asked
+
+
+@pytest.mark.parametrize("servers", [("edge", "Microsoft-IIS/8.5"), ("Microsoft-IIS/8.5", "edge")])
+def test_a_proxys_header_does_not_hide_the_one_from_iis(servers: tuple[str, str]) -> None:
+    headers = tuple(("Server", value) for value in servers)
+    answer = HttpResponse("http://192.0.2.1/", 416, headers, M.VULNERABLE.encode())
+    assert M.verdict(answer) == "vulnerable"
 
 
 def test_the_range_starts_at_zero() -> None:
@@ -57,9 +66,18 @@ def test_the_range_starts_at_zero() -> None:
             response(400, "Microsoft-HTTPAPI/2.0", "The request has an invalid header name."),
             "patched",
         ),
-        # Apache answers 416 too: not HTTP.sys.
-        (response(416, "Apache/2.4.62", "Requested Range Not Satisfiable"), "other server"),
-        (response(416, "", "Requested Range Not Satisfiable"), "other server"),
+        # nginx answers 416 too: not HTTP.sys.
+        (response(416, "nginx/1.24.0", "Requested Range Not Satisfiable"), "other server"),
+        (response(200, "Apache/2.4.62", "<html>welcome</html>"), "other server"),
+        # Hidden, so it can be either.
+        (response(416, "", "Requested Range Not Satisfiable"), "unnamed 416"),
+        (
+            HttpResponse("http://192.0.2.1/", 416, (), b"Requested Range Not Satisfiable"),
+            "unnamed 416",
+        ),
+        (response(416, "", "range"), "unnamed server"),
+        (response(200, "", "Requested Range Not Satisfiable"), "unnamed server"),
+        (response(400, "", "The request has an invalid header name."), "patched"),
         (response(200, "Microsoft-IIS/10.0", "<html>welcome</html>"), "unknown"),
         (response(416, "Microsoft-IIS/10.0", "range"), "unknown"),
     ],

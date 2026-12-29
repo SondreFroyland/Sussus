@@ -20,7 +20,7 @@ import pytest
 from sussus.discovery.models import Host, Service
 from sussus.net.backend import LiveBackend
 from sussus.net.guarded import GuardedNet
-from sussus.net.http import GuardedHttpClient
+from sussus.net.http import TRANSPORT_ERRORS, GuardedHttpClient, unreadable_header
 from sussus.plugins.api import Plugin, ProbeContext
 from sussus.plugins.context import LiveProbeContext, port_answers
 from sussus.plugins.engine import NO_ANSWER_DETAIL, SILENT_PORT_LIMIT, CheckEngine
@@ -60,6 +60,36 @@ async def http_server() -> AsyncIterator[tuple[int, list[bytes]]]:
 def live_net() -> GuardedNet:
     guard = make_guard(["127.0.0.1"])
     return GuardedNet(guard, fast_limiter(), LiveBackend(guard), connect_timeout=2)
+
+
+@pytest.mark.parametrize(
+    ("answer", "answered"),
+    [
+        (b"HTTP/1.1 302 Found\r\nLocation: /\necho sus1x\r\nContent-Length: 0\r\n\r\n", True),
+        (b"HTTP/1.1 200 OK\r\nContent-Length: 90\r\n\r\nhalf", False),  # cut off
+        (b"", False),
+        (b"220 ftp ready\r\n\r\n", False),  # no HTTP at all
+    ],
+)
+async def test_a_header_with_a_line_of_its_own_is_told_from_no_answer(
+    answer: bytes, answered: bool
+) -> None:
+    """``unreadable_header`` reads the HTTP library's own words, so ask the library."""
+
+    async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        await reader.readuntil(b"\r\n\r\n")
+        writer.write(answer)
+        await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(handle, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    client = GuardedHttpClient(live_net(), UA)
+    async with server:
+        with pytest.raises(TRANSPORT_ERRORS) as error:
+            await client.get(f"http://127.0.0.1:{port}/")
+    await client.aclose()
+    assert unreadable_header(error.value) is answered
 
 
 async def test_tcp_connect_and_banner(http_server: tuple[int, list[bytes]]) -> None:
@@ -225,8 +255,8 @@ async def test_an_mtls_port_does_not_cost_the_findings_on_another_port(
     assert sum(r.detail == NO_ANSWER_DETAIL for r in on_mtls) > 0
     # The TLS 1.3 handshake itself completes, so the certificate checks still run.
     handshake_only = {r.plugin_id: r.status for r in on_mtls if r.plugin_id.startswith("tls-")}
-    assert handshake_only
-    assert set(handshake_only.values()) == {"ran"}
+    assert handshake_only.pop("tls-cert-hostname-mismatch") == "not_run"  # no name in scope
+    assert handshake_only and set(handshake_only.values()) == {"ran"}
     # The plain port was checked in full: the lab server sends no security headers.
     assert any(f.port == plain_port for f in result.findings)
     assert all(r.status == "ran" for r in result.checks if r.port == plain_port)

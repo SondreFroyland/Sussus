@@ -690,6 +690,17 @@ DIRECT_TESTS: dict[str, frozenset[str]] = {
     "smb-ms17-010": frozenset(f"CVE-2017-{n:04d}" for n in range(143, 149)),
     "http-ms15-034": frozenset({"CVE-2015-1635"}),
 }
+# The detail of a clean ``http-ms15-034`` run against another web server than HTTP.sys
+# (plugins_builtin/http_ms15_034.py): no answer to the guess.
+OTHER_SERVER = "not HTTP.sys: another web server answered"
+UNNAMED_SERVER = "the web server does not say what it is (no Server header)"
+# The detail of a clean ``smb-ms17-010`` run that ended at the negotiation
+# (plugins_builtin/smb_ms17_010.py): no answer to the guess when SMBV1_CHECK found SMBv1.
+NO_SMBV1 = "no SMBv1 server answered"
+SMBV1_CHECK = "smbv1-enabled"
+# How the engine marks the ports a per-host check did not need: what it was told is in the
+# run on the port named there.
+_ELSEWHERE = "answered for the host on port "
 BLUEKEEP = "CVE-2019-0708"
 # CVEs whose published exploit relays the host's own authentication back to it over
 # SMB, which a host that requires SMB signing refuses (2026-12-07: Synacktiv, "NTLM
@@ -766,10 +777,21 @@ def correlate(findings: list[Finding], runs: list[CheckRun], hosts: list[Host]) 
         for check, cves in DIRECT_TESTS.items():
             if cve not in cves:
                 continue
-            host_runs = by_host_check.get((f.host, check), [])
-            if any(r.status == "ran" for r in host_runs):
+            host_runs = [
+                r
+                for r in by_host_check.get((f.host, check), [])
+                if not r.detail.startswith(_ELSEWHERE)
+            ]
+            has_smbv1 = (f.host, SMBV1_CHECK) in found
+            unasked = {OTHER_SERVER, UNNAMED_SERVER} | ({NO_SMBV1} if has_smbv1 else set())
+            if any(r.status == "ran" and r.detail not in unasked for r in host_runs):
                 dropped.append(f.id)
                 break
+            if has_smbv1 and any(r.detail == NO_SMBV1 for r in host_runs):
+                updated = with_note(
+                    f,
+                    f"The direct test {check} got no SMBv1 answer, but {SMBV1_CHECK} found SMBv1.",
+                )
             gap = _gap(host_runs)
             if gap is not None:
                 updated = with_note(f, f"The direct test {check} {gap}.")

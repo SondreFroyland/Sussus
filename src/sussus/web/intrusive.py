@@ -31,8 +31,8 @@ Per parameter, each check stops at its first positive answer.
   budget (``web.limits.time_probe_seconds``).
 
 A parameter counts as probed (``summary["intrusive"]["probed"]``) only when
-every intrusive step ran for it, timing included; the report's diff closes an
-intrusive finding only for those.
+every intrusive step ran for it, timing included, and the application answered each
+request (``Prober``); the report's diff closes an intrusive finding only for those.
 """
 
 from __future__ import annotations
@@ -60,6 +60,7 @@ from sussus.web.probes import (
     ProbeFetcher,
     Prober,
     StopProbes,
+    Tally,
     _text,
     same_answer,
 )
@@ -76,6 +77,8 @@ from sussus.web.timing import (
 )
 
 SSRF = "web-ssrf"
+# How the evidence of a remote include starts (report/diff.py tells it from a file read).
+REMOTE_INCLUDE = "listener text in the answer"
 SSTI = "web-ssti"
 SQLI = "web-sqli"
 COMMAND = "web-command-injection"
@@ -195,6 +198,7 @@ class IntrusiveResult:
     time_spent: float = 0.0
     time_budget: float = 0.0
     timing_skipped: dict[str, str] = field(default_factory=dict)  # key -> reason
+    unanswered: int = 0  # parameters with a probe the application did not answer
 
     def summary(self) -> dict[str, object]:
         return {
@@ -209,6 +213,7 @@ class IntrusiveResult:
             "time_spent": round(self.time_spent, 1),
             "time_budget": self.time_budget,
             "timing_skipped": dict(self.timing_skipped),
+            "unanswered": self.unanswered,
         }
 
 
@@ -240,6 +245,7 @@ class IntrusiveProber(Prober):
         callback_wait: float = CALLBACK_WAIT,
         stop_errors: tuple[type[Exception], ...] = (),
         poster: FormPoster | None = None,
+        session: bool = False,
     ) -> None:
         super().__init__(
             fetcher,
@@ -249,6 +255,7 @@ class IntrusiveProber(Prober):
             budget_error=budget_error,
             stop_errors=stop_errors,
             poster=poster,
+            session=session,
         )
         self._clock = clock
         self._response_timeout = response_timeout
@@ -288,7 +295,10 @@ class IntrusiveProber(Prober):
         )
         result.params = len(params)
         before = self.result.requests
-        done: list[str] = []
+        # These steps build on what level 2 saw (was the value reflected, is it a path?), so
+        # a parameter level 2 could not finish is not finished here either.
+        gaps = {p.key for p in params} - set(self.result.probed)
+        tally = Tally(params)
         try:
             for param in params:
                 self._start(param)
@@ -297,10 +307,14 @@ class IntrusiveProber(Prober):
                 await self._ssti(param)
                 await self._boolean_sqli(param)
                 await self._echo(param)
-                done.append(param.key)
+                if self._gap:
+                    gaps.add(param.key)
             for param in params:
                 self._start(param)
-                if await self._timing(param):
+                timed = await self._timing(param)
+                if self._gap or param.key in gaps:
+                    result.unanswered += 1
+                elif timed and tally.done(param):
                     result.probed.append(param.key)
         except StopProbes as stop:
             result.stopped = stop.reason
@@ -368,7 +382,7 @@ class IntrusiveProber(Prober):
                 f"The parameter {param.name!r} included a remote file: the scanner's "
                 "listener served a fixed text for the URL sent, and that text is in the "
                 f"answer (the call came from {source or 'an unseen address'}).",
-                excerpt=f"listener text in the answer; call from: {source or 'not seen'}",
+                excerpt=f"{REMOTE_INCLUDE}; call from: {source or 'not seen'}",
                 cvss="AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
             )
         elif source is not None or shown:

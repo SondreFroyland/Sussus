@@ -39,11 +39,30 @@
      "data": "U3WEAAABABoAAAAABm5ldHN2YwNsYWIEdGVzdAAA/AABwAwABgABAAABLAAnA25zMcAMCmhvc3RtYXN0ZXLADHjEJAkAAA4QAAACWAABUYAAAAEswAwAEAABAAABLAAfHmxhYiB6b25lIGZvciB0aGUgbmV0c3ZjIGNoZWNrc8AMAAIAAQAAASwAAsAtwAwAAgABAAABLAAGA25zMsAMBmJhY2t1cMAMAAEAAQAAASwABKwcAGsFYnVpbGTADAABAAEAAAEsAASsHABzBGRiMDHADAABAAEAAAEsAASsHAB0BGRiMDLADAABAAEAAAEsAASsHAB1A2VycMAMAAEAAQAAASwABKwcAGoFZmlsZXPADAABAAEAAAEsAASsHABkDmZpbGVzLWhhcmRlbmVkwAwAAQABAAABLAAErBwAZQJocsAMAAEAAQAAASwABKwcAGsIaW50cmFuZXTADAABAAEAAAEsAASsHABpBmxlZ2FjecAMAAEAAQAAASwABKwcAHYEbWFpbMAMAAEAAQAAASwABKwcAGzALQABAAEAAAEsAASsHABuwJkAAQABAAABLAAErBwAbwdwcmludGVywAwAAQABAAABLAAErBwAaQNyZHDADAABAAEAAAEsAASsHABmB3JkcC10bHPADAABAAEAAAEsAASsHABnCHJlc29sdmVywAwAAQABAAABLAAErBwAcQ9yZXNvbHZlci1jbG9zZWTADAABAAEAAAEsAASsHAByCHJvb3QtZG5zwAwAAQABAAABLAAErBwAcAN2cG7ADAABAAEAAAEsAASsHABqBHdpa2nADAABAAEAAAEsAASsHABtwAwABgABAAABLAAYwC3AM3jEJAkAAA4QAAACWAABUYAAAAEs"
     }
    ]
+  },
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "send",
+     "data": "ACVTdQAAAAEAAAAAAAADbnMxBm5ldHN2YwNsYWIEdGVzdAAA/AAB"
+    },
+    {
+     "op": "read_exactly",
+     "max": 2,
+     "data": "ACU="
+    },
+    {
+     "op": "read_exactly",
+     "max": 37,
+     "data": "U3WACQABAAAAAAAAA25zMQZuZXRzdmMDbGFiBHRlc3QAAPwAAQ=="
+    }
+   ]
   }
  ],
  "expect": {
   "observations": 1,
   "contains": "zone netsvc.lab.test",
-  "note": "Live recording with scope hostname ns1.netsvc.lab.test (netsvc-scanner, resolver 172.28.0.110): BIND 9.18 with allow-transfer { any; } (planted). 20-record cap."
+  "note": "Live recording with scope hostname ns1.netsvc.lab.test (netsvc-scanner, resolver 172.28.0.110): BIND 9.18 with allow-transfer { any; } (planted). 20-record cap. The second query (the host name as a zone) was recorded later, from BIND 9.18 with the same zone file and options."
  }
 }

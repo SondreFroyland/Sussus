@@ -281,11 +281,14 @@ November's came; and the weekly check's new step could not fail.
   it is.
 - **Four things are recorded with the scan that were not before**, because only the comparison with the
   vulnerability data knows them: which source packages the distribution's advisories name
-  (`named_sources`), a .NET line's last release (`last_of_line`), which kinds of processor have the
-  old version (`old_processors`), and the later release without the flaws that an update leaves
+  (`named_sources`), a .NET line's last release (`last_of_line`), which kinds of processor have an
+  old version (`old_processors`, `last_of_line_processors`), and the later release without the flaws that an update leaves
   (`advice.then`). A report of an older scan says less there: a distribution's package is then
   "check that the distribution's updates are installed" and not left out.
 - `sussus watch`'s findings that the list leaves out are counted above it.
+- **The table of installed programs takes its advice from the list** (`told_of_programs`), so the report
+  never says two things about one program. Where the list has nothing, because a decision set the
+  finding aside or the program updates itself, the table says what it said before.
 - **The table "Assessment per host" is a section of its own now, after the list.** It was in the summary,
   and for 400 hosts it takes 18 printed pages. The summary has how many hosts got each level. With 400
   hosts the list is on pages 3 to 5. The report's hosts stand in the order of their addresses, .9
@@ -304,7 +307,7 @@ After the command the row said "Restart the host. The update is installed, and t
 runs", and after the restart it was gone. On none of the four did apt have an update left for a
 package that Sussus still named.
 
-**What readers found in the code.** Three tried to break the list with reports of their own: by the
+**What readers found in the code, first round.** Three tried to break the list with reports of their own: by the
 rules, as the person who gets it, and with two scans and with what `sussus watch` finds. A fourth
 tried to refute them. All 41 findings held, five of them in part, and each has a test. The worst:
 
@@ -325,3 +328,16 @@ tried to refute them. All 41 findings held, five of them in part, and each has a
 - The mark "found after the scan" on a host where the scan itself had found three of the four.
 - **60,000 findings on 300 hosts took 75 seconds, for each of the files.** Now 3. Comparing two scans
   of 12,000 findings took 42 seconds, before the list too, and takes 1.4.
+
+**Second round**, on the corrections alone. As the person who gets the list:
+
+- .NET 8.0.20 was sent to .NET 10 all the same as soon as somebody had *accepted* that its support has
+  ended. The program that needs 8.0 needs it just as much then.
+- Python 3.12 was told "Update to 3.14.7", also when 3.14 stood beside it: the reader finds it there, and
+  the flaws stay. Now the old one is what is left to remove, or it says that a new one comes beside it.
+- The table of installed programs further down said "Update to 10.0.16" where the list said 8.0.34.
+- A weakness that only `wiki.example.com` has was shown with the host's first name, `www.example.com`.
+- Two rows in the file for the ticket system had the same key when one guess needed an update and another
+  one a setting.
+- In a scan from before 27 December 2026, a port that shows Apache with PHP had Apache's exploited flaw under
+  "Replace PHP".

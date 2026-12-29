@@ -204,7 +204,7 @@ Each action:
 |---|---|
 | `key` | the same from scan to scan: `packages`, `packages-open`, `windows-updates`, `os`, `ssh-algorithms`, `self-updating`, `program:<name>` or `check:<plugin id>` |
 | `name` | in the report's language |
-| `groups` | hosts that are told the same and have the same mark: `kind` (`update`; `move`, the project that comes after the fix; `follow`, there is nothing to install yet; `find`, find out the version first), `advice`, `command` (null when there is none), `notes`, `severity` (the highest among the group's findings, where `unrated` stands between `high` and `medium`), `exploited`, `check_first` (nothing in it is more than possible) and `hosts` |
+| `groups` | hosts that are told the same and have the same mark: `kind` (`update`; `move`, the project that comes after the fix; `follow`, there is nothing to install: no fix is out yet, or the update is there and Microsoft asks for a setting too; `find`, find out the version first), `advice`, `command` (null when there is none), `notes`, `severity` (the highest among the group's findings, where `unrated` stands between `high` and `medium`), `exploited`, `check_first` (nothing in it is more than possible) and `hosts` |
 
 Each host in a group has `host`, `hostname`, `about` (its release, its packages or its programs,
 where the action does not say it), `line` (the program's version line in Windows' list of installed
@@ -405,6 +405,7 @@ Each object in `judged`:
 | `possible_exploited` | the CVEs of the exploited flaws that it may have |
 | `last_of_line` | for a .NET line that is out of support, its last release when an older one is installed, else "" |
 | `last_of_line_exploited` | how many of the exploited flaws the data does not say that that release is without |
+| `last_of_line_processors` | the kinds of processor whose version is older than `last_of_line`, as in `old_processors` |
 | `old_processors` | the kinds of processor whose version is older than the one in `advice`, when the kinds have different versions: `["x86"]`, else `[]` |
 | `advice` | `{version, otherwise, service_pack, later_than, left, exploited, then}`: the release to update to (for SQL Server with its KB), or with `later_than` the one to look beyond, how many known flaws are left in it, and how many of the exploited ones in the finding it does not have; null when there is none. `otherwise` is "", or the release for those who do not follow the long-term channel (Visual Studio 2026). `service_pack` is null, or the service pack that must be installed first (SQL Server 2016). `then` is null, or `{version, without, exploited}`: a release of a later line, how many it does not have of the flaws that are left, and how many of the exploited ones among them |
 | `later` | for a program that has flaws and is not outdated: `{version, without, exploited}`, the newest release of a later line, how many it does not have of the flaws in `affected` (in `possible` when there are none), and how many of the exploited ones in the finding; null when no later line lacks any. A flaw that the later release may have is not counted |

@@ -38,6 +38,7 @@ from sussus.ssh.parse import Kernel, OsRelease, Package
 from sussus.ssh.windows import WindowsInfo
 from sussus.ssh.windows_programs import ListAnswer, ProgramList, ProgramView, not_run, read_lists
 from sussus.store.db import EngagementStore, TriageRecord, VerdictRecord
+from sussus.watch.text import fix_text
 from tests.helpers import MATCHED, load, match_packages
 from tests.installed import program_answers, program_list, programs_db
 
@@ -860,7 +861,9 @@ def test_what_the_report_says_of_the_installed_programs(
     used = t(lang, "win_exploited", n=1)
     link = f'<a class="" href="#f-{by_program["installed:winrar"].id}">'
     assert link + _said(lang, "wprog_flaws", n=2, kev=used) in winrar
-    assert _said(lang, "wprog_update", version="7.23") in winrar
+    # As the list of what to do says it, in the same words.
+    newer = fix_text(lang, ("at_least", "7.23"))
+    assert f"{newer[0].upper()}{newer[1:]}." in winrar
     postgres = _part(under, "PostgreSQL 13.4", "</tr>")
     assert _said(lang, "wprog_ended") in postgres
     assert _said(lang, "wprog_port", port=5432, version="13.2") in postgres
@@ -981,7 +984,8 @@ def test_what_the_report_says_of_microsofts_programs(
     page = _page(store, scan, lang)
     under = _programs(page)
     server = _part(under, "SQL Server 2022 (16.0.4250.1)", "</tr>")
-    assert _said(lang, "wprog_update", version="16.0.4335.5 (KB5133578)") in server
+    newer = fix_text(lang, ("at_least", "16.0.4335.5 (KB5133578)"))
+    assert f"{newer[0].upper()}{newer[1:]}." in server
     studio = _part(under, "Visual Studio 2026 18.11.4", "</tr>")
     assert _said(lang, "wprog_either", version="18.11.6", otherwise="18.13.2") in studio
     assert _said(lang, "wprog_flaws", n=count, kev=t(lang, "win_exploited", n=1)) in studio

@@ -238,6 +238,8 @@ def _on_ports(
 
 
 def _to_do(lang: Lang, one: dict[str, Any]) -> str:
+    """For a program that the list of what to do says nothing of: a decision set its findings
+    aside, or it updates itself."""
     advice = _dict(one.get("advice"))
     if one.get("outdated") and advice:
         if advice.get("later_than"):
@@ -288,7 +290,11 @@ def _seen(lang: Lang, lists: ProgramList, compared: int) -> str:
 
 
 def _rows(
-    lang: Lang, host: str, judged: dict[str, Any], items: list[ReportFinding]
+    lang: Lang,
+    host: str,
+    judged: dict[str, Any],
+    items: list[ReportFinding],
+    told: Mapping[Place, str],
 ) -> list[dict[str, Any]]:
     """The programs with something to say: first those with the findings that weigh most in the
     report, then those that are only told of."""
@@ -296,7 +302,8 @@ def _rows(
     rank = {item.finding.id: at for at, item in enumerate(items)}
     rows: list[tuple[int, dict[str, Any]]] = []
     for one in _judged_ones(judged):
-        mine = found.get((host, str(one.get("program")), str(one.get("line"))), {})
+        place = (host, str(one.get("program")), str(one.get("line")))
+        mine = found.get(place, {})
         lines = _said(lang, one, mine)
         lines += _on_ports(lang, host, one, items, bool(lines))
         if not lines:
@@ -307,7 +314,7 @@ def _rows(
         row = {
             "name": _shown(lang, one),
             "lines": lines,
-            "to_do": _to_do(lang, one),
+            "to_do": told.get(place) or _to_do(lang, one),
             "severity": min((f.severity for f in about), key=[*Severity].index, default=None),
             "kev": any(f.kev for f in about),
         }
@@ -344,8 +351,9 @@ def _compared(ones: Iterable[Mapping[str, Any]]) -> int:
     return sum(1 for one in ones if not one.get("only_support"))
 
 
-def program_blocks(report: ReportData) -> list[dict[str, Any]]:
-    """One block per host whose login was to read the list, in the order of the hosts."""
+def program_blocks(report: ReportData, told: Mapping[Place, str]) -> list[dict[str, Any]]:
+    """One block per host whose login was to read the list, in the order of the hosts.
+    ``told``: what the list of what to do says of each program."""
     lang, blocks = report.lang, []
     items = report.all_findings()  # the open ones first, by priority
     findings = _with_later(report)
@@ -354,11 +362,10 @@ def program_blocks(report: ReportData) -> list[dict[str, Any]]:
         if record.get("status") != LOGGED_IN or lists is None:
             continue
         host, judged = str(record.get("host")), _judged(record)
-        ones, rows = _judged_ones(judged), _rows(lang, host, judged, items)
+        ones, rows = _judged_ones(judged), _rows(lang, host, judged, items, told)
         no_database = had_no_database(report.info)
         problems = _unread(lang, lists) + _not_matched(lang, judged, lists, no_database)
-        told = said_of(findings, host)
-        problems += _without_version(lang, record, lists, told)
+        problems += _without_version(lang, record, lists, said_of(findings, host))
         blocks.append(
             {
                 "host": host,

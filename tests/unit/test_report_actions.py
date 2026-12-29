@@ -28,7 +28,9 @@ from sussus.report.actions import (
     actions_record,
     build_actions,
     finding_ids,
+    told_of_programs,
 )
+from sussus.report.actions_view import actions_view
 from sussus.report.diff import Change, ScanSnapshot, diff_scans
 from sussus.report.exports import ACTIONS_CSV_HEADER, report_to_dict, to_actions_csv, to_csv
 from sussus.report.html import render_html
@@ -48,6 +50,7 @@ from sussus.web.dom import DOM_META
 from sussus.web.intrusive import intrusive_metas
 from sussus.web.probes import probe_metas
 from sussus.web.submit import form_metas
+from tests.installed import program_list
 
 NOW = datetime(2026, 12, 29, 12, 0, tzinfo=UTC)
 ONE, TWO, THREE = "10.20.0.9", "10.20.0.11", "10.20.0.12"
@@ -606,6 +609,25 @@ def test_a_flaw_that_takes_more_than_the_update(lab: Lab) -> None:
     }
     _, group = only(lab.actions([more], [windows()]))
     assert group.advice.startswith("The updates alone do not settle this")
+    # The summary of the guesses has the advice for each of its flaws, one after the other.
+    _, relay = NEEDS_MORE["CVE-2021-36942"]
+    both = more.model_copy(update={"remediation": f"{advice} {relay}"})
+    _, group = only(lab.actions([both], [windows()]))
+    assert group.advice.startswith("The updates alone do not settle this")
+    some = more.model_copy(update={"remediation": f"{advice} Install the updates."})
+    _, group = only(lab.actions([some], [windows()]))
+    assert "could not tell whether the host has the update" in group.advice
+
+
+def test_a_guess_that_needs_a_setting_has_a_line_of_its_own_in_the_file(lab: Lab) -> None:
+    """The columns that tell the lines apart from one file to the next."""
+    _, advice = NEEDS_MORE["CVE-2021-34527"]
+    more = GUESS.model_copy(update={"id": "b" * 20, "remediation": advice})
+    for others in ([LACKS], [GUESS], [LACKS, WINDOWS_EOL]):
+        report = lab.report(lab.scan([more, *others], [windows()]))
+        lines = list(csv.DictReader(io.StringIO(to_actions_csv(report))))
+        columns = ("action", "host", "place", "line", "kind")
+        assert len({tuple(line[c] for c in columns) for line in lines}) == len(lines) > 1
 
 
 def test_a_windows_out_of_support_that_waits_for_a_restart(lab: Lab) -> None:
@@ -756,6 +778,42 @@ def test_an_old_runtime_beside_a_new_one_is_what_is_left_to_remove(lab: Lab) -> 
         judged("postgresql", "17", "17.11", support="supported"),
     ]
     assert "move on to 15" in told(*servers, of=database)
+    # Java 8 is a program of its own in the table, and Java all the same.
+    eight = program(
+        PROGRAM_EOL,
+        "java-8/8",
+        "Java 8 Update 202 is out of support",
+        "Upgrade to Java 21 or later, or remove the program.",
+    )
+    assert "and version 25 is installed" in told(judged("java-8", "8", "8.0.202"), newest, of=eight)
+    assert "move on to 21" in told(judged("java-8", "8", "8.0.202"), of=eight)
+
+
+def test_a_runtime_whose_flaws_only_a_later_line_fixes(lab: Lab) -> None:
+    """Python 3.12 still has support, but its last installer for Windows came out before the
+    fixes: 3.14 is installed beside it, and changes nothing for what runs on 3.12."""
+    fix = program(OUTDATED, "python/3.12", "Python 3.12.10: 21 known flaws (update to 3.14.7)")
+
+    def told(*others: dict[str, Any], of: Finding = fix) -> str:
+        lines = [judged("python", "3.12", "3.12.10", support="supported"), *others]
+        _, group = only(lab.actions([of], [windows(judged=lines)]))
+        assert group.kind == "update"
+        return group.advice
+
+    beside = (
+        "Update to 3.14.7 or later. Then remove the old version: a new one is installed beside it."
+    )
+    assert told() == beside
+    # A newer line that has the flaws too is no reason to remove the old one.
+    assert told(judged("python", "3.13", "3.13.5", support="supported")) == beside
+    assert told(judged("python", "3.14", "3.14.7", support="supported")) == (
+        "Remove this version when nothing needs it any more: its flaws are fixed only in later"
+        " version lines, and version 3.14 is installed too."
+    )
+    # The fix is on the line itself.
+    own = program(OUTDATED, "python/3.12", "Python 3.12.10: 21 known flaws (update to 3.12.13)")
+    newer = judged("python", "3.14", "3.14.7", support="supported")
+    assert told(newer, of=own) == "Update to 3.12.13 or later."
 
 
 DOTNET_FIX = program(
@@ -794,11 +852,61 @@ def test_a_net_that_a_program_needs_gets_the_last_release_of_its_line(lab: Lab) 
     assert group.hosts[0].about == "8.0"
 
 
+@pytest.mark.parametrize("lang", ["en", "nb"])
+def test_an_accepted_end_of_support_does_not_change_the_fix(lab: Lab, lang: Lang) -> None:
+    """The program that needs .NET 8 needs it as much when somebody has accepted that."""
+    one = judged("dotnet", "8.0", "8.0.20", last_of_line="8.0.34", support="ended")
+    new = judged("dotnet", "10.0", "10.0.16", support="supported")
+    for lines in ([one], [one, new]):
+        scan = lab.scan([DOTNET_FIX, DOTNET_EOL], [windows(judged=lines)])
+        lab.store.set_triage(
+            TriageRecord(DOTNET_EOL.id, "accepted_risk", "needs it", "o", NOW.isoformat(), scan)
+        )
+        _, group = only(build_actions(lab.report(scan, lang)))
+        assert group.kind == "update" and "8.0.34" in group.advice
+        assert "10.0" not in group.advice
+
+
+def test_the_table_of_programs_says_what_the_list_says(lab: Lab) -> None:
+    """They stood in one report, and one of them said 10.0.16."""
+    net = judged("dotnet", "8.0", "8.0.20", last_of_line="8.0.34", support="ended", outdated=True)
+    net |= {"name": ".NET", "affected": 14, "advice": {"version": "10.0.16"}}
+    chrome = judged("chrome", "", "109.0.5414.120", name="Google Chrome", outdated=True)
+    chrome |= {"affected": 9, "advice": {"version": "159.0.8154.112"}}
+    seven = judged("7-zip", "", "20.0", name="7-Zip", outdated=True, affected=1)
+    seven |= {"advice": {"version": "26.02"}}
+    port = version_match("mozilla:firefox", "Firefox", "100.0", "162.0.1", port=80)
+    accepted = program(OUTDATED, "7-zip", "7-Zip 20.0: 1 known flaw (update to 26.02)")
+    findings = [DOTNET_FIX, DOTNET_EOL, program(OUTDATED, "chrome", CHROME), accepted, port]
+    record = windows(judged=[net, chrome, seven], build=9600)
+    record["programs"] = program_list([("Google Chrome", "109.0.5414.120")]).record()
+    scan = lab.scan(findings, [record])
+    lab.store.set_triage(
+        TriageRecord(accepted.id, "accepted_risk", "so be it", "o", NOW.isoformat(), scan)
+    )
+    report = lab.report(scan)
+    told = told_of_programs(build_actions(report))
+    assert {place[1:] for place in told} == {("dotnet", "8.0"), ("chrome", "")}
+    (_, under) = render_html(report).split(f'id="installed-{ONE}"')
+    under = under.partition("</table>")[0]
+    assert "Install 8.0.34 until you have moved on" in under and "10.0.16" not in under
+    assert "Version 109 is the last one for this Windows" in under and "159.0" not in under
+    assert "Update to 26.02." in under  # nothing in the list: as before
+
+
 def test_the_kind_of_processor_that_is_old_is_named(lab: Lab) -> None:
     fix = program(OUTDATED, "dotnet/10.0", ".NET 10.0.4 (x86): 14 flaws (update to 10.0.16)")
     one = judged("dotnet", "10.0", "10.0.4", old_processors=["x86"])
     _, group = only(lab.actions([fix], [windows(judged=[one])]))
     assert group.hosts[0].about == "x86"
+    # Told of the last release of its line, the kinds that are older than that one.
+    one = judged("dotnet", "8.0", "8.0.20", last_of_line="8.0.34", old_processors=["x64", "x86"])
+    one |= {"last_of_line_processors": ["x86"]}
+    (action,) = lab.actions([DOTNET_FIX, DOTNET_EOL], [windows(judged=[one])]).actions
+    assert [(g.kind, g.hosts[0].about) for g in action.groups] == [
+        ("update", "x86"),
+        ("move", "x64 + x86"),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -1056,6 +1164,24 @@ def test_a_scan_that_names_no_product_goes_by_the_place(lab: Lab) -> None:
     assert group.advice == "See the advice under the finding."
 
 
+def test_an_older_scan_of_a_port_that_shows_two_products(lab: Lab) -> None:
+    """Apache with PHP: no finding of that time says which of them it is about."""
+    both = Service(
+        port=80,
+        product="Apache httpd",
+        cpe23=("cpe:2.3:a:php:php:7.4.3", "cpe:2.3:a:apache:http_server:2.4.49"),
+    )
+    flaw = found(MATCH, port=80, title="CVE-2021-41773 in Apache httpd 2.4.49", kev=True)
+    ended = end_of_life("PHP", "7.4", "8.5", port=80)
+    host = Host(address=ONE, services=(both,))
+    told = {a.name: a.groups[0] for a in lab.actions([flaw, ended], hosts=[host]).actions}
+    service = told[f"Update the service on {ONE}:80"]
+    assert (service.advice, service.exploited) == ("See the advice under the finding.", True)
+    # The end of support names its own product.
+    (php,) = (group for name, group in told.items() if name.startswith("Replace PHP"))
+    assert php.kind == "move" and not php.exploited
+
+
 # -- the SSH server ---------------------------------------------------------------------------
 
 
@@ -1121,6 +1247,29 @@ def test_a_place_is_named_when_there_is_more_than_one(lab: Lab) -> None:
     pages = [found("web-csp-missing", port=80, web_target=url) for url in urls]
     _, group = only(lab.actions(pages))
     assert sorted(p.label for p in group.hosts[0].places) == list(urls)
+
+
+def test_a_weakness_under_another_name_shows_that_name(lab: Lab) -> None:
+    """The host's first name leads to another site, which does not have it."""
+
+    def shown(*sites: tuple[str, ...]) -> tuple[str, str]:
+        findings = [
+            found("web-csp-missing", port=443 + n, hostname="www.a.test", sites=names)
+            for n, names in enumerate(sites)
+        ]
+        report = lab.report(lab.scan(findings))
+        page = render_html(report)
+        (row,) = actions_view(report, build_actions(report))["rows"][0]["groups"][0]["hosts"]
+        assert f'<span class="muted">{row["name"]}</span>' in page
+        (line, *_) = csv.DictReader(io.StringIO(to_actions_csv(report)))
+        return row["name"], line["hostname"]
+
+    assert shown(("",)) == ("www.a.test", "www.a.test")
+    assert shown(("wiki.a.test",)) == ("wiki.a.test", "www.a.test")
+    assert shown(("wiki.a.test",), ("wiki.a.test",)) == ("wiki.a.test", "www.a.test")
+    # Two sites: each place says which.
+    assert shown(("wiki.a.test",), ("git.a.test",)) == ("www.a.test", "www.a.test")
+    assert shown(("", "wiki.a.test")) == ("www.a.test", "www.a.test")
 
 
 def test_what_a_login_read_stands_for_the_whole_host(lab: Lab) -> None:

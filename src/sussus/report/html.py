@@ -44,7 +44,7 @@ from sussus.matching.windows import KEV_OTHER_PLUGIN_ID as WINDOWS_KEV_OTHER_PLU
 from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV_PLUGIN_ID
 from sussus.matching.windows_missing import DOTNET_PLUGIN_ID, UPDATE_PLUGIN_ID
 from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
-from sussus.report.actions import build_actions, finding_ids
+from sussus.report.actions import ActionList, build_actions, finding_ids, told_of_programs
 from sussus.report.actions_view import action_anchor, actions_view
 from sussus.report.diff import NOT_DECIDED, Change, DiffEntry, DiffResult, gaps_of
 from sussus.report.gaps import (
@@ -225,7 +225,7 @@ def render_html(report: ReportData) -> str:
         "actions": actions_view(report, actions),
         **_package_views(report, listed),
         **_program_views(report),
-        **_installed_views(report),
+        **_installed_views(report, actions),
         "suppressed": [_finding(report, f, listed) for f in report.suppressed],
         "suppressed_count": len(report.suppressed),
         "suppressed_intro": t(lang, "suppressed_intro"),
@@ -780,9 +780,9 @@ def _program_views(report: ReportData) -> dict[str, Any]:
     }
 
 
-def _installed_views(report: ReportData) -> dict[str, Any]:
+def _installed_views(report: ReportData, actions: ActionList) -> dict[str, Any]:
     """The installed programs of each Windows host, and the line under the summary tiles."""
-    lang, blocks = report.lang, program_blocks(report)
+    lang, blocks = report.lang, program_blocks(report, told_of_programs(actions))
     for block in blocks:
         for row in block["rows"]:
             severity = row["severity"]

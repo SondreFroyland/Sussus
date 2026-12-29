@@ -43,7 +43,7 @@ from sussus.matching.versions import compare
 from sussus.matching.windows import EOL_PLUGIN_ID as WINDOWS_EOL_PLUGIN_ID
 from sussus.matching.windows import KEV_OTHER_PLUGIN_ID, KEV_PLUGIN_ID
 from sussus.matching.windows import VIA_PLUGIN_ID as WINDOWS_VERSION_PLUGIN_ID
-from sussus.matching.windows_missing import DOTNET_PLUGIN_ID, NEEDS_MORE, UPDATE_PLUGIN_ID
+from sussus.matching.windows_missing import DOTNET_PLUGIN_ID, UPDATE_PLUGIN_ID, asks_for_more
 from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
 from sussus.matching.windows_programs import PROGRAMS, Program
 from sussus.matching.windows_settings import subject as setting_of
@@ -131,7 +131,7 @@ _ENDED_WITH_109 = frozenset({"edge", "webview2", "chrome"})
 _OLD_WINDOWS = frozenset({7601, 9200, 9600})
 _LAST = "109"
 # Runtimes whose version lines are installed beside each other: a newer one leaves the old.
-_BESIDE = frozenset({"dotnet", "java", "python"})
+_BESIDE = frozenset({"dotnet", "java", "java-8", "python"})
 
 _BY_KEY: Final[Mapping[str, Program]] = {p.key: p for p in PROGRAMS}
 _RATED = (
@@ -192,6 +192,7 @@ class Place:
 class HostRow:
     host: str
     hostname: str
+    seen_as: str  # the other names by which alone it was seen, when that is so
     about: str  # its release, its packages or its programs, where the action does not say it
     line: str  # the version line in Windows' list of programs: "17", "2019 GDR"
     state: State
@@ -386,11 +387,12 @@ class _Side:
 
     def component(self, f: Finding) -> str:
         """The product whose version a finding rests on. A scan from before 2026-12-27 did not
-        keep it: then the one that the service shows."""
+        keep it: then the one that the service shows. When it shows two, such as Apache with
+        PHP, nobody can tell which of them this is about."""
         if f.component or f.via or (service := self.service(f)) is None:
             return f.component
-        cpe = next(versioned_cpes(service), None)
-        return "" if cpe is None else product_key(cpe)
+        products = {product_key(cpe) for cpe in versioned_cpes(service)}
+        return products.pop() if len(products) == 1 else ""
 
     def _windows_own(self, f: Finding) -> bool:
         """What a login showed (matching/windows_openssh.py): then the advice is Windows' alone."""
@@ -419,11 +421,12 @@ class _Side:
 
 def _program_key(f: Finding, component: str) -> Subject:
     """The program: by its key in the table of installed programs when that has the name, else
-    by the product, else by the place."""
+    by the product, else by the place. An end of support names its product itself."""
     if (about := program_of(f)) is not None:
         return PROGRAM + about[0]
     if not component:
-        return f"{PROGRAM}{_place_label(f)}"
+        ended = _CYCLE.match(f.title) if f.plugin_id == EOL_PLUGIN_ID else None
+        return f"{PROGRAM}{_place_label(f)}{f' {ended[1]}' if ended else ''}"
     family = product_family(component)
     return PROGRAM + _BY_PRODUCT.get(family, family)
 
@@ -600,14 +603,13 @@ class _Builder:
 
     def _windows(self, host: str, items: list[_Item]) -> list[_Part]:
         # The host has the update for these, and Microsoft asks for a setting or the like too.
-        asked = {advice for _, advice in NEEDS_MORE.values()}
-        more = tuple(i for i in items if i.finding.remediation in asked)
+        more = tuple(i for i in items if asks_for_more(i.finding))
         parts = []
         if rest := _without(items, more):
             text = self._windows_text(host, rest)
             parts.append(_Part(WINDOWS_UPDATES, host, "update", text, (*rest,)))
         if more:
-            parts.append(_Part(WINDOWS_UPDATES, host, "update", self.t("act_windows_more"), more))
+            parts.append(_Part(WINDOWS_UPDATES, host, "follow", self.t("act_windows_more"), more))
         return parts
 
     def _windows_text(self, host: str, items: list[_Item]) -> str:
@@ -699,10 +701,12 @@ class _Builder:
         several = len({*judged, *listed}) > 1 or bool(ports)
         for line, some in listed.items():
             one = judged.get(line, {})
-            newer = self._newer_beside(key, line, judged)
-            kinds = " + ".join(str(kind) for kind in one.get("old_processors") or [])
-            which = " ".join(filter(None, (line if several else "", kinds)))
-            for part in self._in_the_list(key, host, some, one, newer, used):
+            newer = self._newer_beside(host, key, line, judged)
+            for part in self._in_the_list(key, host, some, line, one, newer, used):
+                last = part.kind == "update" and one.get("last_of_line")
+                old = one.get("last_of_line_processors" if last else "old_processors") or []
+                kinds = " + ".join(str(kind) for kind in old)
+                which = " ".join(filter(None, (line if several else "", kinds)))
                 named = part.about or ((which,) if which else ())
                 parts.append(replace(part, about=named, lines=(line,) if line else ()))
         # An end of life on a port says no version: it belongs with what the port shows.
@@ -716,11 +720,15 @@ class _Builder:
         ones = map(_dict, _dict(matching.get("programs")).get("judged") or [])
         return {str(one.get("line")): one for one in ones if one.get("program") == key}
 
-    def _newer_beside(self, key: Subject, line: str, judged: Mapping[str, dict[str, Any]]) -> str:
+    def _newer_beside(
+        self, host: str, key: Subject, line: str, judged: Mapping[str, dict[str, Any]]
+    ) -> str:
         """The newest version line of a runtime that the host has too, and that still gets
         updates: then the old one is what is left to remove."""
-        if key.removeprefix(PROGRAM) not in _BESIDE:
+        if (program := key.removeprefix(PROGRAM)) not in _BESIDE:
             return ""
+        if program == "java-8":  # a program of its own in the table
+            judged = self._judged(host, "java")
         kept = [other for other, one in judged.items() if one.get("support") == "supported"]
         later = [other for other in kept if compare(other, line) == 1]
         return max(later, key=_by_number, default="")
@@ -730,6 +738,7 @@ class _Builder:
         key: Subject,
         host: str,
         items: list[_Item],
+        line: str,
         one: dict[str, Any],
         newer: str,
         used: bool,
@@ -765,8 +774,25 @@ class _Builder:
             last = self.t("act_last_of_line", version=last)
             if one.get("last_of_line_exploited"):
                 last += f" {self.t('act_left_used')}"
+        if fixes and not ended:
+            # The line still gets fixes, or a decision accepts that it does not: whatever needs
+            # this version goes on running on it.
+            text = last or self._from_another_line(key, line, fix, newer) or text
         parts += self._fix_and_move(key, host, fixes, ended, fix, text, way_on, newer, last)
         return parts
+
+    def _from_another_line(
+        self, key: Subject, line: str, fix: tuple[str, str] | None, newer: str
+    ) -> str:
+        """What to say of a runtime whose flaws are fixed in a later line only, which is
+        installed beside it. "" for any other."""
+        if key.removeprefix(PROGRAM) not in _BESIDE or fix is None or not line:
+            return ""
+        if not _leaves(_first_version(fix[1]), line):
+            return ""
+        if newer and not _leaves(_first_version(fix[1]), newer):
+            return self.t("act_remove_unfixed", newer=newer)
+        return f"{_sentence(fix_text(self.lang, fix))} {self.t('act_old_stays')}"
 
     def _left_in(self, one: Mapping[str, Any], fix: tuple[str, str] | None) -> str:
         """That the release the finding asks for has known flaws too. ``fix`` can be from a
@@ -1129,9 +1155,11 @@ def build_actions(report: ReportData) -> ActionList:
 def _host_row(earlier: _Earlier, side: _Side, part: _Part, alone: bool) -> HostRow:
     host = side.hosts.get(part.host)
     names = [name for i in part.items if (name := i.finding.hostname)]
+    only_at = [i.finding.only_at for i in part.items]
     return HostRow(
         host=part.host,
         hostname=names[0] if names else next(iter(host.hostnames if host else ()), ""),
+        seen_as=only_at[0].strip(" ()") if len(set(only_at)) == 1 else "",
         about=", ".join(part.about),
         line=", ".join(part.lines),
         state=earlier.state(part),
@@ -1348,6 +1376,23 @@ class _Earlier:
 def finding_ids(action: Action) -> tuple[str, ...]:
     """The scan's own findings that the action takes care of."""
     return tuple(i for group in action.groups for row in group.hosts for i in row.finding_ids)
+
+
+def told_of_programs(actions: ActionList) -> dict[tuple[str, str, str], str]:
+    """What the list says of each program in a host's list, by host, program and version line:
+    the table of installed programs says the same. This week's fix, and not the project."""
+    told: dict[tuple[str, str, str], str] = {}
+    for action in actions.actions:
+        if not action.key.startswith(PROGRAM):
+            continue
+        for group in action.groups:  # a fix stands before the project
+            for row in group.hosts:
+                if all(place.port is not None or place.web_target for place in row.places):
+                    continue  # what answers on a port only, and is not in the host's list
+                for line in row.line.split(", "):
+                    program = action.key.removeprefix(PROGRAM)
+                    told.setdefault((row.host, program, line), group.advice)
+    return told
 
 
 def actions_record(actions: ActionList) -> dict[str, Any]:

@@ -524,9 +524,11 @@ class _Installation:
             "outdated": self.outdated,
             "only_support": self._only_support,
             # The last release of a .NET line that has ended, how many of the exploited flaws it
-            # may have too, and the kinds of processor that another one is newer for.
+            # may have too, and the kinds of processor that another one is newer for: than the
+            # advice, and than that last release.
             "last_of_line": self._last_of_line,
             "last_of_line_exploited": self._left_in_the_last,
+            "last_of_line_processors": self._older_than(self._last_of_line),
             "old_processors": [] if advice is None else self._old_processors(advice),
             "ports": {
                 str(port): {"version": self.program.show(version), "listed": same}
@@ -1017,11 +1019,14 @@ class _Installation:
         return f" Here {which} old: each kind of processor has an installer of its own."
 
     def _old_processors(self, advice: Advice) -> list[str]:
+        return [] if advice.later_than else self._older_than(advice.version)
+
+    def _older_than(self, version: str) -> list[str]:
+        """The kinds of processor with an older one, when that is not all there is."""
         versions = dict(self.lowest.processors)
-        same = len(set(versions.values())) < 2 and not self.lowest.processor
-        if advice.later_than or same:
+        if not version or (len(set(versions.values())) < 2 and not self.lowest.processor):
             return []
-        return [kind for kind, v in versions.items() if compare(v, advice.version) == -1]
+        return [kind for kind, v in versions.items() if compare(v, version) == -1]
 
     def _pack_first(self, advice: Advice) -> bool:
         """The updates of SQL Server 2016 are for Service Pack 3 only."""

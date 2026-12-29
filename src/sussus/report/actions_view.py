@@ -188,7 +188,7 @@ def _host(lang: Lang, since: str, row: HostRow) -> dict[str, Any]:
             of = format_count(lang, later + len(row.finding_ids))
             found = t(lang, "act_found_some", n=format_count(lang, later), of=of, found=found)
     return {
-        "name": row.hostname,
+        "name": row.seen_as or row.hostname,
         "about": row.about,
         "state": t(lang, f"act_{row.state}", date=since) if row.state else "",
         # What is new in it stands in the section about what became known later.

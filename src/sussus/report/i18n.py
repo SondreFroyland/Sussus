@@ -247,6 +247,10 @@ _EN: dict[str, str] = {
         "version {newer} is installed too."
     ),
     "act_old_stays": "Then remove the old version: a new one is installed beside it.",
+    "act_remove_unfixed": (
+        "Remove this version when nothing needs it any more: its flaws are fixed only in later "
+        "version lines, and version {newer} is installed too."
+    ),
     "act_find_version": (
         "Sussus could not read the version, and known flaws in this program are used in attacks. "
         "Find out which version it is, and update it."
@@ -1587,6 +1591,10 @@ _NB: dict[str, str] = {
         "versjon {newer} er også installert."
     ),
     "act_old_stays": "Fjern så den gamle versjonen: en ny blir installert ved siden av den.",
+    "act_remove_unfixed": (
+        "Fjern denne versjonen når ingenting trenger den lenger: sårbarhetene i den er bare rettet "
+        "i senere versjonslinjer, og versjon {newer} er også installert."
+    ),
     "act_find_version": (
         "Sussus kunne ikke lese versjonen, og kjente sårbarheter i dette programmet brukes i "
         "angrep. Finn ut hvilken versjon det er, og oppdater det."

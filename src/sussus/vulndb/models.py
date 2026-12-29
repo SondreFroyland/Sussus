@@ -12,7 +12,12 @@ record's CNA container), ``adp:<shortName>`` (an ADP container such as
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
+
+# ``Affected.platforms`` holds at most this many names; ANY_PLATFORM stands for more.
+MAX_PLATFORMS = 24
+ANY_PLATFORM = "*"
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +54,13 @@ class Affected:
     # (an AND configuration in NVD). A match is then weaker evidence.
     conditional: bool = False
     raw_product: str = ""  # vendor/product as written by the source, for display
+    # The systems the row holds for, "|"-joined and lower-case, as the source names them.
+    # NVD: "vendor:product" of the operating systems the program must run on
+    # ("google:android"). CVE List: the entry's ``platforms`` through normalize_name()
+    # ("windows|macos"); some name a processor there ("x64-based_systems") or a series of
+    # devices. "" when the source names none, ANY_PLATFORM when it says "all" or names
+    # more than MAX_PLATFORMS.
+    platforms: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,6 +68,8 @@ class CveRecord:
     cve_id: str
     state: str = "PUBLISHED"  # "PUBLISHED" or "REJECTED"
     published: str = ""
+    # In the database: when any source last changed what it says of the CVE. Not known of a
+    # source that is among ``VulnDb.outdated_sources``.
     modified: str = ""
     title: str = ""
     description: str = ""
@@ -209,6 +223,14 @@ class SyncState:
     cursor: dict[str, str] = field(default_factory=dict)
     records: int = 0
     detail: str = ""
+
+
+def joined_platforms(names: Iterable[str]) -> str:
+    """The value of ``Affected.platforms`` for these names, each once and in their order."""
+    distinct = dict.fromkeys(name for name in names if name)
+    if ANY_PLATFORM in distinct or len(distinct) > MAX_PLATFORMS:
+        return ANY_PLATFORM
+    return "|".join(distinct)
 
 
 def normalize_name(text: str) -> str:

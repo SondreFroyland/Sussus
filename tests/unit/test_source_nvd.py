@@ -6,6 +6,7 @@ import gzip
 import hashlib
 import io
 import json
+import time
 import tracemalloc
 from pathlib import Path
 from typing import Any
@@ -63,6 +64,11 @@ def match(product: str, vulnerable: bool = True, **bounds: str) -> dict[str, Any
     }
 
 
+def system(name: str, vulnerable: bool = False) -> dict[str, Any]:
+    """An operating system (vendor:product) as NVD writes the side a program runs on."""
+    return {**match("x", vulnerable), "criteria": f"cpe:2.3:o:{name}:-:*:*:*:*:*:*:*"}
+
+
 def node(*matches: dict[str, Any], operator: str = "OR", **extra: Any) -> dict[str, Any]:
     return {"operator": operator, "negate": False, "cpeMatch": list(matches), **extra}
 
@@ -71,6 +77,12 @@ def affected_of(*configurations: dict[str, Any]) -> dict[str, bool]:
     """product -> conditional for a hand-made record with these configurations."""
     record = parsed(item(configurations=list(configurations)))
     return {row.product: row.conditional for row in record.affected}
+
+
+def platforms_of(*configurations: dict[str, Any]) -> dict[str, str]:
+    """product -> platforms for a hand-made record with these configurations."""
+    record = parsed(item(configurations=list(configurations)))
+    return {row.product: row.platforms for row in record.affected}
 
 
 # -- parse_cve: real samples ---------------------------------------------------
@@ -192,6 +204,32 @@ def test_page_sample() -> None:
     )
 
 
+def test_the_systems_a_program_must_run_on() -> None:
+    management, others, zammad = (
+        parsed(entry).affected for entry in sample("feed_running_on_a_system.json")
+    )
+    # Each configuration is one node "AND [homepage, HP-UX]" with both vulnerable: HP-UX is
+    # named beside the homepage, and nothing beside HP-UX.
+    assert [(row.product, row.version or row.end_incl, row.platforms) for row in management] == [
+        ("system_management_homepage", "3.2.2", "hp:hp-ux"),
+        ("hp-ux", "b.11.23", ""),
+        ("system_management_homepage", "3.2.7", "hp:hp-ux"),
+        ("hp-ux", "b.11.31", ""),
+    ]
+    # One range on the Mac, another on Linux and Windows, and the older versions on any system.
+    ranges = [row for row in others if row.product == "chrome"]
+    assert [(row.end_incl or row.end_excl, row.conditional, row.platforms) for row in ranges] == [
+        ("143.0.7499.110", True, "apple:macos"),
+        ("143.0.7499.109", True, "linux:linux_kernel|microsoft:windows"),
+        ("143.0.7499.40", False, ""),
+    ]
+    # "Docker or Linux" is no statement that the program needs Linux.
+    assert [(row.conditional, row.platforms) for row in zammad] == [(True, "")]
+    # Firmware "running on" hardware names no system.
+    ssh = parsed(sample("cve_CVE-2024-6387_openssh_ranges.json")[0]).affected
+    assert any(row.conditional for row in ssh) and not any(row.platforms for row in ssh)
+
+
 # -- parse_cve: hand-made records ----------------------------------------------
 
 
@@ -231,6 +269,75 @@ def test_negated_nodes_and_configurations_are_skipped() -> None:
     }
     assert affected_of(config) == {"app": True}  # still depends on the node that was skipped
     assert affected_of({"negate": True, "nodes": [node(match("app"))]}) == {}
+
+
+def test_only_the_other_side_of_an_and_names_systems() -> None:
+    windows, mac, linux = (
+        system(name) for name in ("microsoft:windows", "apple:macos", "linux:linux_kernel")
+    )
+    # Every other side counts, in their order and each name once; a vulnerable system too.
+    config = {
+        "operator": "AND",
+        "nodes": [node(match("app")), node(mac, windows), node(windows, system("a:b", True))],
+    }
+    assert platforms_of(config) == {
+        "app": "apple:macos|microsoft:windows|a:b",
+        "b": "apple:macos|microsoft:windows",
+    }
+    # A system in the program's own OR node is an alternative to it, not a condition.
+    own = {"operator": "AND", "nodes": [node(match("app"), linux), node(match("tool", False))]}
+    assert platforms_of(own) == {"app": ""}
+    # Without an AND nothing is joined.
+    either = {"operator": "OR", "nodes": [node(match("app")), node(windows)]}
+    assert platforms_of(either, {"nodes": [node(match("lib"), windows)]}) == {"app": "", "lib": ""}
+    # "Not on Linux" names no system that the program must run on.
+    negated = {**node(linux), "negate": True}
+    config = {"operator": "AND", "nodes": [node(match("app")), negated, node(windows)]}
+    assert platforms_of(config) == {"app": "microsoft:windows"}
+
+
+@pytest.mark.parametrize(
+    "criteria",
+    [
+        "cpe:2.3:a:example:tool:-:*:*:*:*:*:*:*",
+        "cpe:2.3:h:example:board:-:*:*:*:*:*:*:*",
+        "cpe:2.3:o:microsoft:*:-:*:*:*:*:*:*:*",  # every system of a vendor
+        "cpe:2.3:o:broken",
+        None,
+    ],
+)
+def test_a_side_with_an_alternative_to_the_systems_names_none(criteria: Any) -> None:
+    other = {**match("x", False), "criteria": criteria}
+    config = {"operator": "AND", "nodes": [node(match("app")), node(system("a:b"), other)]}
+    assert platforms_of(config) == {"app": ""}
+    # Where the side joins them with AND, the system is asked for all the same.
+    both = node(system("a:b"), other, operator="AND")
+    assert platforms_of({"operator": "AND", "nodes": [node(match("app")), both]}) == {"app": "a:b"}
+
+
+def test_more_systems_than_are_kept_are_not_named() -> None:
+    def beside(count: int) -> dict[str, str]:
+        side = node(*(system(f"vendor:os_{n}") for n in range(count)))
+        return platforms_of({"operator": "AND", "nodes": [node(match("app")), side]})
+
+    assert beside(24)["app"].count("|") == 23
+    assert beside(25) == {"app": "*"}
+
+
+@pytest.mark.parametrize("shape", ["one node", "a node each"])
+def test_a_record_with_thousands_of_joined_systems_is_read_in_moments(shape: str) -> None:
+    """Whoever writes a record decides its size. Comparing each entry with every other one
+    took 13 seconds for this one, and the time grew with the square."""
+    systems = [system(f"vendor:os_{number}", vulnerable=True) for number in range(6000)]
+    configuration: dict[str, Any]
+    if shape == "one node":
+        configuration = {"nodes": [node(*systems, operator="AND")]}
+    else:
+        configuration = {"operator": "AND", "nodes": [node(each) for each in systems]}
+    before = time.process_time()
+    found = platforms_of(configuration)
+    assert time.process_time() - before < 5
+    assert len(found) == 6000 and set(found.values()) == {"*"}
 
 
 def test_range_bounds_and_exact_version() -> None:
@@ -576,7 +683,8 @@ def test_first_sync_loads_every_year_feed(db: VulnDb, tmp_path: Path) -> None:
     assert record is not None and record.nvd_status == "Analyzed"
     assert record.description == "Synthetic 1."
     state = db.sync_state("nvd")
-    assert set(state.cursor) == {"modified", "covered_until", *YEARS}
+    assert set(state.cursor) == {"modified", "covered_until", "reader", *YEARS}
+    assert db.outdated_sources() == ()
     assert state.cursor["covered_until"] == BUILT  # from the .meta, never from the envelope
     assert all(len(state.cursor[feed]) == 64 for feed in ("modified", *YEARS))
     assert state.records == 2 and state.last_success
@@ -652,6 +760,55 @@ def test_year_feed_that_was_synced_before_must_still_exist(db: VulnDb, tmp_path:
     with pytest.raises(SourceError, match=r"HTTP 404 for nvdcve-2.0-2026\.meta"):
         run(db, routes, tmp_path)
     assert db.sync_state("nvd") == before and db.cve("CVE-2026-0009") is None
+
+
+def synced_by_an_older_reader(db: VulnDb) -> None:
+    """The stored records and their cursor as a Sussus without readers left them."""
+    state = db.sync_state("nvd")
+    cursor = {key: value for key, value in state.cursor.items() if key != "reader"}
+    with db.transaction():
+        db._db.execute("UPDATE affected SET platforms = ''")
+        db.set_sync_state("nvd", cursor=cursor, records=state.records)
+    assert db.outdated_sources() == ("nvd",)
+
+
+def test_records_of_another_reader_are_read_again_in_full(db: VulnDb, tmp_path: Path) -> None:
+    routes = all_feeds()
+    joined = {"operator": "AND", "nodes": [node(match("app")), node(system("a:b"))]}
+    serve(routes, "2002", [item(7, configurations=[joined])])
+    run(db, routes, tmp_path)
+    synced_by_an_older_reader(db)
+    assert [row.platforms for _, row in db.affected_for("example", "app")] == [""]
+
+    # Every feed is what it was: only the reader is another.
+    result, client, lines = run(db, routes, tmp_path)
+    assert (result.changed, result.records) == (True, 3)
+    assert downloads(client) == [] and len(client.requests) == 26  # verified copies are used
+    assert (
+        "read by another version of Sussus" in lines[0] and "every feed is read again" in lines[0]
+    )
+    assert not [line for line in lines if line.endswith("unchanged")]
+    assert [row.platforms for _, row in db.affected_for("example", "app")] == ["a:b"]
+    assert db.outdated_sources() == ()
+    assert run(db, routes, tmp_path)[0].changed is False  # once
+
+
+def test_a_failed_new_reading_keeps_the_old_records_and_their_reader(
+    db: VulnDb, tmp_path: Path
+) -> None:
+    routes = all_feeds()
+    run(db, routes, tmp_path)
+    synced_by_an_older_reader(db)
+    before = db.sync_state("nvd")
+    # This year's feed was read before: its records would stay as the old reader left them.
+    del routes[f"{FEED_BASE}2026.meta"]
+    with pytest.raises(SourceError, match=r"HTTP 404 for nvdcve-2.0-2026\.meta"):
+        run(db, routes, tmp_path)
+    feed_from_text(routes, "2026", feed_text([item(1), item(2)])[:-200])
+    with pytest.raises(SourceError, match=r"nvdcve-2.0-2026\.json\.gz"):
+        run(db, routes, tmp_path)
+    assert db.sync_state("nvd") == before and db.outdated_sources() == ("nvd",)
+    assert db.cve("CVE-2026-0001") is not None
 
 
 def feed_from_text(routes: Routes, feed: str, text: str, built: str = BUILT) -> None:

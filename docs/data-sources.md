@@ -1232,11 +1232,12 @@ the vendors' rows as NVD's feeds repeat them, in `affected`)
 |---|---|
 | Who names the versions | NVD has finished 45,018 of 120,374 CVEs from 2026 (37 %). 577 of Firefox's 1154 from 2026 have a version from the vendor only |
 | Rows without a version | they match every version: 19 for Firefox, from 2003 to 2016 |
-| A vendor's range from `0` | PostgreSQL writes `0`, Oracle `*`. `vulndb/sources/cvelist.py` stores no start for either |
+| A vendor's range from `0` | PostgreSQL writes `0`, Oracle `*`. `vulndb/sources/cvelist.py` stores the `0` as the start of the range, and no start for `*`. A range from `0` without an end (34,996 entries) names no version, and is stored like "all versions" |
 | Extended Stable (Chrome, Edge) | NVD and the vendors name only the ordinary version. The newest fix named for Chrome 156 is 156.0.8078.79; the channel's own newest build is 156.0.8078.159 |
-| Condition on the operating system | NVD: an `AND` with a second node, for example Chrome and Android. Sussus stores `conditional` and not what the condition is. CVE List: `platforms` |
+| Condition on the operating system, NVD | an `AND` with a second node, for example Chrome and Android. Sussus stores `conditional`, and in `platforms` the names of the operating systems on the other side (109,816 of 2,709,197 rows, 16,835 CVEs). In 454,086 such configurations the other side is nearly always hardware (firmware "running on" a device), which names no system. About 250 such sides name a system or something else ("Docker or Linux", CVE-2026-102490): the program need not run on that system, so none is stored. In 116 cases the `AND` stands inside one node |
+| Condition on the operating system, CVE List | the entry's `platforms`, free text, on 160,310 of 879,766 entries. Sussus stores the names on every row of the entry. 1,740 different names: the most common are Microsoft's `x64-based Systems`, `ARM64-based Systems` and `32-bit Systems`, then `Linux` and `Windows`; also `Windows Server 2012 R2`, `Linux(R580)` and series of devices. `Unknown` (3,339 entries) is stored as no name, `all`, `any` and `All platforms` (471) as `*`. So is a list of more than 24 names |
 | Mozilla | writes only "unaffected from N", with `153.*` for a line. Google writes the fix as both the version and `lessThan`. LibreOffice writes the comparator into `lessThan` (`< 26.2.7`) |
-| PostgreSQL | its own rows have `versionType` `rpm`: 490 rows, 110 CVEs. `matching/versions.py` never compares that type |
+| PostgreSQL | its own rows have `versionType` `rpm`: 490 rows, 110 CVEs. `matching/versions.py` never compares that type, so since 2026-12-29 `matching/rows.py` reads PostgreSQL's own rows as ordinary versions first. A package's version from anybody else still compares with nothing |
 | Oracle | vendor `Oracle Corporation`, ranges as text (`8.4.0-8.4.13`); Java: only the newest affected update of each line |
 | Jenkins | separate ranges for the weekly and the long-term line, in NVD as `sw_edition` |
 | Grafana | product names `grafana_oss` and `grafana_enterprise`, fixed versions such as `11.6.1+security-01` |

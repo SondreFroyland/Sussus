@@ -327,6 +327,15 @@ class Judge:
             self._added[cve] = None if entry is None else _day(entry.date_added) or date.min
         return self._added[cve]
 
+    def published(self, cve: str) -> date | None:
+        record = self._db.cve(cve)
+        return _day(record.published) if record is not None else None
+
+    def changed(self, cve: str) -> str:
+        """The day a source last changed what it says of the CVE, "" when none says."""
+        record = self._db.cve(cve)
+        return record.modified[:10] if record is not None else ""
+
     def came_after(self, cve: str, read: date, month: str, had: str, monthly: bool = False) -> bool:
         """Whether Microsoft's update against a flaw came out on the day a Windows host was
         read, or later. ``month``: the one that update belongs to. ``had``: the month of the
@@ -339,8 +348,7 @@ class Judge:
         # host with the month's own update lacked. No document tells the day of that one.
         if month and (month == had or read <= _patch_day(read)):
             return True
-        record = self._db.cve(cve)
-        published = _day(record.published) if record is not None else None
+        published = self.published(cve)
         return published >= read if published is not None else not month
 
     def rating(self, cves: Iterable[str]) -> tuple[Severity, bool]:

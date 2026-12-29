@@ -1135,21 +1135,36 @@ class ScanSession:
 
         That happens during the scan, not at its end as for ``vulndb``: an interrupted
         scan may have checked hosts before there was a database. On a resume the oldest
-        state of each source stands, and a source one part lacked is left out.
+        state of each source stands, and a source one part lacked is left out. So does the
+        way each was read, because a sync can end while the checks run, and the Sussus that
+        compared, because a newer one can resume the scan.
         """
         now: dict[str, str] = {}
+        readers: dict[str, str] = {}
+        code = fingerprint()
         if vulndb_path.is_file():
             try:
                 with VulnDb(vulndb_path, read_only=True) as db:
                     now = {s.source: s.last_success for s in db.all_sync_states()}
+                    readers = db.readers()
             except (sqlite3.Error, OSError, ValueError):
                 now = {}  # unreadable: the scan says so when it matches versions
         if self.request.resume is not None:
-            before = self._store.scan_info(self.scan_id).get("component_sources")
+            info = self._store.scan_info(self.scan_id)
+            before = info.get("component_sources")
             if not isinstance(before, dict):
                 return  # the first part ran before this was recorded
             now = {s: min(at, before[s]) for s, at in now.items() if s in before}
-        self._store.update_scan_info(self.scan_id, component_sources=now)
+            first = info.get("component_readers")
+            readers = {} if first is None else readers | first
+            if info.get("component_matching") != code:
+                code = ""  # by two versions of Sussus: not the way that any scan was
+        self._store.update_scan_info(
+            self.scan_id,
+            component_sources=now,
+            component_readers=readers,
+            component_matching=code,
+        )
 
 
 # -- after the scan: version matching (local database only) ------------------------
@@ -1159,6 +1174,7 @@ class ScanSession:
 class FindingsResult:
     findings: list[Finding] = field(default_factory=list)
     stale: list[str] = field(default_factory=list)
+    outdated: list[str] = field(default_factory=list)  # sources read by an older Sussus
     vulndb_missing: bool = False
     error: str | None = None
 
@@ -1178,7 +1194,8 @@ def _match_versions(
         ssh_records = store.ssh_hosts(scan_id)
         with VulnDb(vulndb_path, read_only=True) as db:
             result.stale = stale_sources(db, now)
-            states = db.all_sync_states()
+            result.outdated = list(db.outdated_sources())
+            states, readers = db.all_sync_states(), db.readers()
             components = store.components(scan_id)
             # A resumed scan is matched again, perhaps against newer data, or older.
             info = store.scan_info(scan_id)
@@ -1240,11 +1257,20 @@ def _match_versions(
                     for s in states
                 ],
                 vulndb_stale=result.stale,
+                vulndb_outdated=result.outdated,
+                vulndb_readers=readers,
                 matching=fingerprint(),
                 matched_at=now.isoformat(),
             )
     else:
-        store.update_scan_info(scan_id, vulndb=None, vulndb_stale=[], matched_at=now.isoformat())
+        store.update_scan_info(
+            scan_id,
+            vulndb=None,
+            vulndb_stale=[],
+            vulndb_outdated=[],
+            vulndb_readers={},
+            matched_at=now.isoformat(),
+        )
         result.vulndb_missing = True
         # Direct tests replace version guesses about the same Windows flaw.
         found = store.findings(scan_id)

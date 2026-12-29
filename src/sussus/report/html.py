@@ -591,10 +591,10 @@ def _ssh_not_run(report: ReportData) -> list[str]:
 def _vulndb(report: ReportData) -> dict[str, Any]:
     lang, info = report.lang, report.info
     if "vulndb" not in info:
-        return {"text": t(lang, "vulndb_unknown"), "rows": [], "stale": "", "used": False}
+        return {"text": t(lang, "vulndb_unknown"), "rows": [], "notes": [], "used": False}
     sources = info["vulndb"]
     if not isinstance(sources, list):
-        return {"text": t(lang, "vulndb_none"), "rows": [], "stale": "", "used": False}
+        return {"text": t(lang, "vulndb_none"), "rows": [], "notes": [], "used": False}
     rows = []
     for source in sources:
         if not isinstance(source, dict):
@@ -610,11 +610,12 @@ def _vulndb(report: ReportData) -> dict[str, Any]:
                 else _text(records),
             }
         )
-    stale = info.get("vulndb_stale")
-    stale_text = ""
-    if isinstance(stale, list) and stale:
-        stale_text = t(lang, "vulndb_stale", sources=", ".join(_text(s) for s in stale))
-    return {"text": t(lang, "vulndb_intro"), "rows": rows, "stale": stale_text, "used": True}
+    notes = [
+        t(lang, key, sources=", ".join(_text(s) for s in named))
+        for key in ("vulndb_stale", "vulndb_outdated")
+        if isinstance(named := info.get(key), list) and named
+    ]
+    return {"text": t(lang, "vulndb_intro"), "rows": rows, "notes": notes, "used": True}
 
 
 def _limits(report: ReportData) -> list[tuple[str, str]] | None:
@@ -783,15 +784,18 @@ def _program_views(report: ReportData) -> dict[str, Any]:
         }
         if (s := r.summary) is not None:
             summaries.append(s)
+            clean = s.clean_version
+            if clean.startswith("> "):
+                clean = t(lang, "prog_after", version=clean[2:])
+            if s.no_version:
+                clean = t(lang, "prog_no_version", version=clean, n=s.no_version)
             row |= {
                 "matches": t(lang, "prog_at_least", n=s.matches) if r.at_least else s.matches,
                 "kev": "–" if s.kev is None else s.kev,  # noqa: RUF001
                 "epss_high": s.epss_high,
                 "highest": severity_label(lang, s.highest or Severity.UNRATED),
                 "css": _SEVERITY_CSS[s.highest or Severity.UNRATED],
-                "clean": t(lang, "prog_after", version=s.clean_version[2:])
-                if s.clean_version.startswith("> ")
-                else s.clean_version,
+                "clean": clean,
                 "top": [
                     {"anchor": f"f-{i.finding.id}", "name": ", ".join(i.finding.cve) or i.name}
                     for i in s.top
@@ -1183,7 +1187,7 @@ def since_elsewhere(since: SinceScan, lang: Lang) -> list[str]:
         t(
             lang,
             "since_older",
-            n=len(watch_text.lines(one.found)),
+            n=watch_text.tally(one.found)[0],
             date=format_date(lang, one.started.date()),
         )
         for one in since.older

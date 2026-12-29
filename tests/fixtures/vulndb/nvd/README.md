@@ -15,6 +15,7 @@ for a small result, not that records were cut out afterwards.
 | `cves_lastmod_2026-12-01_page3.json` | `https://services.nvd.nist.gov/rest/json/cves/2.0?lastModStartDate=2026-12-01T00:00:00.000Z&lastModEndDate=2026-12-02T00:00:00.000Z&resultsPerPage=3&startIndex=0` | Requested with `resultsPerPage=3`; `totalResults` is 2062, so this is the first 3 of 2062 records (ordered by `published` ascending). |
 | `cpematch_cveId_CVE-2021-41773.json` | `https://services.nvd.nist.gov/rest/json/cpematch/2.0?cveId=CVE-2021-41773` | None, full response (7 match strings). |
 | `cpematch_matchCriteriaId_F45F69D6_openssh_range.json` | `https://services.nvd.nist.gov/rest/json/cpematch/2.0?matchCriteriaId=F45F69D6-7E32-4483-9EFC-63697CDDD22C` | None, full response: one range match string (OpenSSH 8.6–9.8, taken from CVE-2024-6387) with its 27 expanded `matches`. |
+| `feed_running_on_a_system.json` | `https://nvd.nist.gov/feeds/json/cve/2.0/nvdcve-2.0-<year>.json.gz` for 2014, 2025 and 2026, fetched 2026-12-29 | Three whole records, cut out of the year feeds by a script and written on one line; no value was changed: `CVE-2014-7874` (a node that is itself an `AND`, HP-UX in it `vulnerable: true`), `CVE-2025-14174` (Chrome: one range on macOS, another on Linux and Windows) and `CVE-2026-102490` ("Docker or Linux" beside the program). |
 | `feed_nvdcve-2.0-modified.meta` | `https://nvd.nist.gov/feeds/json/cve/2.0/nvdcve-2.0-modified.meta` | Whole file. The server sends CRLF line endings; converted to LF here because `.gitattributes` forces LF. A parser must accept both. |
 | `error_responses.txt` | see below | Response *headers* of six rejected requests (all bodies were empty, `Content-Length: 0`). `Set-Cookie` and `CF-RAY` lines removed, CRLF converted to LF, otherwise as received. |
 
@@ -38,9 +39,10 @@ All returned **HTTP 404 with an empty body**; the reason is in the `message` res
 - No rate-limit response: the limit was never hit (requests were spaced 7 s apart), so the
   status code and headers of a throttled request are unknown.
 - No request with an API key.
-- No bulk feed file. Only `.meta` files, `HEAD` requests and the first 32–64 kB (HTTP Range)
+- No bulk feed file. On 2026-12-02 only `.meta` files, `HEAD` requests and the first 32–64 kB (HTTP Range)
   of `nvdcve-2.0-modified.json.gz` and `nvdcpematch-2.0.tar.gz` were read to learn the layout;
-  nothing from them is stored here except the one `.meta` file.
+  nothing from them is stored here except the one `.meta` file. The three records above came
+  from the year feeds later.
 
 ## Terms
 

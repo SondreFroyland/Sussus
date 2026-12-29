@@ -111,7 +111,14 @@ from sussus.store.db import EngagementStore, TriageRecord, TriageState, VerdictR
 from sussus.ui.app import UiApp, UiConfig
 from sussus.ui.security import Gate
 from sussus.vulndb.db import VulnDb
-from sussus.vulndb.sync import SOURCE_ORDER, SyncFailure, default_sources, run_sync, stale_sources
+from sussus.vulndb.sync import (
+    SOURCE_ORDER,
+    SyncFailure,
+    default_sources,
+    outdated_text,
+    run_sync,
+    stale_sources,
+)
 from sussus.watch import text as watch_text
 from sussus.web.session import SessionCookie, SessionFileError, read_session_file
 from sussus.web.urls import AUDITED_SKIPS
@@ -618,6 +625,8 @@ def _report_findings(
         typer.echo(
             f"WARNING    : vulnerability data is stale or missing: {', '.join(result.stale)}"
         )
+    if result.outdated:
+        typer.echo(f"WARNING    : {outdated_text(result.outdated)}.")
     for finding in sorted(found, key=sort_key)[:15]:
         score = priority(finding)
         marks = " KEV" if finding.kev else ""
@@ -1104,6 +1113,7 @@ def db_status(db_path: DbOption = DEFAULT_VULNDB) -> None:
             states = db.all_sync_states()
             counts = db.counts()
             stale = stale_sources(db)
+            outdated = db.outdated_sources()
     except (sqlite3.Error, OSError, ValueError) as exc:
         _fail(f"cannot read vulnerability database {db_path}: {exc}")
     typer.echo(f"Database : {db_path}")
@@ -1115,6 +1125,8 @@ def db_status(db_path: DbOption = DEFAULT_VULNDB) -> None:
     typer.echo("Rows     : " + ", ".join(f"{table} {count}" for table, count in counts.items()))
     if stale:
         typer.echo(f"WARNING  : stale or missing: {', '.join(stale)}. Run: sussus db sync")
+    if outdated:
+        typer.echo(f"WARNING  : {outdated_text(outdated)}.")
     typer.echo("Notices  :")
     for name, adapter in default_sources(None).items():
         typer.echo(f"  {name}: {adapter.attribution}")

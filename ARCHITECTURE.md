@@ -4599,3 +4599,37 @@ One report was refuted: a triage decision on the login's finding also keeps the 
 - **The rule for Extended Stable would have cleared old browsers**: Google gives Windows two builds of one release, and the records name the lower one. The rule now also asks how old the version is.
 
 **Not verified.** A complete run on a host, the CVE List itself (the trial read the vendors' rows from NVD's feeds), Windows 10, Server 2016 and 2019, a domain member, a Windows that is not English, any Exchange or SharePoint server, and what Microsoft Defender for Endpoint makes of the commands (section 10 of the note).
+
+### Version matches: what the vendors' rows mean (2026-12-29)
+
+**Why.** The trial for installed programs on Windows found that today's network scan is wrong for five server programs (`docs/ssh-windows-programs.md`, section 5.1). It is repaired first, in a pull request of its own.
+
+**Decision.**
+
+- **`matching/rows.py` reads the rows of the CVE List as their vendors mean them.** PostgreSQL's own records count although they are marked `rpm`. A fix in the version's own line counts more than a range that ends in another line. An open range ends where the first line with a fix starts. "8.4.0-8.4.13" (Oracle, Joomla) and "12.1.0 to 12.1.12" (everybody) are ranges. NVD's rows are not touched.
+- **NVD decides where it names a fix the version has, or names another edition alone.** A row of the CVE List then counts only when it says both from where and to where, or ends in the version's own line (three numbers or more).
+- **Database schema 5.** `affected.platforms` holds the systems a row is about, for the comparison of installed programs; the network scan does not use it. A start of "0" is stored. NVD and the CVE List each have a number for how they are read (`READERS`), and are read again in full, once, when it differs. Until then the versions are compared as before, and the report, `db status` and the notice say so.
+- **`diff` tells a new way of comparing from a change on the host** (rule V in `report/diff.py`): a match on the same version that is gone is `compared_anew` or `data_changed`, not fixed; one that is new, on a CVE that no source has changed since the data of the older scan, is `compared_anew`. A notice gives the number of those, and names only the exploited ones. `sussus watch` puts them under "Sussus reads more than before".
+
+**Alternatives rejected.**
+
+- **NVD always decides.** Tried first. It lost real flaws where NVD names one tested version (Cacti, CVE-2023-39360) or starts later than the version (Redis before 6.2, Squid before 5, Jira before 8.5).
+- **Joining a range that is split over two rows.** Confluence 7.7 has the exploited CVE-2022-26134 and stands between two ranges. Only what is older than the first start is left out now.
+- **Saying in the notice which old flaws were added.** A host with an old PostgreSQL gets about 90 at once, none of them news.
+- **Going by the day a CVE was published.** Tried first. NVD often gives an old CVE its versions weeks later, and a real new Critical would only have been counted. `cve.modified` is now the last day any source changed the CVE.
+- **Rules for one record.** The review found that Gitea's rows lose one flaw on old versions. A rule for one product and one CVE is not worth its price. (Metabase got a rule, because all its records need it: a release is 0.56.3 in the free edition and 1.56.3 in the paid one, and records write either, both, "x.56.3" or "56.3". Compared as numbers, "< 1.53.8" was every 0.x.)
+
+**Measured** on NVD's real data, old code against new. On the trial's 178 versions of eleven programs, judged by each flaw's text: PostgreSQL 415 right matches became 1160 and 749 missed became 4; MySQL's 727 wrong ones 9, nginx's 32 one, Jenkins' 51 none; no right match of these was lost. On 137 names and 2542 versions every group of differences was read by hand. The newest MySQL 8.4 has 6 matches instead of 52, the newest nginx and Jenkins none. On all 19,365 pairs of program and version that the data names, "NVD decides" lost six right flaws (Jira, Traefik, MySQL, Cacti: NVD's fix is lower than the text's), until a row that ends in the version's own line was let through. That adds nine flaws, seven right by their text, two where the vendor's row and the text disagree. The weekly check read the real CVE List and NVD in full before the review's changes: 188 newest releases, no match that was not known. With the final code the same script gives the same tables on the data of the 137 names.
+
+**Reviewed adversarially** before the pull request: five reviewers and as many opponents, 34 findings, 32 of them corrected. What mattered most: a new Critical on an old CVE was only counted; a store from before the change told years of old flaws as news; whoever writes a CVE record could make NVD's reader take minutes (thousands of systems joined with AND, compared with each other); Jenkins before 2.242 got no advice; and the report said that one upgrade removes every flaw, although those whose sources name no version stay (they are counted beside the version now, `matches_without_version`).
+
+**The corrections reviewed** by three reviewers and as many opponents, who ran each finding on the code before and after. Eleven findings, ten held:
+
+- `sussus watch` said "no fixed release is named" for a whole program when its worst flaw named no version. The line now has the advice for the others and counts that one, as the program table does.
+- "Before 3.0.0" was read as a fix in the 3.0 line, so SABnzbd 3.0.x lost its vendor's "before 3.2.1". The end of a range that starts a whole major version is no fix in it. "Before 8.5.0" can be one (Jira, CVE-2020-14172): leaving out every end in 0 gave 28 wrong matches.
+- Metabase was told to go to an older release. With the rule above its newest version has no false match any more, and four flaws from 2026 match that did not (one of them SQL injection without a login).
+- Old flaws were still told as news in three cases: one that lost its condition ("only on Windows", Tomcat's CVE-2017-12615) when NVD was read again; what a check read when a sync ended while the checks ran; a scan that another Sussus resumed. The other way round, an advisory that OSV had changed while an older Sussus still synced was only counted. Each OSV sync now takes the day of every advisory from the index it fetches anyway. (A reader number for OSV was tried: every program would have been compared the old way until 220 MB was fetched again.)
+- A program with old and new flaws was counted as two in the newer scan's report.
+- Not corrected: a source whose own data stood still for days before the last sync. The finding is then counted, not named. To keep the age of each source's data with every scan is more than that is worth.
+
+**Not verified.** That a real Grafana security build shows "+security-01" on its page. The advice for a version line can still name a release of a later line (MySQL 8.4.5: "> 26.10").

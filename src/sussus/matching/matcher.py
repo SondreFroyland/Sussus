@@ -46,6 +46,16 @@ from sussus.matching.eol import (
     product_key,
     versioned_cpes,
 )
+from sussus.matching.rows import (
+    ends_in_line,
+    has_fix,
+    means_a_line,
+    meant,
+    of_edition,
+    own_edition,
+    standing,
+    states_both_ends,
+)
 from sussus.matching.versions import comparators, compare, in_range, is_prerelease
 from sussus.plugins.api import Component
 from sussus.vulndb.db import VulnDb
@@ -77,6 +87,7 @@ class CveMatch:
     conditional: bool  # some source lists the product only together with another component
     notes: tuple[str, ...]
     condition: Condition = ""  # as in ``Finding.condition``
+    nameless: bool = False  # no source names a version: every release is listed
 
 
 def _trust(source: str) -> tuple[int, str]:
@@ -197,19 +208,42 @@ APACHE_CNA_VENDOR = "apache_software_foundation"
 CNA_SPELLINGS: dict[tuple[str, str], tuple[tuple[str, str], ...]] = {
     ("etcd", "etcd"): (("etcd-io", "etcd"),),
 }
+# These only where NVD decides (``match_service``): the rows under them also hold ranges
+# that NVD has corrected since. Without that, MySQL's gave 386 wrong matches and 9 right ones.
+CNA_SPELLINGS_AFTER_NVD: dict[tuple[str, str], tuple[tuple[str, str], ...]] = {
+    ("grafana", "grafana"): (
+        ("grafana", "grafana_oss"),
+        ("grafana", "grafana_grafana"),
+        ("grafana_labs", "grafana_oss_and_enterprise"),
+    ),
+    ("jenkins", "jenkins"): (("jenkins_project", "jenkins"),),
+    ("oracle", "mysql_server"): (("oracle_corporation", "mysql_server"),),
+}
+GRAFANA_ENTERPRISE = (
+    ("grafana", "grafana_enterprise"),
+    ("grafana", "grafana_grafana-enterprise"),
+    ("grafana_labs", "grafana_oss_and_enterprise"),
+)
 
 
-def _spellings(vendor: str, product: str) -> tuple[tuple[str, str], ...]:
+def _spellings(cpe: Cpe, nvd_decides: bool) -> tuple[tuple[str, str], ...]:
     """Other (vendor, product) spellings whose CNA and ADP rows mean the same product."""
-    if (vendor, product) in CNA_SPELLINGS:
-        return CNA_SPELLINGS[(vendor, product)]
+    vendor, product = name = cpe.vendor.lower(), cpe.product.lower()
+    if name in CNA_SPELLINGS:
+        return CNA_SPELLINGS[name]
+    if nvd_decides and name in CNA_SPELLINGS_AFTER_NVD:
+        return CNA_SPELLINGS_AFTER_NVD[name]
     if vendor != "apache" or product.startswith("apache_"):
         return ()
     named = f"apache_{product}"
     return ((APACHE_CNA_VENDOR, product), (APACHE_CNA_VENDOR, named), (vendor, named))
 
 
-def _rows(db: VulnDb, cpe: Cpe) -> list[tuple[str, Affected]]:
+def _is_enterprise(cpe: Cpe) -> bool:
+    return _same_edition(cpe.sw_edition) == "enterprise"
+
+
+def _rows(db: VulnDb, cpe: Cpe, nvd_decides: bool) -> list[tuple[str, Affected]]:
     """Every row about the CPE's product: its own spelling, then CNA/ADP aliases.
 
     ADP rows read through an alias count only for a CVE that neither NVD nor a
@@ -219,12 +253,24 @@ def _rows(db: VulnDb, cpe: Cpe) -> list[tuple[str, Affected]]:
     vendor, product = cpe.vendor.lower(), cpe.product.lower()
     rows = db.affected_for(vendor, product)
     aliased: list[tuple[str, Affected]] = []
-    for alias in _spellings(vendor, product):
-        aliased += [(cve, row) for cve, row in db.affected_for(*alias) if row.source != "nvd"]
+    others = _spellings(cpe, nvd_decides)
+    if others is CNA_SPELLINGS_AFTER_NVD["grafana", "grafana"] and _is_enterprise(cpe):
+        for alias in GRAFANA_ENTERPRISE:
+            aliased += [(cve, row) for cve, row in db.affected_for(*alias) if row.source != "nvd"]
+    # It holds the open source too: a record about that alone is about both.
+    of_its_own = {cve for cve, _ in aliased}
+    for alias in others:
+        aliased += [
+            (cve, row)
+            for cve, row in db.affected_for(*alias)
+            if row.source != "nvd" and cve not in of_its_own
+        ]
     stated = {cve for cve, row in rows + aliased if not row.source.startswith("adp:")}
     rows += [
         (cve, row) for cve, row in aliased if not row.source.startswith("adp:") or cve not in stated
     ]
+    if nvd_decides and product == "metabase":
+        rows = of_edition(rows, plain(cpe.version))
     return list(dict.fromkeys(rows))
 
 
@@ -260,22 +306,46 @@ def _criterion_text(row: Affected) -> str:
 
 
 def match_service(
-    db: VulnDb, service: Service, rows: Mapping[str, list[tuple[str, Affected]]] | None = None
+    db: VulnDb,
+    service: Service,
+    rows: Mapping[str, list[tuple[str, Affected]]] | None = None,
+    nvd_decides: bool | None = None,
 ) -> list[CveMatch]:
     """CVEs whose listed versions include the service's detected version.
 
     A service without a detected version gets nothing: listing every CVE of a
     product would bury the report in guesses. ``rows`` (by product, see
-    ``_clean_version``) replaces the lookup in ``db``.
+    ``_clean_version``) and ``nvd_decides`` replace the lookups in ``db``.
+
+    NVD decides where it says that the version has the fix, or that another edition is meant:
+    a row of the CVE List counts then only if it says both from where and to where ("< 8.6.3"
+    is what a vendor writes who fixed five lines), or ends in the version's own line. A
+    database that an older Sussus filled cannot tell a range from 0 from one without a start,
+    so it is compared as before: without that, and without ``rows.py``.
     """
     found: dict[str, dict[str, _Listed]] = {}
     origin: dict[str, Cpe] = {}
     unclear: dict[str, set[str]] = {}
+    named: set[str] = set()  # CVEs of which some source names a version
+    left_out: dict[str, bool] = {}  # by CVE: NVD states versions, and none of its rows has this
+    of_nvd: dict[str, list[Affected]] = {}  # by CVE: its rows about this edition, under any name
+    # (CVE, source) with a row that states both ends, or ends in the version's own line
+    firm: set[tuple[str, str]] = set()
+    lines: set[tuple[str, str]] = set()  # (CVE, source) whose vendor means one line only
+    if nvd_decides is None:
+        nvd_decides = not db.outdated_sources()
     for cpe in versioned_cpes(service):
+        if nvd_decides:
+            cpe = own_edition(cpe)
         groups: dict[tuple[str, str], list[Affected]] = {}
-        known = _rows(db, cpe) if rows is None else rows[f"{cpe.vendor}:{cpe.product}"]
+        known = _rows(db, cpe, nvd_decides) if rows is None else rows[f"{cpe.vendor}:{cpe.product}"]
         for cve_id, row in known:
             groups.setdefault((cve_id, row.source), []).append(row)
+        full = _joined(cpe.version, cpe.update)
+        if nvd_decides:
+            for key, group in groups.items():
+                if key[1].startswith(("cna:", "adp:")):
+                    groups[key] = standing(group, full)
         # Sources that state versions for a CVE. Against them, a CNA or ADP that
         # names no version at all ("All", CVE-2018-17188 on CouchDB, which NVD
         # bounds at < 2.3.0) is undecidable, not "every version".
@@ -283,11 +353,17 @@ def match_service(
         for (cve_id, source), group in groups.items():
             if not all(_every_version(r) for r in group):
                 versioned.setdefault(cve_id, set()).add(source)
+        named |= versioned.keys()
         for (cve_id, source), group in groups.items():
             stated = versioned.get(cve_id, set())
             if source != "nvd" and stated and source not in stated:
                 continue
             paired = any(_row_edition(r) not in (ANY, NA) for r in group)
+            if source == "nvd" and source in stated:
+                own = [r for r in group if _edition(r, cpe, paired) is not False]
+                of_nvd.setdefault(cve_id, []).extend(own)
+                outside = all(_contains(r, cpe) is False for r in own)
+                left_out[cve_id] = left_out.get(cve_id, True) and outside
             hits = [
                 (r, edition)
                 for r in group
@@ -332,6 +408,23 @@ def match_service(
                 )
             found.setdefault(cve_id, {}).setdefault(source, best)
             origin.setdefault(cve_id, cpe)
+            if any(states_both_ends(r) or ends_in_line(r, full) for r, _ in hits):
+                firm.add((cve_id, source))
+            if any(means_a_line(r) for r, _ in hits):
+                lines.add((cve_id, source))
+
+    if nvd_decides:
+        for cve_id in [cve_id for cve_id, out in left_out.items() if out and cve_id in found]:
+            # Or NVD names other editions only: Metabase's flaws "prior to 1.54.22" are those
+            # of the paid edition, and the free one is at 0.66.
+            cpe, own = origin[cve_id], of_nvd[cve_id]
+            fixed = not own or has_fix(own, _joined(cpe.version, cpe.update))
+            for source in [s for s in found[cve_id] if s.startswith(("cna:", "adp:"))]:
+                key = (cve_id, source)
+                if key not in firm and (fixed or key in lines):
+                    del found[cve_id][source]
+            if not found[cve_id]:
+                del found[cve_id]
 
     hint = packaged_by(service)
     matches = []
@@ -357,6 +450,11 @@ def match_service(
             for s in sorted(unclear.get(cve_id, ()), key=_trust)
             if s in by_source
         ]
+        if cve_id not in named:
+            notes.append(
+                "The sources name no version, so every release is listed: it may have been"
+                " fixed long ago."
+            )
         if hint:
             notes.append(
                 f"The service looks distribution-packaged ({hint}): the fix may have been"
@@ -372,6 +470,7 @@ def match_service(
                 criteria=tuple(by_source[s].criterion for s in sources),
                 conditional=any(by_source[s].conditional for s in sources),
                 condition=_condition([by_source[s] for s in sources]),
+                nameless=cve_id not in named,
                 notes=tuple(notes),
             )
         )
@@ -480,6 +579,7 @@ def _cve_finding(
         cwe=tuple(dict.fromkeys(cwe for _, cwe in record.cwes)),
         kev=db.kev(match.cve_id) is not None,
         epss=epss[0] if epss is not None and 0 <= epss[0] <= 1 else None,
+        changed=record.modified[:10],
         confidence=Confidence.POSSIBLE,
         evidence=Evidence(summary=summary, excerpt=service.banner),
         component=product,
@@ -542,14 +642,17 @@ def _clean_version(db: VulnDb, service: Service, matches: list[CveMatch]) -> str
     Only versions the sources name are tried, each against every one of the CVEs: a
     later branch can still be affected by a CVE that is fixed in this one. A version that
     a row cannot be compared with, though the detected one could, is not clean; nor is a
-    pre-release an answer for someone who runs a release.
+    pre-release an answer for someone who runs a release. A CVE whose sources name no version
+    at all is passed over: every release is listed for it, and there would be no answer.
     """
     detected = matches[0].version
     own = parse_cpe23(matches[0].cpe)
-    # Every name of the product: a row under one that did not match now can match later.
+    # Every name of the product: a row under one that did not match now can match later. The
+    # edition stays: someone who runs a weekly Jenkins is not told of a long-term one.
+    here = {"version": own.version, "update": own.update, "sw_edition": own.sw_edition}
     names = list(
         {
-            (cpe.vendor, cpe.product): replace(cpe, version=own.version, update=own.update)
+            (cpe.vendor, cpe.product): replace(cpe, **here)
             for cpe in map(parse_cpe23, (*(match.cpe for match in matches), *service.cpe23))
             if same_product(own, cpe)
         }.values()
@@ -558,17 +661,25 @@ def _clean_version(db: VulnDb, service: Service, matches: list[CveMatch]) -> str
     listed: dict[str, dict[str, list[tuple[str, Affected]]]] = {
         match.cve_id: {f"{cpe.vendor}:{cpe.product}": [] for cpe in names} for match in matches
     }
+    nvd_decides = not db.outdated_sources()
     for cpe in names:
-        for cve, row in _rows(db, cpe):
+        for cve, row in _rows(db, cpe, nvd_decides):
             if cve in listed:
+                row = meant(row) if nvd_decides else row
                 listed[cve][f"{cpe.vendor}:{cpe.product}"].append((cve, row))
+    if nvd_decides:
+        for cve, by_name in list(listed.items()):
+            if all(_every_version(row) for rows in by_name.values() for _, row in rows):
+                del listed[cve]
     blocking = list(listed)
     compared = [
         (number, row)
         for number, cpe in enumerate(names)
         for rows in listed.values()
         for _, row in rows[f"{cpe.vendor}:{cpe.product}"]
-        if row.status == "affected" and _contains(row, cpe) is not None
+        # One half of a range that Jenkins and Atlassian split says nothing of its end.
+        if row.status == "affected" and row.end_excl != "unspecified"
+        if _contains(row, cpe) is not None
     ]
 
     def is_clean(version: str) -> bool:
@@ -578,7 +689,7 @@ def _clean_version(db: VulnDb, service: Service, matches: list[CveMatch]) -> str
         ]
         tried = service.model_copy(update={"cpe23": tuple(cpe.format() for cpe in cpes)})
         for cve in blocking:
-            if match_service(db, tried, listed[cve]):
+            if match_service(db, tried, listed[cve], nvd_decides):
                 # Most likely in the way of the next version too: tried first there.
                 blocking.remove(cve)
                 blocking.insert(0, cve)
@@ -595,6 +706,8 @@ def _clean_version(db: VulnDb, service: Service, matches: list[CveMatch]) -> str
         }
         later = []
         for version in found:
+            if own.product == "metabase" and version[:2] != detected[:2]:
+                continue  # the other edition's number for a release: 1.52.16 is before 0.55.13
             order = compare(version, detected) if version else None
             if order is not None and order >= least:
                 later.append(version)
@@ -636,7 +749,9 @@ def _match_findings(
             name=named or plain(cpe.product), version=matches[0].version, clean_version=clean
         )
         for match in matches:
-            finding = _cve_finding(db, host, service, match, now, product, matched, seen)
+            # Every release is listed for this one, the clean version too.
+            own = matched.model_copy(update={"clean_version": ""}) if match.nameless else matched
+            finding = _cve_finding(db, host, service, match, now, product, own, seen)
             if finding is not None:
                 findings.append(finding)
     return findings
@@ -757,7 +872,9 @@ def unknown_versions(
 
 
 def exploit_data(db: VulnDb, findings: list[Finding]) -> list[Finding]:
-    """Findings that name CVEs, with CISA KEV and EPSS from the local database.
+    """Findings that name CVEs, with CISA KEV and EPSS from the local database. A match on
+    what a check read also gets the day its CVE was last changed: the check compared it while
+    the scan ran, and a sync can have ended since that read the sources anew.
 
     A check that tests a flaw directly (``smb-ms17-010``) names its CVEs but
     cannot know whether they are exploited in the wild; without this its
@@ -776,6 +893,10 @@ def exploit_data(db: VulnDb, findings: list[Finding]) -> list[Finding]:
         epss = finding.epss
         if scores and (epss is None or max(scores) > epss):
             epss = max(scores)
-        if kev != finding.kev or epss != finding.epss:
-            changed.append(finding.model_copy(update={"kev": kev, "epss": epss}))
+        day = finding.changed
+        if finding.plugin_id == PLUGIN_ID and (record := db.cve(finding.cve[0])):
+            day = record.modified[:10]
+        if (kev, epss, day) != (finding.kev, finding.epss, finding.changed):
+            update = {"kev": kev, "epss": epss, "changed": day}
+            changed.append(finding.model_copy(update=update))
     return changed

@@ -26,10 +26,16 @@ from sussus.vulndb.models import (
     WindowsFix,
 )
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 # Schema 1 lacks the distro tables, schema 2 the advisory CVE table, schema 3 the
-# Windows updates; opening read-write adds them.
-_UPGRADABLE = frozenset({1, 2, 3})
+# Windows updates, schema 4 ``affected.platforms``; opening read-write adds them.
+_UPGRADABLE = frozenset({1, 2, 3, 4})
+# How these sources' records are read. Raise a number when that changes: the source is then
+# read again in full at the next sync, also when it has published nothing new. Its cursor
+# says which reader its rows come from (READER_KEY). A new schema version does not do this:
+# any sync raises that one, also when these sources fail.
+READERS: dict[str, str] = {"nvd": "1", "cvelist": "1"}
+READER_KEY = "reader"
 # ``distro_fix.cve_id`` of a row whose CVE ids are in ``distro_advisory_cve``
 # (schema 3; SUSE, docs/ssh-suse.md section 6): one row per binary and advisory
 # instead of one per CVE.
@@ -93,7 +99,8 @@ CREATE TABLE IF NOT EXISTS affected (
     version_type TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'affected',
     conditional INTEGER NOT NULL DEFAULT 0,
-    raw_product TEXT NOT NULL DEFAULT ''
+    raw_product TEXT NOT NULL DEFAULT '',
+    platforms TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS affected_by_product ON affected (product, vendor);
 CREATE INDEX IF NOT EXISTS affected_by_cve ON affected (cve_id, source);
@@ -225,7 +232,15 @@ class VulnDb:
                 "SELECT value FROM meta WHERE key='schema_version'"
             ).fetchone()
             if stored is not None and stored[0].isdecimal() and int(stored[0]) in _UPGRADABLE:
-                self._db.execute(  # the script above has just created the new tables
+                # The script above has just created the new tables, but it leaves a table
+                # that exists as it is. The INSERT has begun a transaction and holds the
+                # write lock: the column and the version are stored together, and only once.
+                columns = {r[1] for r in self._db.execute("PRAGMA table_info(affected)")}
+                if "platforms" not in columns:
+                    self._db.execute(
+                        "ALTER TABLE affected ADD COLUMN platforms TEXT NOT NULL DEFAULT ''"
+                    )
+                self._db.execute(
                     "UPDATE meta SET value = ? WHERE key='schema_version'", (str(SCHEMA_VERSION),)
                 )
             self._db.commit()
@@ -237,10 +252,11 @@ class VulnDb:
             raise ValueError(f"{path}: unsupported vulnerability database schema")
         # A schema-1 file opened read-only has no distribution data yet, a schema-2
         # file no advisory CVE table (and so no '*' rows), a schema-3 file no Windows
-        # updates.
+        # updates, a schema-4 file no systems beside the affected products.
         self.has_distro = number >= 2
         self.has_advisory_cves = number >= 3
         self.has_windows = number >= 4
+        self._platforms = "platforms" if number >= 5 else "''"
 
     def close(self) -> None:
         self._db.close()
@@ -278,6 +294,23 @@ class VulnDb:
         ).fetchall()
         return [SyncState(r[0], r[1], json.loads(r[2]), r[3], r[4]) for r in rows]
 
+    def outdated_sources(self) -> tuple[str, ...]:
+        """The sources whose rows were read by another reader than READERS names.
+
+        A source that was never synced has no rows, and is not one of them.
+        """
+        read = self.readers()
+        return tuple(s for s, reader in READERS.items() if read.get(s, reader) != reader)
+
+    def readers(self) -> dict[str, str]:
+        """By which reader (READERS) the rows of each source were read; "" by one from before
+        there were numbers. Only the sources that were synced once."""
+        return {
+            state.source: state.cursor.get(READER_KEY, "")
+            for state in self.all_sync_states()
+            if state.source in READERS and state.last_success
+        }
+
     def set_sync_state(
         self, source: str, *, cursor: dict[str, str], records: int, detail: str = ""
     ) -> None:
@@ -294,7 +327,8 @@ class VulnDb:
 
         Rows owned by the other family are left alone, so both views coexist.
         The CVE List owns identity and text; NVD only fills them when the CVE
-        is not known yet, and always sets ``nvd_status``.
+        is not known yet, and always sets ``nvd_status``. ``modified`` is the newest
+        that any of them has given.
         """
         owned = _FAMILY_WHERE[family]
         count = 0
@@ -319,7 +353,7 @@ class VulnDb:
                     "INSERT INTO cve (cve_id, state, published, modified, title, description, "
                     "assigner, tags) VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
                     "ON CONFLICT (cve_id) DO UPDATE SET state=excluded.state, "
-                    "published=excluded.published, modified=excluded.modified, "
+                    "published=excluded.published, modified=max(modified, excluded.modified), "
                     "title=excluded.title, description=excluded.description, "
                     "assigner=excluded.assigner, tags=excluded.tags",
                     (cve_id, *text),
@@ -327,15 +361,17 @@ class VulnDb:
             elif family == "osv":
                 # Text only when no other source has described the CVE yet.
                 self._db.execute(
-                    "INSERT OR IGNORE INTO cve (cve_id, state, published, modified, title, "
-                    "description, assigner, tags) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO cve (cve_id, state, published, modified, title, "
+                    "description, assigner, tags) VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+                    "ON CONFLICT (cve_id) DO UPDATE SET modified=max(modified, excluded.modified)",
                     (cve_id, *text),
                 )
             else:
                 self._db.execute(
                     "INSERT INTO cve (cve_id, state, published, modified, title, description, "
                     "assigner, tags, nvd_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
-                    "ON CONFLICT (cve_id) DO UPDATE SET nvd_status=excluded.nvd_status",
+                    "ON CONFLICT (cve_id) DO UPDATE SET nvd_status=excluded.nvd_status, "
+                    "modified=max(modified, excluded.modified)",
                     (cve_id, *text, record.nvd_status),
                 )
             self._db.executemany(
@@ -354,7 +390,7 @@ class VulnDb:
                 [(cve_id, source, url) for source, url in record.references],
             )
             self._db.executemany(
-                "INSERT INTO affected VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO affected VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 [
                     (
                         cve_id,
@@ -371,6 +407,7 @@ class VulnDb:
                         a.status,
                         int(a.conditional),
                         a.raw_product,
+                        a.platforms,
                     )
                     for a in record.affected
                 ],
@@ -385,6 +422,21 @@ class VulnDb:
     def delete_source_prefix(self, prefix: str) -> None:
         for table in _ROW_TABLES:
             self._db.execute(f"DELETE FROM {table} WHERE source LIKE ? || '%'", (prefix,))  # noqa: S608
+
+    def last_changed(self, days: Iterable[tuple[str, str]]) -> None:
+        """``modified`` of the CVEs that these sources have rows of, from the day on which each
+        source changed its record: (day, source). Also of rows that are not read again now."""
+        self._db.execute("CREATE TEMP TABLE changed (source TEXT PRIMARY KEY, day TEXT NOT NULL)")
+        self._db.executemany(
+            "INSERT OR IGNORE INTO changed (day, source) VALUES (?, ?)",  # the newest comes first
+            days,
+        )
+        self._db.execute(
+            "UPDATE cve SET modified = max(cve.modified, own.day) FROM ("
+            "SELECT cve_id, max(day) AS day FROM affected JOIN changed USING (source) "
+            "GROUP BY cve_id) AS own WHERE own.cve_id = cve.cve_id"
+        )
+        self._db.execute("DROP TABLE changed")
 
     def count_source_prefix(self, prefix: str) -> int:
         """Distinct sources with rows, e.g. the number of stored OSV advisories."""
@@ -604,12 +656,14 @@ class VulnDb:
     def affected_for(self, vendor: str, product: str) -> list[tuple[str, Affected]]:
         """Every applicability statement for a product, as (cve_id, Affected).
 
-        Rows with an empty vendor (free-text CNA names) match any vendor.
+        Rows with an empty vendor (free-text CNA names) match any vendor. They come in the
+        order of the record: some vendors write one range as two rows after each other.
         """
         rows = self._db.execute(
-            "SELECT cve_id, source, vendor, product, cpe, version, start_incl, start_excl, "
-            "end_incl, end_excl, version_type, status, conditional, raw_product "
-            "FROM affected WHERE product = ? AND (vendor = ? OR vendor = '')",
+            "SELECT cve_id, source, vendor, product, cpe, version, start_incl, start_excl, "  # noqa: S608
+            "end_incl, end_excl, version_type, status, conditional, raw_product, "
+            f"{self._platforms} "
+            "FROM affected WHERE product = ? AND (vendor = ? OR vendor = '') ORDER BY rowid",
             (product, vendor),
         ).fetchall()
         return [
@@ -629,6 +683,7 @@ class VulnDb:
                     status=r[11],
                     conditional=bool(r[12]),
                     raw_product=r[13],
+                    platforms=r[14],
                 ),
             )
             for r in rows
@@ -637,9 +692,10 @@ class VulnDb:
     def affected_for_cve(self, cve_id: str) -> list[Affected]:
         """Every applicability statement of one CVE, from every source."""
         rows = self._db.execute(
-            "SELECT source, vendor, product, cpe, version, start_incl, start_excl, "
-            "end_incl, end_excl, version_type, status, conditional, raw_product "
-            "FROM affected WHERE cve_id = ?",
+            "SELECT source, vendor, product, cpe, version, start_incl, start_excl, "  # noqa: S608
+            "end_incl, end_excl, version_type, status, conditional, raw_product, "
+            f"{self._platforms} "
+            "FROM affected WHERE cve_id = ? ORDER BY rowid",
             (cve_id,),
         ).fetchall()
         return [
@@ -657,6 +713,7 @@ class VulnDb:
                 status=r[10],
                 conditional=bool(r[11]),
                 raw_product=r[12],
+                platforms=r[13],
             )
             for r in rows
         ]

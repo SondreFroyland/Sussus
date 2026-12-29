@@ -192,6 +192,10 @@ class OsvSource:
         newest, changes = _newest(index.body)
         if not changes:
             raise SourceError("the change index lists no GHSA advisories")
+        with db.transaction():
+            # Of what is stored already: an older Sussus did not keep the day of a change, and
+            # only what is newer than the cursor is fetched again.
+            db.last_changed((ts, f"osv:{ghsa}") for ts, ghsa in changes)
         cursor = db.sync_state(self.name).cursor.get("modified", "")
         if cursor:
             since = _ts(cursor)

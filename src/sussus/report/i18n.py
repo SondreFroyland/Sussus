@@ -286,6 +286,12 @@ _EN: dict[str, str] = {
         "Out of date when the scan ran: {sources}. Recently published vulnerabilities may be "
         "missing."
     ),
+    "vulndb_outdated": (
+        "Read by an older version of Sussus when the scan ran: {sources}. Servers such as "
+        "PostgreSQL, MySQL and nginx were therefore compared in the old way: known vulnerabilities "
+        "can be missing, and some of those listed do not apply. The next “sussus db sync” reads "
+        "the sources again in full, once; a scan after that compares in the new way."
+    ),
     "vulndb_none": (
         "No vulnerability database was used for this scan. Known vulnerabilities in software "
         "versions (CVE) and software without vendor support were not assessed."
@@ -364,7 +370,7 @@ _EN: dict[str, str] = {
     "since_openssh": "No update since October 2024",
     "since_windows_updates": "Windows updates",
     "since_dotnet_updates": ".NET Framework updates",
-    "since_reads_more": "read by a newer Sussus from the same data",
+    "since_reads_more": "known before: a newer Sussus reads more",
     "since_accepted": "accepted risk: {reason}",
     "since_newer": (
         "A newer scan has read {n} of the hosts: what became known after that about what it "
@@ -523,10 +529,12 @@ _EN: dict[str, str] = {
         "that the scan left it out. For a program that told its version, the table counts the "
         "known vulnerabilities that are listed for that version. A dash means that nothing was "
         "looked up: the version was not read, the program has no entry in the vulnerability data, "
-        "or the scan had no such data. One upgrade answers all of them. The "
-        "version in the table is the lowest that none of them is listed for: a newer release "
-        "can have vulnerabilities of its own, so install the newest one that is still "
-        "supported. A distribution may have fixed some of them without changing the version."
+        "or the scan had no such data. One upgrade answers all of them, except those whose "
+        "sources name no version: they are listed for every release, and may have been fixed "
+        "long ago. The version in the table is the lowest that none of the others is listed "
+        "for: a newer release can have vulnerabilities of its own, so install the newest one "
+        "that is still supported. A distribution may have fixed some of them without changing "
+        "the version."
     ),
     "prog_by_address": "by address",
     "prog_col_access": "Access",
@@ -543,6 +551,7 @@ _EN: dict[str, str] = {
     "prog_col_highest": "Highest rating",
     "prog_col_clean": "Lowest version without them",
     "prog_after": "later than {version}",
+    "prog_no_version": "{version}, but {n} name no version",
     "prog_at_least": "at least {n}",
     "prog_suppressed": "{n} suppressed",
     "prog_no_clean": "none is named",
@@ -853,6 +862,13 @@ _EN: dict[str, str] = {
     "reason_site_not_asked": "The web service was not asked by that name in the new scan",
     "reason_program_not_seen": "The start page no longer shows the program",
     "reason_weak_at_new_name": "Seen before, but not at this name",
+    "reason_compared_anew": (
+        "The version is the same as before; Sussus compares in a new way, or the vulnerability "
+        "data has changed"
+    ),
+    "reason_data_changed": (
+        "The version is the same as before; the vulnerability data no longer lists it"
+    ),
     "reason_web_target_not_scanned": "The web application was not crawled in the new scan",
     "reason_page_not_crawled": "The page was not crawled again in the new scan",
     "reason_parameter_not_probed": "The parameter was not probed again in the new scan",
@@ -1202,6 +1218,13 @@ _NB: dict[str, str] = {
     "vulndb_stale": (
         "Utdatert da skanningen ble kjørt: {sources}. Nylig publiserte sårbarheter kan mangle."
     ),
+    "vulndb_outdated": (
+        "Lest av en eldre versjon av Sussus da skanningen ble kjørt: {sources}. Servere som "
+        "PostgreSQL, MySQL og nginx ble derfor sammenlignet på den gamle måten: kjente "
+        "sårbarheter kan mangle, og noen av dem som er listet, gjelder ikke. Neste «sussus db "
+        "sync» leser kildene på nytt i sin helhet, én gang; en skanning etter det sammenligner "
+        "på den nye måten."
+    ),
     "vulndb_none": (
         "Det ble ikke brukt noen sårbarhetsdatabase i denne skanningen. Kjente sårbarheter i "
         "programvareversjoner (CVE) og programvare uten støtte fra leverandøren ble ikke vurdert."
@@ -1278,7 +1301,7 @@ _NB: dict[str, str] = {
     "since_openssh": "Ingen oppdatering siden oktober 2024",
     "since_windows_updates": "Windows-oppdateringer",
     "since_dotnet_updates": "Oppdateringer til .NET Framework",
-    "since_reads_more": "lest av en nyere Sussus ut fra de samme dataene",
+    "since_reads_more": "kjent fra før: en nyere Sussus leser mer",
     "since_accepted": "godkjent risiko: {reason}",
     "since_newer": (
         "En nyere skanning har lest {n} av vertene: det som er blitt kjent etter den om det den "
@@ -1443,8 +1466,9 @@ _NB: dict[str, str] = {
         "at skanningen utelot den. For et program som oppga versjonen sin, teller tabellen de "
         "kjente sårbarhetene som gjelder den versjonen. En strek betyr at ingenting ble slått opp: "
         "versjonen ble ikke lest, programmet står ikke i sårbarhetsdataene, eller skanningen "
-        "hadde ingen slike data. Én oppgradering svarer på alle sammen. "
-        "Versjonen i tabellen er den laveste som ingen av dem gjelder: en nyere utgave kan ha "
+        "hadde ingen slike data. Én oppgradering svarer på alle sammen, unntatt dem der kildene "
+        "ikke oppgir noen versjon: de står på hver utgave, og kan være rettet for lenge siden. "
+        "Versjonen i tabellen er den laveste som ingen av de andre gjelder: en nyere utgave kan ha "
         "egne sårbarheter, så installer den nyeste som fortsatt får oppdateringer. En "
         "distribusjon kan ha rettet noen av dem uten å endre versjonen."
     ),
@@ -1463,6 +1487,7 @@ _NB: dict[str, str] = {
     "prog_col_highest": "Høyeste alvorlighetsgrad",
     "prog_col_clean": "Laveste versjon uten dem",
     "prog_after": "nyere enn {version}",
+    "prog_no_version": "{version}, men {n} oppgir ingen versjon",
     "prog_at_least": "minst {n}",
     "prog_suppressed": "{n} undertrykt",
     "prog_no_clean": "ingen er oppgitt",
@@ -1778,6 +1803,13 @@ _NB: dict[str, str] = {
     "reason_site_not_asked": "Webtjenesten ble ikke spurt med det navnet i den nye skanningen",
     "reason_program_not_seen": "Startsiden viser ikke lenger programmet",
     "reason_weak_at_new_name": "Sett før, men ikke med dette navnet",
+    "reason_compared_anew": (
+        "Versjonen er den samme som før; Sussus sammenligner på en ny måte, eller "
+        "sårbarhetsdataene er endret"
+    ),
+    "reason_data_changed": (
+        "Versjonen er den samme som før; sårbarhetsdataene fører den ikke opp lenger"
+    ),
     "reason_web_target_not_scanned": "Webapplikasjonen ble ikke crawlet i den nye skanningen",
     "reason_page_not_crawled": "Siden ble ikke crawlet på nytt i den nye skanningen",
     "reason_parameter_not_probed": "Parameteren ble ikke testet på nytt i den nye skanningen",

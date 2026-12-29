@@ -16,10 +16,11 @@ from typing import Final, NamedTuple
 
 from sussus.recognition.library import Answer, Page
 
-# Digits and dots, and a pre-release tag that ``matching.versions`` can order. What
-# follows ("-62960", "+security-01", "-fa660d0cd") is a build and is left out.
+# Digits and dots, and what ``matching.versions`` can order after them: a pre-release tag,
+# or "+security-01", Grafana's build with the fixes. What else follows ("-62960",
+# "-fa660d0cd") is a build and is left out.
 # "[0-9]", because "\d" also takes the digits of other scripts.
-_TAG: Final = r"(?:-(?:alpha|beta|rc)[.-]?[0-9]{0,3})?"
+_TAG: Final = r"(?:-(?:alpha|beta|rc)[.-]?[0-9]{0,3}|\+security-[0-9]{1,3})?"
 NUMBER: Final = r"v?([0-9]{1,6}(?:\.[0-9]{1,6}){1,4}" + _TAG + r")(?![\w.])"
 _SANE: Final = re.compile(r"[0-9]{1,6}(?:\.[0-9]{1,6}){1,4}" + _TAG)
 

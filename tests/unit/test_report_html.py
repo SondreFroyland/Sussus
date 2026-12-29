@@ -450,6 +450,7 @@ def test_english_report_and_section_order(tmp_path: Path) -> None:
     assert order == sorted(order)
     assert "Known vulnerability (version match)" in document
     assert "Out of date when the scan ran: nvd (never synced)." in document
+    assert "older version of Sussus" not in document
     assert "The scan of this host is incomplete." in document
     # Unrated is listed right after High in the counts.
     tiles = re.findall(r'<div class="tile sev-(\w+)">', document)
@@ -478,8 +479,9 @@ def test_changes_section_only_when_a_diff_is_given(tmp_path: Path, lang: Lang) -
         old=scan,
         new=scan,
         entries=[
-            DiffEntry(Change.NEW, new),
+            DiffEntry(Change.NEW, new, reason="compared_anew"),
             DiffEntry(Change.CLOSED, closed, reason="port_closed"),
+            DiffEntry(Change.CLOSED, closed, reason="data_changed"),
             DiffEntry(
                 Change.NOT_RETESTED, untested, reason="check_not_run", detail="not_run: needs Nmap"
             ),
@@ -498,10 +500,14 @@ def test_changes_section_only_when_a_diff_is_given(tmp_path: Path, lang: Lang) -
     section = with_diff.split('id="changes"', 1)[1].split('id="appendix"', 1)[0]
     if lang == "nb":
         assert "Porten er ikke lenger åpen" in section
+        assert "Sussus sammenligner på en ny måte" in section
+        assert "sårbarhetsdataene fører den ikke opp lenger" in section
         assert "Ikke testet på nytt" in section
         assert "tidligere Høy" in section
     else:
         assert "The port is no longer open" in section
+        assert "Sussus compares in a new way" in section
+        assert "the vulnerability data no longer lists it" in section
         assert "Not re-tested" in section
         assert "previously High" in section
     assert "some_new_code" in section  # an unknown reason code is shown as it is
@@ -519,6 +525,21 @@ def test_empty_pre_schema_2_scan_renders(tmp_path: Path, lang: Lang) -> None:
     not_recorded = "ikke registrert" if lang == "nb" else "not recorded"
     assert not_recorded in document
     assert 'id="findings"' in document
+
+
+@pytest.mark.parametrize(
+    ("lang", "says"),
+    [
+        ("nb", "Lest av en eldre versjon av Sussus da skanningen ble kjørt: nvd, cvelist."),
+        ("en", "Read by an older version of Sussus when the scan ran: nvd, cvelist."),
+    ],
+)
+def test_sources_that_an_older_sussus_read(tmp_path: Path, lang: Lang, says: str) -> None:
+    store, scan_id = _store(tmp_path, findings=[])
+    store.update_scan_info(scan_id, vulndb_outdated=["nvd", "cvelist"])
+    document = render_html(build_report(store, scan_id, lang=lang, plugins={}, now=NOW))
+    store.close()
+    assert says in document and "nvd (never synced)" in document  # beside what is out of date
 
 
 @pytest.mark.parametrize("lang", LANGUAGES)

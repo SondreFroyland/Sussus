@@ -153,6 +153,7 @@ def test_json_has_the_programs_and_every_finding(tmp_path: Path) -> None:
         "epss_at_least_0_1": 1,
         "highest_severity": "critical",
         "clean_version": "2026.2.3",
+        "matches_without_version": 0,
         # The scan did not say which web programs it saw.
         "access": None,
         "access_suppressed": False,
@@ -186,6 +187,28 @@ def test_two_versions_on_one_port_are_two(tmp_path: Path) -> None:
     # A vulnerability of both is one finding, stored for one of them.
     assert all(p["matches_at_least"] for p in data["programs"])
     assert "at least 2" in render_html(build_report(store, scan, lang="en", plugins={}, now=NOW))
+
+
+def test_what_an_upgrade_does_not_remove_is_counted(tmp_path: Path) -> None:
+    """A flaw whose sources name no version is listed for the version in the table as well."""
+    nameless = Matched(name="TeamCity", version="2022.10.2")
+    findings = [match(0, matched=nameless, severity=Severity.CRITICAL), match(1), match(2)]
+    store, scan = _store(tmp_path, *findings)
+    report = build_report(store, scan, lang="en", plugins={}, now=NOW)
+    (row,) = report_to_dict(report)["programs"]
+    assert (row["matches"], row["clean_version"], row["matches_without_version"]) == (
+        3,
+        "2026.2.3",
+        1,
+    )
+    assert "2026.2.3, but 1 name no version" in render_html(report)
+
+    (tmp_path / "alone").mkdir()
+    store, scan = _store(tmp_path / "alone", findings[0])
+    report = build_report(store, scan, lang="en", plugins={}, now=NOW)
+    (row,) = report_to_dict(report)["programs"]
+    assert (row["clean_version"], row["matches_without_version"]) == (None, 0)
+    assert "none is named" in render_html(report)
 
 
 def test_matches_of_an_older_scan_keep_their_articles(tmp_path: Path) -> None:
@@ -276,6 +299,7 @@ def test_every_recognised_program_is_in_the_report(tmp_path: Path) -> None:
         "epss_at_least_0_1": None,
         "highest_severity": None,
         "clean_version": None,
+        "matches_without_version": 0,
         "top_finding_ids": [],
         "access": "not_checked",
         "access_suppressed": False,

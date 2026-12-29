@@ -44,6 +44,8 @@ class Urgency:
     kept: Set[str] = frozenset()  # findings of which it is known what was told
     # By finding id: the host's names where a finding is new that was told at others.
     new_at: Mapping[str, str] = field(default_factory=dict)
+    # Finding ids: new only because Sussus itself compares in a new way.
+    compared_anew: Set[str] = frozenset()
 
     def worse(self, what: str) -> dict[str, Step]:
         """The vulnerabilities that nobody told about, or only at a lower step."""
@@ -76,6 +78,10 @@ class Notice:
     previous_at: str | None = None  # when that run started
     status: str = ""
     new_findings: list[dict[str, Any]] = field(default_factory=list)
+    # New ones that are there because Sussus itself compares in a new way: a number, because
+    # nothing on the hosts has changed. The report lists them. Those that are exploited are
+    # among ``new_findings``.
+    compared_anew: int = 0
     # Known findings that are more urgent than they were: a vulnerability that is exploited
     # now, or a package that got another one (docs/new-cves.md section 5).
     worse_findings: list[dict[str, Any]] = field(default_factory=list)
@@ -92,6 +98,7 @@ class Notice:
     def worth_telling(self) -> bool:
         return bool(
             self.new_findings
+            or self.compared_anew
             or self.worse_findings
             or self.after_scan
             or self.new_services
@@ -112,6 +119,11 @@ class Notice:
             counts = self.counts()
             by = ", ".join(f"{counts[s.value]} {s.value}" for s in Severity if counts.get(s.value))
             parts.append(f"{len(self.new_findings)} new finding(s) ({by})")
+        if self.compared_anew:
+            parts.append(
+                f"{self.compared_anew} finding(s) from a new way of comparing: the versions are "
+                "the same as before"
+            )
         if self.worse_findings:
             parts.append(f"{len(self.worse_findings)} known finding(s) more urgent")
         if self.after_scan:
@@ -136,6 +148,7 @@ class Notice:
             "status": self.status,
             "headline": self.headline(),
             "new_findings": self.new_findings[:MAX_LISTED],
+            "compared_anew": self.compared_anew,
             "worse_findings": self.worse_findings[:MAX_LISTED],
             "after_scan": self.after_scan[:MAX_LISTED],
             "new_hosts": self.new_hosts[:MAX_LISTED],
@@ -186,7 +199,13 @@ def changes(
             told = what in urgency.compared and not worse
             urgent = Step.EXPLOITED in worse.values() or at_least(finding.severity, floor)
             if urgent and not told:
-                notice.new_findings.append(row)
+                # One that was told since and is more urgent now has its name: here is the
+                # only place that says so.
+                anew = finding.id in urgency.compared_anew and what not in urgency.compared
+                if anew and not finding.kev:
+                    notice.compared_anew += 1
+                else:
+                    notice.new_findings.append(row)
         elif worse and what in urgency.kept:
             exploited = [cve for cve, step in worse.items() if step is Step.EXPLOITED]
             if exploited or at_least(finding.severity, floor):

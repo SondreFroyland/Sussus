@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterator
 from contextlib import closing
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -38,7 +39,7 @@ from sussus.ssh.parse import Package
 from sussus.store import db as store_module
 from sussus.store.db import EngagementStore, TriageRecord
 from sussus.vulndb import db as vulndb_module
-from sussus.vulndb.db import VulnDb
+from sussus.vulndb.db import READERS, VulnDb
 from sussus.vulndb.models import (
     Affected,
     CveRecord,
@@ -98,8 +99,13 @@ class World:
 
     def synced(self, source: str = "nvd") -> None:
         """The data of now, as ``sussus db sync`` marks it."""
+        cursor = {"reader": READERS[source]} if source in READERS else {}
         with self.db.transaction():
-            self.db.set_sync_state(source, cursor={}, records=1)
+            self.db.set_sync_state(source, cursor=cursor, records=1)
+
+    def read_by_an_older_sussus(self, source: str = "nvd") -> None:
+        with self.db.transaction():
+            self.db._db.execute("UPDATE source_sync SET cursor = '{}' WHERE source = ?", (source,))
 
     def cve(
         self,
@@ -107,11 +113,13 @@ class World:
         *affected: Affected,
         score: float | None = None,
         published: str = "",
+        changed: str = "",
     ) -> None:
         metrics = () if score is None else (Metric("nvd", "3.1", V31, score),)
         record = CveRecord(
             cve,
             published=published,
+            modified=changed,
             description="Something is wrong.",
             metrics=metrics,
             affected=affected,
@@ -1657,6 +1665,95 @@ def test_what_was_told_as_exploited_is_not_told_again(
         assert noticed(world, scans[-2], scans[-1]) == ([], [])
 
 
+OLD_FLAW = "2020-05-01T00:00:00"  # last changed long before the first scan
+NIGHTLY: Any = {"info": {"schedule": "nightly"}}
+
+
+@pytest.fixture
+def newer_sussus(world: World, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Between two scans: Sussus compares in a new way, and names old flaws it did not."""
+    monkeypatch.setattr(scan_service, "fingerprint", lambda: "one")
+
+    def change(*flaws: tuple[str, float]) -> None:
+        monkeypatch.setattr(scan_service, "fingerprint", lambda: "two")
+        for flaw, score in flaws:
+            world.cve(flaw, BEFORE_954, score=score, changed=OLD_FLAW)
+
+    return change
+
+
+def ids_of(world: World, scan: str) -> dict[str, str]:
+    return {f.cve[0]: f.id for f in world.store().findings(scan) if f.cve}
+
+
+@pytest.mark.parametrize("poor_night", [False, True])
+def test_what_only_a_new_comparison_finds_is_told_as_a_number(
+    world: World, newer_sussus: Any, poor_night: bool
+) -> None:
+    """Also after a night without a database, which had no version matches to compare with."""
+    scans = [grafana_scan(world, 0, **NIGHTLY)]
+    if poor_night:
+        scans.append(grafana_scan(world, 1, with_data=False, **NIGHTLY))
+    world.now = day(1.5)
+    newer_sussus(("CVE-2020-1001", 9.8), ("CVE-2020-1002", 7.5), ("CVE-2020-1003", 5.0))
+    newer_sussus(("CVE-2020-1004", 5.0))
+    world.exploited("CVE-2020-1004")
+    # NVD named the product long after the flaw was published.
+    before = {"published": OLD_FLAW, "changed": day(0.5).isoformat()}
+    world.cve("CVE-2026-1005", BEFORE_954, score=9.8, **before)
+    scans.append(grafana_scan(world, 2, **NIGHTLY))
+    ids = ids_of(world, scans[-1])
+    item = notice_of(world, scans[-2], scans[-1])
+    # Exploited, or changed later: news like any other. Medium is below the floor.
+    assert {f["id"] for f in item.new_findings} == {ids["CVE-2020-1004"], ids["CVE-2026-1005"]}
+    assert item.compared_anew == item.record()["compared_anew"] == 2
+    says = "2 finding(s) from a new way of comparing: the versions are the same as before"
+    assert item.headline() == f"2 new finding(s) (1 critical, 1 medium); {says}"
+    # Told: neither the next run nor ``sussus watch`` says it again.
+    scans.append(grafana_scan(world, 3, **NIGHTLY))
+    item = notice_of(world, scans[-2], scans[-1])
+    assert not item.worth_telling and item.headline() == "no changes"
+    assert news(world.look(3.5)) == []
+    # And not lost: the day one of them is exploited it is told by its name.
+    world.exploited("CVE-2020-1001")
+    scans.append(grafana_scan(world, 4, **NIGHTLY))
+    assert noticed(world, scans[-2], scans[-1]) == ([], [(["CVE-2020-1001"], True)])
+
+
+def test_only_the_number_is_worth_a_notice_too(world: World, newer_sussus: Any) -> None:
+    first = grafana_scan(world, **NIGHTLY)
+    newer_sussus(("CVE-2020-1001", 9.8), ("CVE-2020-1002", 9.8))
+    second = grafana_scan(world, 1, **NIGHTLY)
+    world.triage(ids_of(world, second)["CVE-2020-1002"], "accepted_risk")
+    item = notice_of(world, first, second)
+    assert (item.kind, item.new_findings, item.compared_anew) == ("changes", [], 1)
+
+
+def test_what_watch_told_is_not_in_the_number(world: World, newer_sussus: Any) -> None:
+    first = grafana_scan(world, **NIGHTLY)
+    newer_sussus(("CVE-2020-1001", 9.8))
+    assert len(world.look(0.5).news) == 1
+    newer_sussus(("CVE-2020-1002", 9.8))
+    item = notice_of(world, first, grafana_scan(world, 1, **NIGHTLY))
+    assert (item.new_findings, item.compared_anew) == ([], 1)
+
+
+def test_sources_that_were_read_again_are_a_new_way_of_comparing(
+    world: World, newer_sussus: Any
+) -> None:
+    """Sussus was updated before the first of these scans, and ``sussus db sync`` ran after
+    it: the code is the same in both."""
+    newer_sussus()
+    world.read_by_an_older_sussus()
+    first = grafana_scan(world, **NIGHTLY)
+    assert world.store().scan_info(first)["vulndb_outdated"] == ["nvd"]
+    newer_sussus(("CVE-2020-1001", 9.8))
+    second = grafana_scan(world, 1, **NIGHTLY)
+    assert world.store().scan_info(second)["vulndb_outdated"] == []
+    item = notice_of(world, first, second)
+    assert (item.new_findings, item.compared_anew) == ([], 1)
+
+
 # A program at port 80 of the host, by address and by its name.
 SITE = "www.test"
 
@@ -1949,6 +2046,29 @@ def test_a_schedule_is_silent_where_the_package_list_decides(world: World) -> No
 
 
 # -- in words --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("nameless", [1, 2])
+def test_the_advice_is_that_of_the_flaws_that_have_one(world: World, nameless: int) -> None:
+    """The one that is exploited names no version: nobody says which release is without it."""
+    grafana_scan(world)
+    for number in range(1, 5):
+        anything = replace(BEFORE_954, end_excl="")
+        row = anything if number <= nameless else BEFORE_954
+        world.cve(f"CVE-2026-100{number}", row, score=9.8)
+    world.exploited("CVE-2026-1001")
+    result = world.look(1)
+    advice = f"update to 9.5.4 or later, but {nameless} name no version"
+    assert advice in render(result)
+    (line,) = to_dict(result)["programs"]
+    assert line["fix"] == advice
+
+
+def test_no_advice_when_no_flaw_of_the_program_names_a_version(world: World) -> None:
+    grafana_scan(world)
+    world.cve("CVE-2026-1001", replace(BEFORE_954, end_excl=""), score=9.8)
+    text = render(world.look(1))
+    assert "no fixed release is named" in text and "name no version" not in text
 
 
 def test_programs_are_counted_and_not_lines(world: World) -> None:
@@ -2436,3 +2556,276 @@ def test_the_line_says_which_of_the_two_is_new(world: World) -> None:
         "CVE-2026-1002 (new); CVE-2026-1001",
         "CVE-2026-1001; CVE-2026-1002",
     ]
+
+
+def of_yesterday(world: World, older: bool, watched: bool, when: float = 0) -> str:
+    """A scan and a comparison with sources that an older Sussus had read. ``older``: it made
+    them too, and kept nothing of how the sources were read."""
+    world.read_by_an_older_sussus()
+    scan = grafana_scan(world, when)
+    if watched:
+        assert news(world.look(when + 0.5)) == []
+    if older:
+        kept = world.store()
+        kept._db.execute("UPDATE scan_info SET data = json_remove(data, '$.vulndb_readers')")
+        kept._db.execute("UPDATE watch_runs SET data = json_remove(data, '$.readers')")
+        kept._db.commit()
+        kept.close()
+    return scan
+
+
+def why(result: Comparison) -> dict[str, str]:
+    return {cve: reason for cve, _, reason, _ in news(result)}
+
+
+@pytest.mark.parametrize("older", [True, False])
+@pytest.mark.parametrize("watched", [True, False])
+def test_watch_after_the_sources_were_read_again(
+    world: World, newer_sussus: Any, watched: bool, older: bool
+) -> None:
+    """``db sync`` of a newer Sussus: it can only compare in the new way once the sync has read
+    every record again, so there need not be a comparison with the old data in between."""
+    world.exploited("CVE-2020-1002", since=day(-900))
+    of_yesterday(world, older, watched)
+    world.now = day(3)
+    newer_sussus(("CVE-2020-1001", 9.8), ("CVE-2020-1002", 9.8), ("CVE-2020-1003", 5.0))
+    # Changed since, or on a day of which the data of then can lack something.
+    for number, at in ((1004, 1), (1005, -1), (1006, -2.6)):
+        changed = day(at).isoformat()
+        world.cve(f"CVE-2026-{number}", BEFORE_954, score=7.5, published=OLD_FLAW, changed=changed)
+    result = world.look(3)
+    assert why(result) == {
+        "CVE-2020-1001": "reads_more",
+        "CVE-2020-1002": "reads_more",
+        "CVE-2020-1003": "reads_more",
+        "CVE-2026-1004": "new",
+        "CVE-2026-1005": "new",
+        "CVE-2026-1006": "reads_more",
+    }
+    # What is new today is not hidden behind the old ones, in words or in numbers.
+    ordinary, _, more = render(result).partition("Sussus reads more than before")
+    assert "CVE-2026-1004; CVE-2026-1005 (new)" in ordinary and "CVE-2020" not in ordinary
+    assert "CVE-2020-1002, in KEV since" in more and "2026-1004" not in more
+    # The next comparison has nothing more to say, and what is new then is new.
+    world.now = day(4)
+    world.cve("CVE-2020-1007", BEFORE_954, score=9.8, changed=OLD_FLAW)
+    assert news(world.look(4)) == [("CVE-2020-1007", Step.SERIOUS, "new", None)]
+
+
+ONLY_ON_WINDOWS = replace(BEFORE_954, conditional=True)
+
+
+@pytest.mark.parametrize("told_by", ["scan", "watch"])
+def test_an_old_flaw_that_lost_its_condition_is_no_news(
+    world: World, newer_sussus: Any, told_by: str
+) -> None:
+    """Tomcat's CVE-2017-12615 held "only on Windows", and does not say so since NVD was read
+    again. Nothing happened to it."""
+    flaws = ("CVE-2020-1001", "CVE-2020-1002")
+    if told_by == "scan":
+        for flaw in flaws:
+            world.cve(flaw, ONLY_ON_WINDOWS, score=9.8, changed=OLD_FLAW)
+    first = of_yesterday(world, older=False, watched=False)
+    if told_by == "watch":
+        for flaw in flaws:
+            world.cve(flaw, ONLY_ON_WINDOWS, score=9.8, changed=OLD_FLAW)
+        world.read_by_an_older_sussus()
+        assert {step for _, step, _, _ in news(world.look(1))} == {Step.LISTED}
+    world.now = day(3)
+    newer_sussus((flaws[0], 9.8))
+    # NVD itself took it away from this one, yesterday: that is news.
+    world.cve(flaws[1], BEFORE_954, score=9.8, changed=day(2).isoformat())
+    result = world.look(3)
+    assert why(result) == {flaws[0]: "reads_more", flaws[1]: "rated"}
+    assert "1 program(s) with new vulnerabilities" in headline([result])
+    assert first and news(world.look(4)) == []
+
+
+@pytest.mark.parametrize("watched", [True, False])
+def test_what_was_told_and_is_more_urgent_that_night_is_no_matter_of_reading_more(
+    world: World, newer_sussus: Any, watched: bool
+) -> None:
+    for number in (1, 2):
+        world.cve(f"CVE-2020-100{number}", BEFORE_954, score=5.0, changed=OLD_FLAW)
+    world.synced("kev")
+    of_yesterday(world, older=False, watched=watched)
+    world.now = day(3)
+    newer_sussus(("CVE-2020-1001", 9.8), ("CVE-2020-1003", 5.0))
+    world.exploited("CVE-2020-1002")
+    world.exploited("CVE-2020-1003")
+    result = world.look(3)
+    assert why(result) == {
+        "CVE-2020-1001": "rated",
+        "CVE-2020-1002": "exploited",
+        "CVE-2020-1003": "new",  # the older data had the version, and not that it is exploited
+    }
+    assert "1 program(s) with new vulnerabilities" in headline([result])
+
+
+def test_the_sources_that_have_not_moved_do_not_count(world: World, newer_sussus: Any) -> None:
+    """The one that was fetched once, long ago, does not make every flaw since then news."""
+    world.now = day(-60)
+    world.synced("osv")
+    world.now = day(0)
+    world.synced()
+    of_yesterday(world, older=False, watched=False)
+    world.now = day(3)
+    newer_sussus()
+    world.cve("CVE-2026-1001", BEFORE_954, score=9.8, changed=day(-30).isoformat())
+    assert why(world.look(3)) == {"CVE-2026-1001": "reads_more"}
+
+
+def test_a_source_that_was_not_read_again_has_not_said_when(
+    world: World, newer_sussus: Any
+) -> None:
+    """The CVE List was synced by the older Sussus after the scan, and failed the night when
+    NVD was read again: the day it changed the record is not known."""
+    world.synced("cvelist")
+    world.read_by_an_older_sussus("cvelist")
+    of_yesterday(world, older=False, watched=False)
+    world.now = day(2)
+    world.synced("cvelist")
+    world.read_by_an_older_sussus("cvelist")
+    world.now = day(3)
+    newer_sussus(("CVE-2020-1001", 9.8))
+    result = world.look(3)
+    assert result.outdated == ["cvelist"] and why(result) == {"CVE-2020-1001": "new"}
+
+
+def test_the_source_that_was_read_longest_ago_says_what_could_be_known(
+    world: World, newer_sussus: Any
+) -> None:
+    """NVD's data was of the day of the scan, the CVE List's a month older. What was changed
+    between the two can come from the CVE List."""
+    world.now = day(-30)
+    world.synced("cvelist")
+    of_yesterday(world, older=False, watched=False)
+    world.now = day(3)
+    newer_sussus(("CVE-2020-1001", 9.8))
+    ten_days_ago = day(-10).isoformat()
+    world.cve("CVE-2020-1002", BEFORE_954, score=9.8, published=OLD_FLAW, changed=ten_days_ago)
+    world.synced("cvelist")
+    assert why(world.look(3)) == {"CVE-2020-1001": "reads_more", "CVE-2020-1002": "new"}
+
+
+def test_an_old_flaw_that_was_exploited_since_the_catalogue_was_read_is_new(
+    world: World, newer_sussus: Any
+) -> None:
+    """The catalogue may have got it later on the day it was last fetched."""
+    world.synced("kev")
+    of_yesterday(world, older=False, watched=False)
+    world.now = day(3)
+    newer_sussus(("CVE-2020-1001", 9.8), ("CVE-2020-1002", 9.8))
+    world.exploited("CVE-2020-1001", since=day(0))
+    world.exploited("CVE-2020-1002", since=day(-1))
+    assert why(world.look(3)) == {"CVE-2020-1001": "new", "CVE-2020-1002": "reads_more"}
+
+
+def test_an_update_of_a_package_is_news_that_night_as_well(world: World, newer_sussus: Any) -> None:
+    """Debian's update for an old flaw came after the scan. A new way of comparing versions has
+    nothing to do with it."""
+    world.cve("CVE-2020-1001", score=9.8, changed=OLD_FLAW)
+    other = dsa("other", "CVE-2026-1", 9, "1")
+    advisories(world.db, other)
+    world.read_by_an_older_sussus()
+    world.scan(0, web(), ssh=(inventory([OPENSSL]),))
+    world.now = day(3)
+    newer_sussus()
+    advisories(world.db, other, dsa("openssl", "CVE-2020-1001", 1, "3.0.16-1"))
+    world.synced()
+    assert why(world.look(3)) == {"CVE-2020-1001": "new"}
+
+
+def test_a_source_that_the_older_data_lacked_is_no_new_way_of_reading(
+    world: World, newer_sussus: Any
+) -> None:
+    of_yesterday(world, older=False, watched=False)
+    world.now = day(3)
+    world.synced("cvelist")
+    newer_sussus(("CVE-2020-1001", 9.8))
+    assert why(world.look(3)) == {"CVE-2020-1001": "new"}
+
+
+def test_a_night_without_a_database_before_the_sources_were_read_again(
+    world: World, newer_sussus: Any
+) -> None:
+    """The last scan says nothing of the data. What the program was compared with before does."""
+    of_yesterday(world, older=False, watched=True)
+    grafana_scan(world, 1, with_data=False)
+    world.now = day(3)
+    newer_sussus(("CVE-2020-1001", 9.8))
+    assert why(world.look(3)) == {"CVE-2020-1001": "reads_more"}
+
+
+def test_only_a_version_match_can_be_told_apart_that_night(world: World, newer_sussus: Any) -> None:
+    """A distribution's update for an old flaw comes the same night: that is news."""
+    openssl = world.scan(0, web(nginx()), ssh=packages(OPENSSL))
+    assert news(world.look(0.5)) == []
+    world.read_by_an_older_sussus()
+    world.now = day(3)
+    newer_sussus(("CVE-2020-1001", 9.8))
+    advisories(world.db, dsa("openssl", "CVE-2020-1001", 1, "3.0.16-1"))
+    world.synced()
+    assert openssl and why(world.look(3)) == {"CVE-2020-1001": "new"}
+
+
+def test_the_sources_were_read_again_while_the_checks_ran(world: World, newer_sussus: Any) -> None:
+    """What the checks read was compared with the data from before: its old flaws are no news."""
+    before = {"component_sources": {"nvd": day(-1).isoformat()}, "component_readers": {"nvd": ""}}
+    grafana_scan(world, info=before)
+    newer_sussus(("CVE-2020-1001", 9.8))
+    assert why(world.look(1)) == {"CVE-2020-1001": "reads_more"}
+
+
+def test_a_sync_that_ended_while_the_checks_ran_read_the_sources_again(
+    world: World, newer_sussus: Any
+) -> None:
+    """What the checks read was compared with the data of an older Sussus, which did not say
+    when a flaw was last changed. The end of the scan gives it the day from the new data."""
+    first = grafana_scan(world, **NIGHTLY)
+    newer_sussus()
+    before = {"nvd": day(0.5).isoformat()}
+    said = {"component_sources": before, "component_readers": {"nvd": ""}}
+    world.cve("CVE-2020-1001", BEFORE_954, score=9.8)  # no day
+    world.cve("CVE-2026-1002", BEFORE_954, score=9.8)
+    world.now = day(1)
+    finalize = scan_service.finalize_findings
+
+    def synced_first(*args: Any) -> Any:
+        world.cve("CVE-2020-1001", BEFORE_954, score=9.8, changed=OLD_FLAW)
+        world.cve("CVE-2026-1002", BEFORE_954, score=9.8, changed=day(0.4).isoformat())
+        return finalize(*args)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(scan_service, "finalize_findings", synced_first)
+        second = grafana_scan(world, 1, info=NIGHTLY["info"] | said)
+    item = notice_of(world, first, second)
+    assert [f["id"] for f in item.new_findings] == [ids_of(world, second)["CVE-2026-1002"]]
+    assert item.compared_anew == 1
+
+
+def test_watch_says_which_sources_are_to_be_read_again(world: World) -> None:
+    grafana_scan(world)
+    world.read_by_an_older_sussus()
+    result = world.look(1)
+    text = render(result)
+    assert "Nothing new since the scans." in text
+    assert "TO BE READ AGAIN: nvd was read by an older version of Sussus." in text
+    assert "1 source(s) to be read again: sussus db sync" in summary(result)
+    assert to_dict(result)["outdated"] == ["nvd"]
+    world.synced()
+    result = world.look(2)
+    assert "READ AGAIN" not in render(result) and "read again" not in summary(result)
+
+
+def test_what_watch_told_and_is_worse_now_has_its_name(world: World, newer_sussus: Any) -> None:
+    """The scan before does not have it, and the comparison said that Sussus reads more: only
+    the notice of this scan can say that it has become critical since."""
+    first = grafana_scan(world, **NIGHTLY)
+    newer_sussus(("CVE-2020-1001", 5.0))
+    assert news(world.look(0.5)) == [("CVE-2020-1001", Step.LISTED, "reads_more", None)]
+    newer_sussus(("CVE-2020-1001", 9.8))
+    second = grafana_scan(world, 1, **NIGHTLY)
+    item = notice_of(world, first, second)
+    assert [f["id"] for f in item.new_findings] == [ids_of(world, second)["CVE-2020-1001"]]
+    assert item.compared_anew == 0

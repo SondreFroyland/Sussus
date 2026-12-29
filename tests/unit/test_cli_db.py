@@ -10,7 +10,7 @@ from typer.testing import CliRunner
 
 from sussus.cli import main
 from sussus.net.sync_client import SyncClient
-from sussus.vulndb.db import VulnDb
+from sussus.vulndb.db import READER_KEY, READERS, VulnDb
 from sussus.vulndb.models import KevEntry
 from sussus.vulndb.source import Source, SourceError, SyncResult
 from sussus.vulndb.sync import SOURCE_ORDER
@@ -78,6 +78,30 @@ def test_sync_one_source(tmp_path: Path, fakes: dict[str, object]) -> None:
     assert result.exit_code == 0, result.output
     assert "[epss]" not in result.output
     assert fakes["api_key"] is None
+
+
+@pytest.mark.parametrize(
+    ("old", "says"),
+    [
+        (["nvd", "cvelist"], "nvd and cvelist were read by an older version of Sussus."),
+        (["cvelist"], "cvelist was read by an older version of Sussus."),
+        ([], ""),
+    ],
+)
+def test_status_names_the_sources_that_an_older_sussus_read(
+    tmp_path: Path, old: list[str], says: str
+) -> None:
+    path = tmp_path / "v.sqlite"
+    with VulnDb(path) as db, db.transaction():
+        for source, reader in READERS.items():
+            cursor = {"modified": "x"} if source in old else {READER_KEY: reader}
+            db.set_sync_state(source, cursor=cursor, records=1)
+    status = runner.invoke(main.app, ["db", "status", "--db", str(path)])
+    assert status.exit_code == 0, status.output
+    assert ("older version of Sussus" in status.output) is bool(old)
+    if old:
+        assert f"WARNING  : {says} Run: sussus db sync (it reads" in status.output
+        assert "PostgreSQL, MySQL and nginx" in status.output
 
 
 def test_unknown_source_and_missing_database(tmp_path: Path, fakes: dict[str, object]) -> None:

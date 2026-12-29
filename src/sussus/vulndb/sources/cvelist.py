@@ -26,8 +26,15 @@ from typing import Any
 from sussus.discovery.cpe import cpe22_uri_to_23, parse_cpe23
 from sussus.matching.versions import compare
 from sussus.net.sync_client import SyncClient, SyncHttpError
-from sussus.vulndb.db import VulnDb
-from sussus.vulndb.models import Affected, CveRecord, Metric, normalize_name
+from sussus.vulndb.db import READER_KEY, READERS, VulnDb
+from sussus.vulndb.models import (
+    ANY_PLATFORM,
+    Affected,
+    CveRecord,
+    Metric,
+    joined_platforms,
+    normalize_name,
+)
 from sussus.vulndb.source import SourceError, SyncResult
 
 # Five releases always include an hourly one with a baseline; one API call per run.
@@ -67,10 +74,13 @@ _CVSS_VERSIONS = frozenset({"4.0", "3.1", "3.0", "2.0"})
 _SEVERITIES = frozenset({"none", "low", "medium", "high", "critical"})
 _STATUSES = frozenset({"affected", "unaffected", "unknown"})
 _PLACEHOLDERS = frozenset({"", "n/a", "unknown", "unspecified", "-"})
-# A range whose "version" is one of these starts at the beginning.
-_NO_LOWER_BOUND = frozenset({"", "0", "*", "unspecified", "n/a"})
+# A range whose "version" is one of these states no start. "0" does: the record format uses
+# it for "from the first version on", while Oracle writes "* up to 8.4.3" and means the 8.4 line.
+_NO_LOWER_BOUND = frozenset({"", "*", "unspecified", "n/a"})
 # A "version" that is one of these, without bounds, names every version.
 _EVERY_VERSION_TEXT = frozenset({"*", "all", "all versions"})
+# The whole of a ``platforms`` item that names every system, after normalize_name().
+_EVERY_PLATFORM = frozenset({"all", "any", "all_platforms"})
 _Range = tuple[str, str, str, str, str, str]
 _EVERY_VERSION: _Range = ("", "", "", "", "", "affected")
 
@@ -188,6 +198,18 @@ def _first_change(item: dict[str, Any], status: str) -> str | None:
     return None if points and not lowest else lowest
 
 
+def _platforms(entry: dict[str, Any]) -> str:
+    """The entry's ``platforms``: free text ("Windows", "x64-based Systems", "MX Series")."""
+    items = entry.get("platforms")
+    names = []
+    for item in items if isinstance(items, list) else []:
+        text = _text(item, 256).strip()
+        if text.lower() not in _PLACEHOLDERS:
+            name = normalize_name(text)
+            names.append(ANY_PLATFORM if name in _EVERY_PLATFORM else name)
+    return joined_platforms(names)
+
+
 def _ranges(entry: dict[str, Any], own_versions: bool) -> list[_Range]:
     """(version, start_incl, end_incl, end_excl, version_type, status) per versions[] item.
 
@@ -217,6 +239,8 @@ def _ranges(entry: dict[str, Any], own_versions: bool) -> list[_Range]:
                     status = "unknown"  # never "affected" without a bound we can place
                 else:
                     end_excl = stop
+            if start == "0" and not end_incl and not end_excl:
+                start = ""  # "0 to *" names no version, like "all versions"
             rows.append(("", start, end_incl, end_excl, version_type, status))
         elif status == "affected" and version.lower() in _EVERY_VERSION_TEXT:
             rows.append(_EVERY_VERSION)  # as an exact version this text would match nothing
@@ -242,6 +266,7 @@ def _affected(source: str, container: dict[str, Any]) -> Iterator[Affected]:
         raw_product = " ".join(part for part in (vendor.strip(), product.strip()) if part)
         ranges = _ranges(entry, own_versions=not entry.get("cpes"))
         products = _products(entry, vendor, product, per_version=ranges == [_EVERY_VERSION])
+        platforms = _platforms(entry)
         for cpe_vendor, cpe_product, cpe in products:
             for version, start, end_incl, end_excl, version_type, status in ranges:
                 yield Affected(
@@ -256,6 +281,7 @@ def _affected(source: str, container: dict[str, Any]) -> Iterator[Affected]:
                     version_type=version_type,
                     status=status,
                     raw_product=raw_product,
+                    platforms=platforms,
                 )
 
 
@@ -308,10 +334,13 @@ def parse_record(doc: dict[str, Any]) -> CveRecord | None:
                 break
             affected[row] = None
     tags = cna.get("tags")
+    # An ADP container has a day of its own, and the one of the record need not follow it.
+    providers = [container.get("providerMetadata") for _, container in named]
+    days = [_timestamp(p.get("dateUpdated")) for p in providers if isinstance(p, dict)]
     return CveRecord(
         cve_id=cve_id,
         published=published,
-        modified=modified,
+        modified=max([modified, *days]),
         title=_text(cna.get("title")),
         description=_english(cna.get("descriptions")),
         assigner=assigner,
@@ -510,6 +539,12 @@ class CveListSource:
     ) -> SyncResult:
         today = self._now().astimezone(UTC).date()
         cursor = db.sync_state(self.name).cursor
+        if self.name in db.outdated_sources():
+            progress(
+                "the stored records were read by another version of Sussus:"
+                " all of them are read again from a new baseline"
+            )
+            cursor = {}
         try:
             start = date.fromisoformat(cursor.get("date", ""))
         except ValueError:
@@ -596,7 +631,7 @@ class CveListSource:
             detail = f"CVE List as of {tag or day}; {written} written, {skipped} skipped"
             db.set_sync_state(
                 self.name,
-                cursor={"date": day.isoformat(), "tag": tag},
+                cursor={"date": day.isoformat(), "tag": tag, READER_KEY: READERS[self.name]},
                 records=db.counts()["cve"],
                 detail=detail,
             )

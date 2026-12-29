@@ -150,6 +150,29 @@ def test_full_then_incremental_sync(tmp_path: Path) -> None:
     assert ZIP_URL not in [url for url, _ in client.requests]  # no second big download
 
 
+def test_the_day_of_a_change_is_that_of_the_index(tmp_path: Path) -> None:
+    """An older Sussus stored the advisory, and not that it had changed: nothing newer than its
+    cursor is there to be fetched again."""
+    db = VulnDb(tmp_path / "v.sqlite")
+    changes = index(
+        "2026-11-22T12:45:07.528220083Z,GHSA-gxr4-xjj5-5px2",
+        "2026-09-10T04:02:08Z,GHSA-m9gf-397r-hwpg",
+        "2026-08-01T00:00:00Z,GHSA-gxr4-xjj5-5px2",  # an advisory in the list twice
+    )
+    client = FakeSyncClient({INDEX_URL: changes, ZIP_URL: export_zip(JQUERY, ANGULAR)})
+    sync(db, client, tmp_path)
+    later = "2026-12-01T00:00:00Z"
+    with db.transaction():
+        db._db.execute("UPDATE cve SET modified = '2021-07-01T00:00:00Z'")
+        db._db.execute("UPDATE cve SET modified = ? WHERE cve_id = 'CVE-2024-8372'", (later,))
+    client.requests.clear()
+    sync(db, client, tmp_path)
+    assert [url for url, _ in client.requests] == [INDEX_URL]
+    jquery, angular = db.cve("CVE-2020-11022"), db.cve("CVE-2024-8372")
+    assert jquery is not None and jquery.modified[:10] == "2026-11-22"
+    assert angular is not None and angular.modified == later  # another source, and later
+
+
 def component(name: str, version: str) -> Component:
     return Component("npm", name, version, "/js/lib.min.js")
 

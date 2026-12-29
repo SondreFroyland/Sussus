@@ -268,3 +268,22 @@ Run on a real database (data of 2026-12-26): 96 programs, none has moved; with t
 finds all three. A move to a
 name with other words shows only when NVD has taken every older CVE along: then none is left under Sussus's names,
 and that fails the job as well.
+
+### Versions that match
+
+The same job then syncs the CVE List and endoflife.date and runs `lab/realworld/matches.py` (since 2026-12-29). Every
+vendor writes its ranges in its own way, and a new way fails without a word: until that day Sussus matched none of
+PostgreSQL's own records, and gave the newest MySQL 46 flaws that it has the fix for. The script looks twice.
+
+- **The newest release of every maintained line**, about 190 of them. A match on such a release that rests on a range with
+  one end only ("before 9.0") is doubtful, because whoever writes so means the last line. The newest line of a program must
+  have none, an older one at most ten.
+- **The CVEs of the last year that match none of the versions their own records name.** A program where that is more
+  than half of at least five has records that Sussus cannot read.
+
+First run 2026-12-29: 455,219 records from NVD and 462,193 from the CVE List, 188 releases, nothing that was not
+known, and 5 minutes for the whole job. A first try had failed because one of NVD's files was away for a while. The
+script then looked at the other two sources alone and found nothing, so it now demands all three.
+
+What was looked at and is known stands in the script with its reason: WordPress and Dovecot 2.3 (doubtful), Exchange and
+Keycloak (unread). Anything else fails the job.

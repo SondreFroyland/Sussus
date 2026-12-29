@@ -21,6 +21,9 @@ Ordering rules
   "3.0.0.M1" are milestones, between beta and rc: Tomcat's CVE records start their
   ranges there. Every number of that form in the CVE data (2026-12-27) is one. One or
   two digits only: "11.0-M030" is a maintenance release of Windchill.
+- "11.6.1+security-01" is Grafana's fixed build of 11.6.1: after 11.6.1 and before
+  11.6.2. NVD writes it "11.6.1" with the update "security01". In the CVE data
+  (2026-12-29) nobody else writes a version with that word and a number.
 - Not compared: anything else after a hyphen ("2.4.52-1ubuntu4" is a package
   revision, "1.1.0-pre1" has no agreed position), any other glued word or
   letter-plus-number ("2.0.0pre1", "2.0.0dev", "5.0.0m1"; "1.0b2" is a beta
@@ -44,6 +47,8 @@ _PRE = re.compile(r"(alpha|beta|rc)[.-]?([0-9]*)|(m)([0-9]|[1-9][0-9])")
 _PRE_RANK = {"alpha": 0, "beta": 1, "rc": 3}
 _MILESTONE = 2
 _RELEASE = (4, 0)  # sorts after every pre-release of the same version
+_SECURITY_BUILD = 5
+_SECURITY = re.compile(r"(?:\\?\+|-)?security-?([0-9]{1,3})$")
 # Suffixes that are known to mean "after the release" when a number follows.
 _PATCH_LEVEL = frozenset({"p", "pl", "sp", "u"})
 
@@ -72,12 +77,15 @@ def _key(version: str) -> _Key | None:
     text = version.strip().lower()
     if text[:1] == "v" and text[1:2].isdigit():
         text = text[1:]
+    build = _SECURITY.search(text)
+    if build is not None:
+        text = text[: build.start()]
     head, hyphen, tail = text.partition("-")
     parts = head.split(".")
-    pre = _RELEASE
+    pre = _RELEASE if build is None else (_SECURITY_BUILD, int(build.group(1)))
     if hyphen or (len(parts) > 1 and _PRE.fullmatch(parts[-1])):
         tag = _PRE.fullmatch(tail if hyphen else parts.pop())
-        if tag is None:
+        if tag is None or build is not None:
             return None
         name, number, milestone, count = tag.groups()
         pre = (_MILESTONE, int(count)) if milestone else (_PRE_RANK[name], int(number or 0))
@@ -112,7 +120,7 @@ def compare(a: str, b: str) -> int | None:
 def is_prerelease(version: str) -> bool:
     """Whether it is an alpha, beta, milestone or release candidate, as far as can be told."""
     key = _key(version)
-    return key is not None and key[1] != _RELEASE
+    return key is not None and key[1] < _RELEASE
 
 
 def release_numbers(version: str) -> tuple[int, ...] | None:

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from typing import Any, Literal
 
@@ -17,6 +17,7 @@ from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV_PLUGIN_ID
 from sussus.matching.windows_missing import DOTNET_PLUGIN_ID, UPDATE_PLUGIN_ID
 from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
 from sussus.report.i18n import format_date, t
+from sussus.vulndb.sync import outdated_text
 from sussus.watch.compare import Comparison, Found, Told
 from sussus.watch.steps import END_OF_LIFE, Doubt, Step
 
@@ -59,6 +60,7 @@ class Line:
     program: tuple[object, ...] = ()
     without_cve: str = "update"  # what an entry without a CVE is: also ``end_of_life``, ``openssh``
     words: str = ""  # the name's key in ``report/i18n.py``, when it is one to translate
+    no_version: int = 0  # of these the sources name no version, so the fix says nothing of them
 
     @property
     def new(self) -> bool:
@@ -66,8 +68,7 @@ class Line:
 
     @property
     def reads_more(self) -> bool:
-        fresh = [one for one in self.told if one.new]
-        return all(one.reads_more for one in fresh or self.told)
+        return all(one.reads_more for one in self.told)
 
     @property
     def urgent(self) -> bool:
@@ -84,13 +85,21 @@ class Line:
 
     def fix_text(self, lang: Lang = "en") -> str:
         key, value = self.fix
-        return t(lang, f"fix_{key}", value=value)
+        text = t(lang, f"fix_{key}", value=value)
+        if not self.no_version:
+            return text
+        return t(lang, "prog_no_version", version=text, n=self.no_version)
 
 
 def lines(found: Iterable[Found]) -> list[Line]:
+    """What Sussus reads more than before has a line of its own: behind years of old
+    vulnerabilities nobody would see the one from today."""
     groups: dict[tuple[object, ...], list[Found]] = {}
     for one in found:
-        groups.setdefault(_group(one.finding), []).append(one)
+        for more in (False, True):
+            if some := tuple(t for t in one.told if t.reads_more is more):
+                part = replace(one, told=some)
+                groups.setdefault((*_group(one.finding), more), []).append(part)
     out = []
     for group in groups.values():
         by_cve: dict[str, Told] = {}
@@ -104,18 +113,22 @@ def lines(found: Iterable[Found]) -> list[Line]:
             key=lambda t: (-t.item.step, not t.new, t.in_kev_since is None, t.item.cve),
         )
         first = max(group, key=lambda one: one.step)
+        # A flaw whose sources name no version has no advice: the others' is the line's.
+        named = [one for one in group if _fix(one.finding) != _NOT_NAMED]
+        advice = max(named or group, key=lambda one: one.step)
         out.append(
             Line(
                 step=ordered[0].item.step,
                 name=_name(first.finding),
                 places=tuple(dict.fromkeys(_place(one.finding) for one in group)),
                 told=tuple(ordered),
-                fix=_fix(first.finding),
+                fix=_fix(advice.finding),
                 read=min(one.read for one in group),
                 ids=tuple(one.finding.id for one in group),
                 program=_program(first.finding),
                 without_cve=_without_cve(first.finding),
                 words=_IN_WORDS.get(first.finding.plugin_id, ""),
+                no_version=len(group) - len(named) if named else 0,
             )
         )
     return sorted(out, key=lambda line: (-line.step, not line.new, line.places, line.name))
@@ -162,12 +175,15 @@ def _place(f: Finding) -> str:
     return f"{host}:{f.port}" + ("" if f.proto == "tcp" else f"/{f.proto}")
 
 
+_NOT_NAMED = ("not_named", "")
+
+
 def _fix(f: Finding) -> tuple[str, str]:
     if f.matched is not None:
         clean = f.matched.clean_version
         if clean.startswith("> "):
             return "later_than", clean[2:]
-        return ("at_least", clean) if clean else ("not_named", "")
+        return ("at_least", clean) if clean else _NOT_NAMED
     _, _, command = f.remediation.partition("for example: ")
     if command:
         return "command", command.partition(". If not,")[0].removesuffix(".")
@@ -304,6 +320,8 @@ def summary(comparison: Comparison) -> str:
         parts.append(told)
     if c.stale:
         parts.append(f"old data from {len(c.stale)} source(s)")
+    if c.outdated:
+        parts.append(f"{len(c.outdated)} source(s) to be read again: sussus db sync")
     if c.unwritten:
         parts.append("the notice could not be written")
     return f"{sanitize_text(c.engagement_id, 64)}: {'; '.join(parts)}. See: sussus notices"
@@ -321,6 +339,8 @@ def render(comparison: Comparison, *, everything: bool = False) -> str:
     out = [f"{sanitize_text(c.engagement_id, 64)}  data synced {synced or 'never'} UTC  {scans}"]
     if c.stale:
         out.append(f"OLD DATA: {', '.join(c.stale)}. Nothing new is then not known: sussus db sync")
+    if c.outdated:
+        out.append(f"TO BE READ AGAIN: {outdated_text(c.outdated)}.")
     all_lines = lines(c.found)
     ordinary = [line for line in all_lines if not line.reads_more]
     shown = [line for line in ordinary if everything or line.step > Step.LISTED]
@@ -337,7 +357,7 @@ def render(comparison: Comparison, *, everything: bool = False) -> str:
         out.append("Nothing new since the scans.")
     more = [line for line in all_lines if line.reads_more]
     if more:
-        out += ["", "Sussus reads more than before (the data is the same, the program is newer):"]
+        out += ["", "Sussus reads more than before (the program is newer, not the flaws):"]
         for line in more if everything else [one for one in more if one.step > Step.LISTED]:
             out += _line_text(line, c.at, everything)
         if not everything and (rest := sum(one.step is Step.LISTED for one in more)):
@@ -415,7 +435,7 @@ def table(found: Iterable[Found], lang: Lang) -> list[dict[str, Any]]:
         if len(line.told) > _NAMED:
             what.append(t(lang, "since_more", n=len(line.told) - _NAMED))
         notes = [t(lang, f"doubt_{doubt.value}") for doubt in line.doubts]
-        if all(one.reads_more for one in line.told):
+        if line.reads_more:
             notes.append(t(lang, "since_reads_more"))
         rows.append(
             {
@@ -465,6 +485,7 @@ def to_dict(comparison: Comparison) -> dict[str, Any]:
         "at": c.at.isoformat(),
         "sources": c.sources,
         "stale": c.stale,
+        "outdated": c.outdated,
         "never_synced": c.never_synced,
         "scans": {key: start.isoformat() for key, (start, _) in c.scans.items()},
         "hosts": c.hosts,

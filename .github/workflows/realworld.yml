@@ -326,3 +326,10 @@ jobs:
       - name: Compare
         run: |
           uv run python lab/realworld/names.py work/vulndb.sqlite --summary "$GITHUB_STEP_SUMMARY"
+      - name: CVE List and endoflife.date
+        if: ${{ !cancelled() }}
+        run: uv run sussus db sync --source cvelist --source eol --db work/vulndb.sqlite
+      - name: Versions that match
+        if: ${{ !cancelled() }}
+        run: |
+          uv run python lab/realworld/matches.py work/vulndb.sqlite --summary "$GITHUB_STEP_SUMMARY"

@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 
 from sussus.matching.versions import in_range
-from sussus.vulndb.db import VulnDb
+from sussus.vulndb.db import READERS, VulnDb
 from sussus.vulndb.models import Affected, CveRecord, Metric
 from sussus.vulndb.source import SourceError, SyncResult
 from sussus.vulndb.sources import cvelist
@@ -225,7 +225,7 @@ def test_openssh_structured_ranges_and_the_supplier_container() -> None:
         raw_product="Red Hat Red Hat OpenShift Container Platform 4",
     )
     assert not [row for row in record.affected if row.product == "ceph_storage"]
-    # Supplier ADP: version "0" is "from the beginning".
+    # Supplier ADP: "0 to *" names no version, "0 to V1.0 HF1" starts at the beginning.
     assert record.affected[9] == Affected(
         "adp:siemens-SADP",
         "siemens",
@@ -245,6 +245,7 @@ def test_openssh_structured_ranges_and_the_supplier_container() -> None:
         "adp:siemens-SADP",
         "siemens",
         "sinamics_iiot_module",
+        start_incl="0",
         end_excl="V1.0 HF1",
         version_type="custom",
         raw_product="Siemens SINAMICS IIoT module",
@@ -271,6 +272,7 @@ def test_cvss_4_record_keeps_both_versions() -> None:
             "cna:VulnCheck",
             "libexpat",
             "libexpat",
+            start_incl="0",
             end_incl="2.11.0",
             version_type="semver",
             raw_product="libexpat libexpat",
@@ -461,6 +463,17 @@ def test_tags_dates_and_source_names() -> None:
     assert parsed(doc).references[0][0] == "cna:acme"
 
 
+def test_the_day_of_the_newest_container_is_that_of_the_record() -> None:
+    """CISA's scores come later than the vendor's record, on a day of their own."""
+    doc = make(adp=[{"providerMetadata": {"dateUpdated": "2026-12-20T00:00:00Z"}}])
+    doc["cveMetadata"]["dateUpdated"] = "2026-12-01T00:00:00Z"
+    assert parsed(doc).modified == "2026-12-20T00:00:00Z"
+    doc["containers"]["cna"]["providerMetadata"]["dateUpdated"] = "2026-12-24T00:00:00Z"
+    assert parsed(doc).modified == "2026-12-24T00:00:00Z"
+    doc["cveMetadata"]["dateUpdated"] = "2026-12-28T00:00:00Z"
+    assert parsed(doc).modified == "2026-12-28T00:00:00Z"
+
+
 def test_references_are_http_only_and_capped() -> None:
     urls = [
         "ftp://example.test/x",
@@ -474,7 +487,7 @@ def test_references_are_http_only_and_capped() -> None:
     assert [url for _, url in record.references] == [f"https://example.test/{n}" for n in range(40)]
 
 
-@pytest.mark.parametrize("lower", ["0", "*", "unspecified", "n/a", "", "N/A"])
+@pytest.mark.parametrize("lower", ["*", "unspecified", "n/a", "", "N/A"])
 def test_placeholder_lower_bound_is_no_bound(lower: str) -> None:
     versions = [
         {"version": lower, "lessThan": "2.0", "status": "affected", "versionType": "semver"}
@@ -490,6 +503,94 @@ def test_placeholder_lower_bound_is_no_bound(lower: str) -> None:
             raw_product="Acme Widget",
         ),
     )
+
+
+@pytest.mark.parametrize(
+    ("item", "expected"),
+    [
+        ({"lessThan": "2.0"}, ("", "0", "2.0", "affected")),
+        # Closed by its changes: a range from 0 as well.
+        (
+            {"lessThan": "*", "changes": [{"at": "2.0", "status": "unaffected"}]},
+            ("", "0", "2.0", "affected"),
+        ),
+        # Without an end it names no version, whatever its status.
+        ({"lessThan": "*"}, ("", "", "", "affected")),
+        ({"lessThan": "*", "status": "unaffected"}, ("", "", "", "unaffected")),
+        ({"lessThan": "*", "changes": [{"status": "unaffected"}]}, ("", "", "", "unknown")),
+        # Alone it is one version, as before.
+        ({}, ("0", "", "", "affected")),
+    ],
+)
+def test_a_range_from_0_states_its_start(
+    item: dict[str, Any], expected: tuple[str, str, str, str]
+) -> None:
+    versions = [{"version": "0", "status": "affected", "versionType": "custom", **item}]
+    assert widget_rows({"versions": versions}) == [expected]
+
+
+def platforms_of(platforms: object) -> str:
+    """What is stored for one entry with this ``platforms``."""
+    # The entry of CVE-2025-8088, which names Windows.
+    entry = {
+        "vendor": "win.rar GmbH",
+        "product": "WinRAR",
+        "platforms": platforms,
+        "versions": [{"version": "0", "lessThanOrEqual": "7.12", "status": "affected"}],
+    }
+    [row] = parsed(make(affected=[entry])).affected
+    assert (row.vendor, row.product, row.end_incl) == ("win.rar_gmbh", "winrar", "7.12")
+    return row.platforms
+
+
+@pytest.mark.parametrize(
+    ("platforms", "stored"),
+    [
+        (["Windows"], "windows"),
+        (["Windows", "Linux", "MacOS", "ARM"], "windows|linux|macos|arm"),  # CVE-2026-125690
+        (["macOS", "MacOS", "x64-based Systems"], "macos|x64-based_systems"),
+        (["Linux|Windows"], "linux_windows"),  # the separator is never inside a name
+        # Nothing named, or a placeholder.
+        ([], ""),
+        (["Unknown"], ""),
+        ([" n/a ", "", "-", "unspecified"], ""),
+        (None, ""),
+        ("Windows", ""),
+        ([None, 7, ["Windows"], {"a": 1}, "!"], ""),
+        # Every system, as three spellings of it stand in the records.
+        (["all"], "*"),
+        (["Any", "Windows"], "*"),
+        (["All platforms"], "*"),
+        ([f"System {n}" for n in range(24)], "|".join(f"system_{n}" for n in range(24))),
+        ([f"System {n}" for n in range(25)], "*"),
+    ],
+)
+def test_platforms_of_an_entry(platforms: object, stored: str) -> None:
+    assert platforms_of(platforms) == stored
+
+
+def test_platforms_stand_on_every_row_of_their_own_entry_only() -> None:
+    versions = [{"version": "1.0", "status": "affected"}, {"version": "2.0", "status": "affected"}]
+    cpes = ["cpe:2.3:a:acme:widget:*:*:*:*:*:*:*:*", "cpe:2.3:a:acme:gadget:*:*:*:*:*:*:*:*"]
+    entries = [
+        {
+            "vendor": "Acme",
+            "product": "W",
+            "cpes": cpes,
+            "versions": versions,
+            "platforms": ["iOS"],
+        },
+        {"vendor": "Acme", "product": "Widget", "versions": versions},
+    ]
+    rows = parsed(make(affected=entries)).affected
+    assert [(row.product, row.version, row.platforms) for row in rows] == [
+        ("widget", "1.0", "ios"),
+        ("widget", "2.0", "ios"),
+        ("gadget", "1.0", "ios"),
+        ("gadget", "2.0", "ios"),
+        ("widget", "1.0", ""),
+        ("widget", "2.0", ""),
+    ]
 
 
 def test_affected_edge_cases() -> None:
@@ -602,7 +703,7 @@ def test_default_status_affected_next_to_versions() -> None:
     # versions[] lists only affected versions: the default adds nothing to them.
     before = {"version": "0", "lessThan": "4.6.3", "status": "affected"}
     assert widget_rows({"defaultStatus": "affected", "versions": [before]}) == [
-        ("", "", "4.6.3", "affected")
+        ("", "0", "4.6.3", "affected")
     ]
     assert widget_rows({"defaultStatus": "unaffected", "versions": [fixed]}) == [
         ("", "2.0.0", "", "unaffected")
@@ -827,11 +928,19 @@ def run(
     return source.sync(site.client, db, cache, (lines if lines is not None else []).append)
 
 
-def seed(db: VulnDb, day: str, tag: str) -> None:
+def seed(db: VulnDb, day: str, tag: str, **reader: str) -> None:
     """A database that was synced up to ``tag`` and holds the Apache record."""
+    cursor = {"date": day, "tag": tag, **(reader or {"reader": READERS["cvelist"]})}
     with db.transaction():
         db.upsert_cves("cvelist", [parsed(sample(APACHE))])
-        db.set_sync_state("cvelist", cursor={"date": day, "tag": tag}, records=1)
+        db.set_sync_state("cvelist", cursor=cursor, records=1)
+
+
+def position(db: VulnDb) -> dict[str, str]:
+    """The cursor without the number of its reader, which must be today's."""
+    cursor = dict(db.sync_state("cvelist").cursor)
+    assert cursor.pop("reader") == READERS["cvelist"]
+    return cursor
 
 
 def title(db: VulnDb, cve_id: str = APACHE) -> str:
@@ -871,7 +980,7 @@ def test_first_sync_loads_baseline_and_same_date_delta(db: VulnDb, cache: Path) 
     assert (result.source, result.changed, result.records) == ("cvelist", True, 5)
     assert result.detail == f"CVE List as of {tag}; 5 written, 0 skipped"
     state = db.sync_state("cvelist")
-    assert state.cursor == {"date": "2026-12-02", "tag": tag}
+    assert position(db) == {"date": "2026-12-02", "tag": tag}
     assert (state.records, state.detail) == (4, result.detail)
     assert site.urls == [
         RELEASES_URL,
@@ -921,7 +1030,7 @@ def test_incremental_sync_over_two_days(db: VulnDb, cache: Path) -> None:
     ]
     assert title(db) == "v3"  # applied in date order
     state = db.sync_state("cvelist")
-    assert (state.cursor, state.records) == ({"date": "2026-12-02", "tag": tag}, 3)
+    assert (position(db), state.records) == ({"date": "2026-12-02", "tag": tag}, 3)
 
     # Nothing newer: only the release list is fetched and nothing is written.
     site.client.requests.clear()
@@ -949,7 +1058,7 @@ def test_shortly_after_midnight_a_missing_end_of_day_delta_is_normal(
         f"{DOWNLOAD_URL}/{tag}/{hourly_name('2026-12-01', '2300')}",
     ]
     assert title(db) == "at 23"
-    assert db.sync_state("cvelist").cursor == {"date": "2026-12-01", "tag": tag}
+    assert position(db) == {"date": "2026-12-01", "tag": tag}
 
     # Later that night both exist; yesterday is completed before today is applied.
     site.end_of_day("2026-12-01", delta_zip([sample(APACHE, title="end of day")]))
@@ -957,7 +1066,7 @@ def test_shortly_after_midnight_a_missing_end_of_day_delta_is_normal(
     result = run(site, db, cache, "2026-12-02T01:50")
     assert (result.changed, result.records) == (True, 2)
     assert title(db) == "end of day"
-    assert db.sync_state("cvelist").cursor == {
+    assert position(db) == {
         "date": "2026-12-02",
         "tag": hourly_tag("2026-12-02", "0100"),
     }
@@ -978,7 +1087,7 @@ def test_first_sync_after_midnight_pairs_assets_by_the_date_in_the_name(
     result = run(site, db, cache, "2026-12-02T00:40")
 
     assert (result.changed, result.records) == (True, 2)
-    assert db.sync_state("cvelist").cursor == {
+    assert position(db) == {
         "date": "2026-12-01",
         "tag": hourly_tag("2026-12-01", "2300"),
     }
@@ -1000,6 +1109,35 @@ def test_old_cursor_or_missing_day_loads_a_new_baseline(
     assert db.sync_state("cvelist").cursor["date"] == "2026-12-02"
     assert f"{DOWNLOAD_URL}/cve_2026-12-02_1200Z/{baseline_name('2026-12-02')}" in site.urls
     assert (end_of_day_url("2026-11-29") in site.urls) == (cursor_day == "2026-11-29")
+
+
+@pytest.mark.parametrize("reader", ["", "0"])
+def test_records_of_another_reader_are_read_again_from_a_new_baseline(
+    db: VulnDb, cache: Path, reader: str
+) -> None:
+    # Synced an hour ago, but by a Sussus that read the records differently: a delta would
+    # leave every record that did not change as that one stored it.
+    tag = hourly_tag("2026-12-02", "1200")
+    seed(db, "2026-12-02", tag, reader=reader)
+    assert db.outdated_sources() == ("cvelist",)
+    site = Site()
+    # A damaged baseline first: the old records and the old reader stay.
+    site.hourly("2026-12-02", "1200", delta_zip([sample(NGINX)]), b"not a zip")
+    before = db.sync_state("cvelist")
+    with pytest.raises(SourceError, match="zip inside a zip"):
+        run(site, db, cache, "2026-12-02T12:50")
+    assert db.sync_state("cvelist") == before and db.outdated_sources() == ("cvelist",)
+    assert title(db) == sample(APACHE)["containers"]["cna"]["title"]
+
+    baseline = baseline_zip([sample(APACHE, title="read again"), sample(EXPAT)])
+    site.hourly("2026-12-02", "1200", delta_zip([sample(NGINX)]), baseline)
+    lines: list[str] = []
+    result = run(site, db, cache, "2026-12-02T12:50", lines)
+    assert (result.changed, result.records) == (True, 3)
+    assert "read by another version of Sussus" in lines[0] and "new baseline" in lines[0]
+    assert title(db) == "read again" and position(db) == {"date": "2026-12-02", "tag": tag}
+    assert db.outdated_sources() == ()
+    assert run(site, db, cache, "2026-12-02T12:55").changed is False  # once
 
 
 def test_digest_mismatch_is_refused(db: VulnDb, cache: Path) -> None:

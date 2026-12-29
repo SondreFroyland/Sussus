@@ -46,6 +46,7 @@ from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
 from sussus.matching.windows_openssh import openssh_runs
 from sussus.recognition.products import shown_by
 from sussus.report.diff import (
+    CVE_SOURCES,
     HOST_KEY_RESULTS,
     Change,
     DiffEntry,
@@ -55,6 +56,7 @@ from sussus.report.diff import (
     diff_scans,
     held_back,
     port_it_moved_to,
+    unchanged_since,
 )
 from sussus.scan.plan import PlanError, parse_ports
 from sussus.store.db import EngagementStore, StepsRecord, TriageRecord, decision_on
@@ -85,7 +87,7 @@ _STAGES: tuple[_Stage, ...] = ("services", "checks", "login")
 SCAN = "scan"
 DECIDED = "decided"  # as the scan saw it, but the host's package list says more
 FIRST = "first"  # the scan was made without a database: nothing to compare with
-READS_MORE = "reads_more"  # the data is the same as last time: Sussus itself reads more
+READS_MORE = "reads_more"  # not new to the data of last time: Sussus itself reads more
 END = "end_of_life"
 UPDATE = "update"  # one that names no CVE
 NEW, EXPLOITED, RATED = "new", "exploited", "rated"  # the last two: at a lower step before
@@ -141,6 +143,8 @@ class Comparison:
     engagement_id: str
     at: datetime
     sources: dict[str, str]  # source -> its last sync
+    outdated: list[str] = field(default_factory=list)  # sources an older Sussus read
+    readers: dict[str, str] = field(default_factory=dict)  # and by which reader each was read
     found: list[Found] = field(default_factory=list)
     # What scans made without a database had already: told as a number, by scan.
     first: dict[str, list[Found]] = field(default_factory=dict)
@@ -233,7 +237,10 @@ class _Known:
     matched: bool  # it had a database itself ...
     with_data: bool  # ... or its data was compared before now
     stored: dict[str, Stored]  # as the scan left them
+    conditional: set[str] = field(default_factory=set)  # what only held on a condition
     rows: dict[str, list[StepsRecord]] = field(default_factory=dict)
+    # With what it was last compared, services and (True) what the checks read. None: nothing.
+    compared: dict[bool, _Before | None] = field(default_factory=dict)
 
     def has(self, what: str) -> bool:
         return what in self.stored or what in self.rows
@@ -308,6 +315,8 @@ def compare(
         engagement_id=engagement_id,
         at=now,
         sources=sources,
+        outdated=list(db.outdated_sources()),
+        readers=db.readers(),
         stale=[text for name, text in old.items() if sources.get(name)],
         never_synced=[name for name in old if not sources.get(name)],
     )
@@ -350,6 +359,8 @@ def compare(
             continue
         snapshot = ScanSnapshot.from_store(store, scan.id)
         known[scan.id] = _known(store, snapshot, started, scan.id in watched)
+        for by_check in (False, True):
+            known[scan.id].compared[by_check] = _compared(scan.id, info, last, by_check)
         had |= {name for name, at in _scan_sources(info).items() if at}
         for host in snapshot.hosts:
             if host.address in read and read[host.address].services >= now - MAX_AGE:
@@ -380,9 +391,7 @@ def compare(
             told = ((scan_id, key) for scan_id in scans if known[scan_id].has(key))
             it.seen_in = tuple(dict.fromkeys((*it.seen_in, *told)))
         after = {
-            one.finding.id
-            for one in held.values()
-            if _tell(out, one, judge, known, decisions, _same_data(out, one, last))
+            one.finding.id for one in held.values() if _tell(out, one, judge, known, decisions)
         }
         _gone(out, store, ordered, held, after)
     out.found.sort(key=_worst_first)
@@ -540,7 +549,9 @@ def _known(
         # Four fields of each: a store can hold ninety scans.
         stored={thing(f): Stored(f.cve, f.kev, f.severity, f.epss) for f in snapshot.findings},
     )
-    things = _things(store, snapshot.scan.id, snapshot.findings)
+    every = _seen(store, snapshot.scan.id, snapshot.findings).values()
+    known.conditional = {thing(f) for f in every if f.condition}
+    things = _things(every)
     for row in store.steps(snapshot.scan.id):
         known.rows.setdefault(things.get(row.finding_id, row.finding_id), []).append(row)
     return known
@@ -552,10 +563,9 @@ def _seen(store: EngagementStore, scan_id: str, findings: Iterable[Finding]) -> 
     return {f.id: f for f in (*(Finding.model_validate(one) for one in later), *findings)}
 
 
-def _things(store: EngagementStore, scan_id: str, findings: Iterable[Finding]) -> dict[str, str]:
-    """``thing`` by finding id, for the findings of a scan and of its comparisons whose id
-    can change with the data."""
-    every = _seen(store, scan_id, findings).values()
+def _things(every: Iterable[Finding]) -> dict[str, str]:
+    """``thing`` by finding id, for the findings of a scan and of its comparisons (``_seen``)
+    whose id can change with the data."""
     return {f.id: what for f in every if (what := thing(f)) != f.id}
 
 
@@ -757,15 +767,67 @@ def _something_else(held: _Held, newer: _View) -> bool:
     return bool(now) and asked and was.keys().isdisjoint(now)
 
 
-def _same_data(out: Comparison, held: _Held, last: tuple[str, dict[str, Any]] | None) -> bool:
-    """Whether the data is what it was when this host was last compared: then what is new
-    comes from a change in Sussus."""
-    view = held.view
-    if last is not None and view.snapshot.scan.id in (last[1].get("scans") or {}):
-        then, code = _sources(last), last[1].get("matching")
-    else:
-        then, code = _scan_sources(view.info), view.info.get("matching")
-    return then == out.sources and code != fingerprint()
+@dataclass(frozen=True, slots=True)
+class _Before:
+    """What a host was last compared with."""
+
+    sources: Mapping[str, Any] = field(default_factory=dict)
+    code: object = None
+    # Empty in a run or a scan from before they were kept: no source had a number then.
+    readers: Mapping[str, str] = field(default_factory=dict)
+
+    def had(self, out: Comparison, finding: Finding, item: Item, judge: Judge) -> bool:
+        """Whether the data of then had this already: what is new comes from Sussus itself,
+        which compares in a new way or reads more of a record.
+
+        When the data is newer too, only a version match can be told apart, one that nobody has
+        told, or that was told with a condition which is gone: no source has changed what it
+        says of the CVE since. Otherwise a host with an old server would get years of
+        vulnerabilities as today's news.
+        """
+        if self.sources == out.sources:
+            return self.code != fingerprint()
+        was = {s for s in CVE_SOURCES if self.sources.get(s)}
+        now = {s for s in CVE_SOURCES if out.sources.get(s)}
+        moved = {s for s in now if self.sources.get(s) != out.sources[s]}
+        if finding.plugin_id != MATCH_PLUGIN_ID or not now <= was or not self._other_way(out):
+            return False
+        if not moved.isdisjoint(out.outdated):
+            return False  # one that has not said yet when it changed the record
+        if item.step is Step.EXPLOITED:
+            since, kev = judge.in_kev_since(item.cve), when(self.sources.get("kev"))
+            if since is None or kev is None or since >= kev.date():
+                return False
+        return unchanged_since(judge.changed(item.cve), [self.sources[s] for s in moved])
+
+    def _other_way(self, out: Comparison) -> bool:
+        read = {s: self.readers.get(s, "") for s in out.readers if self.sources.get(s)}
+        return self.code != fingerprint() or any(out.readers[s] != r for s, r in read.items())
+
+
+def _compared(
+    scan_id: str,
+    info: Mapping[str, Any],
+    last: tuple[str, dict[str, Any]] | None,
+    by_check: bool,
+) -> _Before | None:
+    if last is not None and scan_id in (last[1].get("scans") or {}):
+        run = last[1]
+        return _Before(_sources(last), run.get("matching"), run.get("readers") or {})
+    if not info.get("vulndb"):
+        return None
+    if by_check and info.get("component_sources"):
+        code = info.get("component_matching", info.get("matching"))
+        return _Before(info["component_sources"], code, info.get("component_readers") or {})
+    return _Before(_scan_sources(info), info.get("matching"), info.get("vulndb_readers") or {})
+
+
+def _before(held: _Held, known: Mapping[str, _Known]) -> _Before:
+    """That of the scan that has the finding, or of the last one before it when that scan was
+    made without a database."""
+    scans = [held.view.snapshot.scan.id, *(scan for scan, _ in reversed(held.seen_in))]
+    by_check = bool(held.finding.via) and not held.finding.via.startswith("ssh:")
+    return next((b for s in scans if (b := known[s].compared[by_check]) is not None), _Before())
 
 
 def _heard(held: _Held, judge: Judge, known: Mapping[str, _Known]) -> dict[str, _Heard]:
@@ -797,7 +859,6 @@ def _tell(
     judge: Judge,
     known: Mapping[str, _Known],
     decisions: Mapping[str, TriageRecord],
-    same_data: bool,
 ) -> bool:
     """Put what came after the scan in ``out``. True when there is any, told or not."""
     finding, view = held.finding, held.view
@@ -805,7 +866,7 @@ def _tell(
     items = judge.items(finding, view.facts)
     if not items:
         return False
-    history = _heard(held, judge, known)
+    history, before = _heard(held, judge, known), _before(held, known)
     scanned = known[view.snapshot.scan.id]
     if view.facts.decided_by_packages(finding):
         # Kept with this scan, also when an older one has it: that is left out one day.
@@ -819,6 +880,11 @@ def _tell(
     held_back: list[Told] = []
     any_after = False
     later_updates = set()
+    # It was told as one that holds on a condition ("only on Windows"), and the data does not
+    # say so any more. That can be news, or a source that was read again.
+    lifted = not finding.condition and any(
+        name in known[scan].conditional for scan, name in held.seen_in
+    )
     for item in items:
         heard = history.get(item.cve) or _Heard()
         if is_openssh_server(what):
@@ -843,7 +909,9 @@ def _tell(
             unheard = not heard.reported and heard.since is Step.NONE
             # Unless a scan with a database saw the program, and could not know this yet.
             number = unheard and not any(known[one].with_data for one, _ in held.seen_in)
-            why = FIRST if number else _why(finding, item, heard, same_data)
+            same_data = before.sources == out.sources
+            had = (unheard or same_data or lifted) and before.had(out, finding, item, judge)
+            why = FIRST if number else _why(finding, item, heard, had)
         else:
             why = heard.why
             if own < item.step:
@@ -898,10 +966,10 @@ def _carry(out: Comparison, held: _Held, known: Mapping[str, _Known]) -> None:
                     steps.setdefault(step, set()).update(cves)
 
 
-def _why(finding: Finding, item: Item, heard: _Heard, same_data: bool) -> str:
+def _why(finding: Finding, item: Item, heard: _Heard, had: bool) -> str:
     if finding.plugin_id in END_OF_LIFE:  # by the date alone, not by data or code
         return END
-    if same_data:
+    if had:
         return READS_MORE
     if item.cve == "":
         return UPDATE
@@ -1023,7 +1091,7 @@ def _package_list(login: Mapping[str, Any]) -> bool:
 
 def told_by(store: EngagementStore, scan_id: str) -> dict[str, dict[str, Step]]:
     """What a scan itself told, by ``thing``. Not what the host's package list decides."""
-    things = _things(store, scan_id, store.findings(scan_id))
+    things = _things(_seen(store, scan_id, store.findings(scan_id)).values())
     return {
         things.get(row.finding_id, row.finding_id): from_steps(row.steps)
         for row in store.steps(scan_id)
@@ -1076,6 +1144,7 @@ def keep(store: EngagementStore, comparison: Comparison) -> None:
         at,
         {
             "sources": comparison.sources,
+            "readers": comparison.readers,
             "had": comparison.had,
             "matching": fingerprint(),
             "scans": {key: start.isoformat() for key, (start, _) in comparison.scans.items()},

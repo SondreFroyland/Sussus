@@ -36,6 +36,8 @@ from sussus.matching.matcher import (
     findings_for_host,
     unknown_versions,
 )
+from sussus.matching.program_findings import PLUGIN_IDS as PROGRAM_PLUGIN_IDS
+from sussus.matching.program_findings import ProgramsData, on_ports, program_match
 from sussus.matching.windows import EOL_PLUGIN_ID as WINDOWS_EOL_PLUGIN_ID
 from sussus.matching.windows import (
     KEV_OTHER_PLUGIN_ID,
@@ -76,6 +78,7 @@ MATCHED_PLUGIN_IDS = frozenset(
         UPDATE_PLUGIN_ID,
         DOTNET_PLUGIN_ID,
         OPENSSH_PLUGIN_ID,
+        *PROGRAM_PLUGIN_IDS,
     }
 )
 # What a login to Windows says has this in its ``via``.
@@ -167,6 +170,9 @@ def derive(
     if "microsoft" not in memo:
         memo["microsoft"] = MsrcData(db)
     microsoft: MsrcData = memo["microsoft"]
+    today = now.astimezone(UTC).date().isoformat()
+    if ("programs", today) not in memo:
+        memo["programs", today] = ProgramsData(db, today)
     earlier: dict[str, Mapping[str, str]] = {}  # the guesses that an earlier round answered
     stands: set[str] = set()
     for record in ssh_records:
@@ -185,7 +191,17 @@ def derive(
             if same not in memo:
                 memo[same] = windows_match(microsoft, login, now, read)
             found, updates = memo[same]
-            match = replace(found, notes=list(found.notes))
+            match = replace(found, notes=list(found.notes), findings=list(found.findings))
+            ports = [
+                one
+                for host in hosts
+                if host.address == login.host
+                for one in on_ports(host, components)
+            ]
+            programs = program_match(memo["programs", today], login, now, read, ports)
+            if programs is not None:
+                match.programs = programs.record
+                match.findings += programs.findings
             before = record.get("matching") or {}
             if judged_more(before, match):
                 # Newer data has lost a source, or is older: what was said with more stands.

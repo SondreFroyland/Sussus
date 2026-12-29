@@ -20,8 +20,8 @@ The suggestion, first rule that applies:
    the engagement's ``ssh`` section names the host and the login did not happen,
    the run did not finish or the packages read were compared with nothing (no
    vulnerability database, or no advisories for the distribution;
-   ``ssh.inventory.ssh_gaps``), or the updates of a Windows host are not known
-   (``matching/windows_gaps.py``).
+   ``ssh.inventory.ssh_gaps``), or the updates or the installed programs of a Windows
+   host are not known (``matching/windows_gaps.py``).
    A host that could not be fully checked is never called "most likely not
    vulnerable".
 3. **likely_not_vulnerable**: nothing above; only low and informational

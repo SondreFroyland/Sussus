@@ -42,6 +42,7 @@ class _Score:
     not_named: int  # flaws that Mozilla does not say whether the line has
     ends: tuple[str, ...]  # the last releases that are known to have what is left
     maybe_ends: tuple[str, ...]  # and those that may have it
+    maybe_fixes: tuple[str, ...]  # the fixes that are named for what it may have
 
 
 @dataclass(slots=True)
@@ -191,9 +192,17 @@ class Advisor:
         """No later release is known. The flaws say up to where they are known."""
         score = self._score(installed)
         ends = score.ends if score.affected else score.maybe_ends
-        if not score.affected and not ends:
-            return None  # what it may have is fixed in a line that one cannot go to
-        return self._later_than(installed, ends)
+        if score.affected or ends:
+            return self._later_than(installed, ends)
+        # Named for another system only, or in a line that one cannot go to.
+        fixes = [one for one in score.maybe_fixes if self._is_later(one, installed)]
+        if not fixes:
+            return None
+        return self._in_line([at(self.data.program, in_order(fixes)[-1])])
+
+    def _is_later(self, version: str, installed: Installed) -> bool:
+        line = at(self.data.program, version).line
+        return line == installed.line and compare(version, installed.version) == 1
 
     def _score(self, release: Installed) -> _Score:
         found = self._scores.get(release)
@@ -204,6 +213,7 @@ class Advisor:
     def _judge(self, release: Installed) -> _Score:
         affected, possible, ends, not_named = set(), set(), [], 0
         maybe_ends: list[str] = []
+        maybe_fixes: list[str] = []
         for flaw in self.data.flaws:
             verdict = judge(self.data, release, flaw)
             if verdict.answer == "affected":
@@ -212,10 +222,17 @@ class Advisor:
             elif verdict.answer == "possible":
                 possible.add(flaw.cve_id)
                 maybe_ends += _last(verdict.span)
+                if verdict.span is not None and verdict.span.end and not verdict.span.with_end:
+                    maybe_fixes.append(verdict.span.end)
             elif verdict.why is Why.LINE_NOT_NAMED:
                 not_named += 1
         return _Score(
-            frozenset(affected), frozenset(possible), not_named, tuple(ends), tuple(maybe_ends)
+            frozenset(affected),
+            frozenset(possible),
+            not_named,
+            tuple(ends),
+            tuple(maybe_ends),
+            tuple(maybe_fixes),
         )
 
 

@@ -247,6 +247,9 @@ class HostMatch:
     # Windows past its end of support: whether the host gets Extended Security Updates. None
     # when nothing read shows it.
     esu: bool | None = None
+    # Windows: what was judged of the installed programs (matching/program_findings.py). None
+    # when the scan was not to read the list.
+    programs: dict[str, Any] | None = None
     # Not stored: support has ended, and the way on is "esu" or "upgrade".
     support_ended: str = ""
     notes: list[str] = field(default_factory=list)
@@ -261,6 +264,7 @@ class HostMatch:
             "answered": self.answered,
             "other_build": self.other_build,
             "esu": self.esu,
+            "programs": self.programs,
         }
         return {
             "release": self.release,

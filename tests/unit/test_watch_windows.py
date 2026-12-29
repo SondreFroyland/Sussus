@@ -4,10 +4,12 @@ the network's guesses that a login has answered. The data is that of test_window
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+import shutil
+from collections.abc import Iterable, Iterator
 from dataclasses import replace
 from datetime import UTC, date, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -24,12 +26,15 @@ from sussus.matching.windows_missing import (
 from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
 from sussus.matching.windows_update import update_line
 from sussus.report.diff import Change, ScanSnapshot, diff_scans
+from sussus.report.exports import report_to_dict
+from sussus.report.model import build_report
 from sussus.report.since import SinceScan, counted, since_scan
 from sussus.report.verdict import host_verdicts
 from sussus.scan.runner import ScanSummary
 from sussus.service.scan import finalize_findings
 from sussus.service.schedule import HELD_BACK
-from sussus.ssh.inventory import SshHostResult
+from sussus.ssh.inventory import CommandRun, SshHostResult
+from sussus.store.db import EngagementStore
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.models import CveRecord, EolRelease, KevEntry, WindowsFix
 from sussus.vulndb.sources.kev import parse_catalog
@@ -58,6 +63,7 @@ DECEMBER = "2026-Dec"
 OPENSSH_FLAW = "CVE-2026-97816"
 LANGUAGES: tuple[Lang, ...] = ("nb", "en")
 FAILED = SshHostResult(ADDRESS, "auth_failed")
+MISMATCH = SshHostResult(ADDRESS, "host_key_mismatch")
 HOST = Host(address=ADDRESS, services=(Service(port=22, name="ssh"), SMB))
 SEEN = ComponentSeen(
     host=ADDRESS,
@@ -105,6 +111,12 @@ def december(world: World) -> None:
         world.db.replace_windows_fixes(DECEMBER, parse_document(DECEMBER, path.read_bytes()).fixes)
     world.synced("msrc")
     exploited(world, *EXPLOITED)
+
+
+def newest(rows: Iterable[WindowsFix]) -> WindowsFix:
+    """One of the rows of the newest ordinary update for Server 2022."""
+    mine = [r for r in rows if r.release == "server-2022" and r.kind == "ordinary"]
+    return max(mine, key=lambda r: (r.revision, r.cve_id))
 
 
 def finding_of(world: World, scan: str, plugin: str = UPDATE_PLUGIN_ID) -> Finding | None:
@@ -247,13 +259,45 @@ def test_the_month_of_an_update_is_not_that_of_the_document(world: World) -> Non
     assert data is not None
     late, early = "CVE-2026-111497", "CVE-2026-122184"
     assert [data.first_month[c] for c in (late, early)] == ["2026-10", "2026-12"]
-    assert [data.came_in(c, 5761) for c in (late, early)] == [("2026-11", True)] * 2
+    assert [data.came_in(c, 5761, "ordinary") for c in (late, early)] == [("2026-11", True)] * 2
     # One beside the monthly one has no day that Microsoft's data tells.
-    assert data.came_in("CVE-2025-59287", 4294) == ("2025-10", False)
+    assert data.came_in("CVE-2025-59287", 4294, "ordinary") == ("2025-10", False)
     # .NET Framework: August's document names October's update for one of its flaws.
     dotnet = {fix.kb: cve for cve, fix in data.dotnet["4.8.1"].items()}
     assert data.kb_month["5127693"] == "2026-10"
     assert data.dotnet_came_in(dotnet["5127693"]) == "2026-10"
+
+
+def test_the_month_of_an_update_that_two_documents_name(world: World) -> None:
+    """Rows as Microsoft has them (2026-12-29), shortened: August's document got September's
+    update for .NET Framework, an extra update for September's own, and May's document names a
+    hotpatch from March beside the update for ordinary hosts."""
+
+    def row(month: str, cve: str, revision: int, kb: str, kind: str = "ordinary") -> WindowsFix:
+        return WindowsFix(month, month, "a-release", "", cve, kind, revision, kb, "Windows")
+
+    rows = [
+        row("2026-03", "CVE-2026-1", 4893, "KB3"),
+        row("2026-03", "CVE-2026-2", 4830, "KB3H", "hotpatch"),
+        row("2026-03", "CVE-2026-3", 4830, "KB3H", "hotpatch"),
+        *(row("2026-05", f"CVE-2026-{n}", 5139, "KB5") for n in (4, 5, 6)),
+        row("2026-05", "CVE-2026-4", 4830, "KB3H", "hotpatch"),
+        *(row("2026-08", f"CVE-2026-{n}", 5400, "KB8") for n in (7, 8, 9)),
+        row("2026-08", "CVE-2026-10", 5510, "KB9X"),
+        *(row("2026-09", f"CVE-2026-{n}", 5500, "KB9") for n in (11, 12, 13)),
+        row("2026-08", "CVE-2026-14", 9345, "KB9N", "dotnet-4.8.1"),
+        row("2026-09", "CVE-2026-15", 9345, "KB9N", "dotnet-4.8.1"),
+    ]
+    with world.db.transaction():
+        for month in {r.month for r in rows}:
+            world.db.replace_windows_fixes(month, [r for r in rows if r.month == month])
+    data = MsrcData(world.db).release("a-release", "")
+    assert data is not None
+    assert data.dotnet_came_in("CVE-2026-14") == "2026-09"
+    assert data.came_in("CVE-2026-10", 5500, "ordinary") == ("2026-09", False)
+    # The host is said to lack May's update, and cannot install the hotpatch.
+    assert data.came_in("CVE-2026-4", 4800, "ordinary") == ("2026-05", True)
+    assert data.came_in("CVE-2026-4", 4800, "hotpatch")[0] == "2026-03"
 
 
 def test_an_older_update_is_sure_whatever_document_names_the_flaw(world: World) -> None:
@@ -550,6 +594,51 @@ def test_a_database_without_cisas_catalogue_changes_no_finding(world: World) -> 
     assert finding_of(world, scan, OPENSSH_PLUGIN_ID) == before
 
 
+READS = ("get_scan", "hosts", "findings", "ssh_hosts", "scan_info", "tasks", "first_seen")
+
+
+@pytest.mark.parametrize("read", READS)
+def test_a_report_and_a_diff_tell_of_one_state(
+    world: World, monkeypatch: pytest.MonkeyPatch, read: str
+) -> None:
+    """The scan's matching is stored by another process while they read the store."""
+    old = world.scan(0, HOST, ssh=(login(revision=5761),))
+    scan = world.scan(1, HOST, ssh=(login(revision=5761),), with_data=False)
+    summary = ScanSummary(scan_id=scan, status="completed", engine="nmap", hosts=[HOST])
+    real = getattr(EngagementStore, read)
+    waiting: list[str] = []
+
+    def stored_meanwhile(self: EngagementStore, *args: Any) -> Any:
+        if waiting:
+            waiting.clear()
+            assert finalize_findings(summary, scan, world.path, world.db.path).error is None
+        return real(self, *args)
+
+    monkeypatch.setattr(EngagementStore, read, stored_meanwhile)
+
+    def report(store: EngagementStore) -> Any:
+        return report_to_dict(build_report(store, scan, lang="en", plugins={}, now=world.now))
+
+    def changes(store: EngagementStore) -> Any:
+        diff = diff_scans(ScanSnapshot.from_store(store, old), ScanSnapshot.from_store(store, scan))
+        return [(e.change, e.reason, e.finding.id) for e in diff.entries]
+
+    path = world.path
+    for name, tell in (("report", report), ("diff", changes)):
+        world.path = path.with_name(f"{name}.sqlite")
+        shutil.copy(path, world.path)
+        store = world.store()
+        before = tell(store)
+        waiting.append(read)
+        meanwhile = tell(store)
+        assert not waiting or (name == "diff" and read in ("first_seen", "tasks"))
+        waiting.clear()
+        finalize_findings(summary, scan, world.path, world.db.path)
+        after = tell(store)
+        store.close()
+        assert before != after and meanwhile in (before, after)
+
+
 def test_a_scan_without_a_database_leaves_no_gap_that_was_filled_later(world: World) -> None:
     scan = world.scan(1, ssh_host("for_Windows_8.1"), with_data=False)
 
@@ -634,11 +723,12 @@ def test_a_flaw_beside_a_later_update_counts_as_what_it_is(
     assert verdict.suggested.level == level
 
 
-@pytest.mark.parametrize("again", [False, True])
+@pytest.mark.parametrize(("again", "unread"), [(False, False), (True, False), (False, True)])
 def test_diff_says_when_watch_told_of_updates_whose_id_has_changed(
-    world: World, again: bool
+    world: World, again: bool, unread: bool
 ) -> None:
-    old = world.scan(1, HOST, ssh=(login(revision=5870),))
+    """The title has no month when the login did not read which updates the host gets."""
+    old = world.scan(1, HOST, ssh=(login(26100, 33822),))
     world.now = world.now.replace(day=9)
     december(world)
     (found,) = world.look(9).news
@@ -647,12 +737,14 @@ def test_diff_says_when_watch_told_of_updates_whose_id_has_changed(
     exploited(world, *EXPLOITED, cve)
     if again:
         world.look(12)
-    new = world.scan(13, HOST, ssh=(login(revision=5870),))
+    result = packages_unread(26100, 33822) if unread else login(26100, 33822)
+    new = world.scan(13, HOST, ssh=(result,))
     store = world.store()
     diff = diff_scans(ScanSnapshot.from_store(store, old), ScanSnapshot.from_store(store, new))
     store.close()
     (entry,) = [e for e in diff.entries if e.finding.plugin_id == UPDATE_PLUGIN_ID]
     assert entry.change is Change.NEW and entry.finding.id != found.finding.id
+    assert (entry.finding.title == found.finding.title) is not unread
     assert entry.told == day
 
 
@@ -672,7 +764,31 @@ def test_missing_updates_stand_once_when_their_id_changes_and_a_source_is_missin
     assert left.finding.id != first.finding.id and left.finding.kev
 
 
-def fresh_database(world: World, **without: bool) -> None:
+def test_a_serious_flaw_stays_sure_when_a_source_is_missing(world: World) -> None:
+    """Rated after the scan. Then the database is made again without NVD, with newer updates."""
+    scan = world.scan(1, HOST, ssh=(login(revision=5761),))
+    before = finding_of(world, scan)
+    assert before is not None
+    cve = next(c for c in before.cve if world.db.kev(c) is None)
+    world.cve(cve, score=8.8)
+    assert told(world.look(3))[cve] == (Step.SERIOUS, None)
+
+    def level() -> str:
+        store = world.store()
+        (verdict,) = host_verdicts(store, scan, world.now.date())
+        store.close()
+        assert verdict.suggested is not None
+        return verdict.suggested.level
+
+    assert level() == "likely_vulnerable"
+    world.now = world.now.replace(day=9)
+    fresh_database(world, nvd=False)
+    for when in (10, 11):
+        assert "nvd" in str(world.look(when).missing)
+        assert level() == "likely_vulnerable"
+
+
+def fresh_database(world: World, nvd: bool = True, **without: bool) -> None:
     """The database is made again, with December's updates."""
     world.db.close()
     world.db = VulnDb(world.path.parent / "fresh.sqlite")
@@ -680,7 +796,8 @@ def fresh_database(world: World, **without: bool) -> None:
     path = FIXTURES / "msrc" / f"{DECEMBER}.json"
     with world.db.transaction():
         world.db.replace_windows_fixes(DECEMBER, parse_document(DECEMBER, path.read_bytes()).fixes)
-    world.synced()
+    if nvd:
+        world.synced()
 
 
 def test_without_cisas_catalogue_an_exploited_flaw_stays_one(world: World) -> None:
@@ -758,6 +875,15 @@ def night(world: World, when: float, result: SshHostResult, version: str = "10.0
     return world.scan(when, HOST, components=(seen,), ssh=(result,), info={"schedule": "nightly"})
 
 
+def packages_unread(build: int, revision: int) -> SshHostResult:
+    """A login that did not learn whether the host gets hotpatches."""
+    result = login(build, revision, packages=())
+    assert result.windows is not None
+    result.windows.packages = None
+    result.commands[4] = CommandRun("win-packages", 1)
+    return result
+
+
 def held(world: World, scan: str) -> set[str]:
     store = world.store()
     try:
@@ -806,7 +932,7 @@ def test_a_new_flaw_of_an_openssh_server_waits_for_a_login(world: World) -> None
     with world.db.transaction():
         path = FIXTURES / "msrc" / f"{DECEMBER}.json"
         rows = parse_document(DECEMBER, path.read_bytes()).fixes
-        like = next(r for r in rows if r.release == "server-2022" and r.kind == "ordinary")
+        like = newest(rows)
         row = replace(like, cve_id=flaw, component=OPENSSH_COMPONENT)
         world.db.replace_windows_fixes(DECEMBER, [*rows, row])
     world.cve(flaw, score=8.1)
@@ -849,7 +975,8 @@ def test_an_exploited_flaw_of_a_server_that_a_login_showed(world: World, own: bo
         ((FAILED,), False),  # nothing says which release it is
         ((login(), GITHUB), False),
         ((login(), GITHUB, FAILED), False),
-        ((login(), SshHostResult(ADDRESS, "host_key_mismatch")), False),  # another machine?
+        ((login(), MISMATCH), False),  # another machine?
+        ((login(), MISMATCH, FAILED), False),
     ],
 )
 def test_watch_knows_the_flaws_of_an_openssh_server_from_the_last_login(
@@ -865,7 +992,61 @@ def test_watch_knows_the_flaws_of_an_openssh_server_from_the_last_login(
     assert world.look(6).news == []
 
 
-@pytest.mark.parametrize("less", ["older data", ".NET unread"])
+def test_an_exploited_flaw_is_not_told_again_after_another_machine_answered(world: World) -> None:
+    exploited(world, OPENSSH_FLAW)
+    for when, result in enumerate((login(), MISMATCH, FAILED, MISMATCH, FAILED)):
+        openssh_night(world, when, result)
+        assert told(world.look(when + 0.5), OPENSSH_PLUGIN_ID) == {}
+
+
+TWO_SERVERS = Host(
+    address=ADDRESS,
+    services=(
+        ssh_host("for_Windows_9.5").services[0],
+        ssh_host("for_Windows_8.1").services[0].model_copy(update={"port": 2222}),
+        SMB,
+    ),
+)
+
+
+@pytest.mark.parametrize("why", ["another port", "release unread"])
+@pytest.mark.parametrize("login_last", [True, False])
+def test_a_login_that_could_not_name_a_servers_flaws_does_not_deny_them(
+    world: World, why: str, login_last: bool
+) -> None:
+    """A login on port 22 says nothing of the server on 2222, and one that did not read whether
+    this is a server or a client does not know which flaws it has. The network showed the
+    version of Windows on the other night, and so the flaw."""
+    host = TWO_SERVERS if why == "another port" else ssh_host("for_Windows_8.1")
+    mine = login() if why == "another port" else login(kind="", edition="")
+    shows = tuple(seen_version("10.0.20348"))
+    nights = [(mine, ()), (FAILED, shows)]
+    for when, (result, seen) in enumerate(nights[::-1] if login_last else nights):
+        world.scan(when, host, findings=seen, ssh=(result,), info={"schedule": "nightly"})
+        world.look(when + 0.1)
+    exploited(world, OPENSSH_FLAW)
+    # When the login came last, that is the newest answer: the flaws are not known then.
+    expected = {} if login_last else {OPENSSH_FLAW: (Step.EXPLOITED, None)}
+    assert told(world.look(5), OPENSSH_PLUGIN_ID) == expected
+
+
+def test_a_login_of_a_resumed_scan_names_the_flaws_of_a_newer_scans_server(world: World) -> None:
+    older = world.scan(1, SSH_ONLY)
+    stages(world, older, 1, "ports", "checks")
+    newer = world.scan(3, SSH_ONLY, ssh=(FAILED,))
+    stages(world, newer, 3, "ports", "checks", "ssh")
+    store = world.store()
+    store.save_ssh_host(older, ADDRESS, login().record())
+    store.close()
+    stages(world, older, 5, "ssh")
+    summary = ScanSummary(scan_id=older, status="completed", engine="nmap", hosts=[SSH_ONLY])
+    assert finalize_findings(summary, older, world.path, world.db.path).error is None
+    assert told(world.look(6), OPENSSH_PLUGIN_ID) == {}
+    exploited(world, OPENSSH_FLAW)
+    assert told(world.look(7), OPENSSH_PLUGIN_ID) == {OPENSSH_FLAW: (Step.EXPLOITED, None)}
+
+
+@pytest.mark.parametrize("less", ["older data", ".NET unread", "packages unread"])
 def test_flaws_that_one_night_did_not_name_are_not_told_again(world: World, less: str) -> None:
     december(world)
     # Server 2016's .NET Framework is updated with Windows, when it is read which one it has.
@@ -873,21 +1054,85 @@ def test_flaws_that_one_night_did_not_name_are_not_told_again(world: World, less
     unread = login(14393, 8519, dotnet_release=None)
     if less == "older data":
         whole = unread = login(revision=5761)
+    elif less == "packages unread":  # can be a hotpatched host: some flaws stay undecided
+        whole, unread = login(26100, 33822), packages_unread(26100, 33822)
     counts, last = [], ""
-    for when, result in enumerate((whole, unread, whole)):
-        old = when == 1 and less == "older data"
+    # Also with a login that failed in between.
+    for when, result in enumerate((whole, unread, whole, unread, FAILED, whole)):
+        old = result is not FAILED and when in (1, 3) and less == "older data"
         with world.db.transaction():
             path = FIXTURES / "msrc" / f"{DECEMBER}.json"
             rows = () if old else parse_document(DECEMBER, path.read_bytes()).fixes
             world.db.replace_windows_fixes(DECEMBER, rows)
-        scan = night(world, 9 + when, result, "10.0.14393" if whole != unread else "10.0.20348")
+        assert whole.windows is not None
+        scan = night(world, 9 + when, result, f"10.0.{whole.windows.build}")
         now = finding_of(world, scan)
-        assert now is not None
-        counts.append(len(now.cve))
+        counts.append(0 if now is None else len(now.cve))
         if last:
             assert noticed(world, last, scan, Severity.LOW) == ([], [])
         last = scan
-    assert counts[0] == counts[2] > counts[1]
+    assert counts[0] == counts[2] == counts[5] > counts[1] == counts[3] > counts[4] == 0
+
+
+@pytest.mark.parametrize("had_it", [True, False])
+def test_a_serious_flaw_that_the_host_lacks_again_is_news(world: World, had_it: bool) -> None:
+    """November's update fixed it, and then Microsoft names a later update for it."""
+    december(world)
+    path = FIXTURES / "msrc" / "2026-Nov.json"
+    rows = parse_document("2026-Nov", path.read_bytes()).fixes
+    of_november = [r for r in rows if r.release == "server-2022" and r.kind == "ordinary"]
+    flaw = min(r.cve_id for r in of_november if r.revision == 5870 and not world.db.kev(r.cve_id))
+    world.cve(flaw, score=8.8)
+    first = night(world, 9, login(revision=5761 if had_it else 5870))
+    second = night(world, 10, login(revision=5870))
+    before = finding_of(world, second)
+    assert before is not None and flaw not in before.cve
+    # What it still lacks was told the night before; its id is another one, and it is not rated.
+    assert noticed(world, first, second) == ([], [])
+    assert noticed(world, second, third := night(world, 11, login(revision=5870))) == ([], [])
+    december_rows = parse_document(
+        DECEMBER, (FIXTURES / "msrc" / f"{DECEMBER}.json").read_bytes()
+    ).fixes
+    later = newest(december_rows)
+    revised = {
+        replace(r, revision=later.revision, kb=later.kb)
+        if (r.cve_id, r.release, r.kind) == (flaw, "server-2022", "ordinary")
+        else r
+        for r in rows
+    }
+    with world.db.transaction():
+        world.db.replace_windows_fixes("2026-Nov", revised)
+    fourth = night(world, 12, login(revision=5870))
+    now = finding_of(world, fourth)
+    assert now is not None and now.id == before.id and flaw in now.cve
+    assert noticed(world, third, fourth) == ([], [([flaw], False)])
+    assert noticed(world, fourth, night(world, 13, login(revision=5870))) == ([], [])
+
+
+@pytest.mark.parametrize("own", [True, False])
+def test_a_new_flaw_of_a_server_from_the_network(world: World, own: bool) -> None:
+    """Named from the network on a night without a login. A build from GitHub does not have
+    it, and that a login read which server it is counts until another one does."""
+    host = SSH_ONLY.model_copy(update={"services": (*SSH_ONLY.services, *HOST.services)})
+    shows = tuple(seen_version("10.0.20348"))
+
+    good, flaw = login() if own else GITHUB, "CVE-2026-90001"
+    said, last = [], ""
+    for when, result in enumerate((good, FAILED, FAILED, good, login(), FAILED)):
+        if when == 2:
+            path = FIXTURES / "msrc" / "2026-Nov.json"
+            rows = parse_document("2026-Nov", path.read_bytes()).fixes
+            row = replace(newest(rows), cve_id=flaw, component=OPENSSH_COMPONENT)
+            with world.db.transaction():
+                world.db.replace_windows_fixes("2026-Nov", [*rows, row])
+            world.cve(flaw, score=8.1)
+        scan = world.scan(when, host, findings=shows, ssh=(result,), info={"schedule": "nightly"})
+        if last:
+            said.append(noticed(world, last, scan))
+        last = scan
+    # Night 4 finds Windows' own server where GitHub's was, which was told as High already.
+    assert [fresh for fresh, _ in said] == [[]] * 5
+    assert [worse for _, worse in said] == [[], [([flaw], False)] if own else [], [], [], []]
 
 
 def test_a_login_of_a_resumed_scan_answers_the_guesses_of_a_newer_one(world: World) -> None:

@@ -144,16 +144,21 @@ class ReleaseData:
     first_month: dict[str, str] = field(default_factory=dict)  # CVE -> of its first document
     kb_month: dict[str, str] = field(default_factory=dict)  # an update -> the month it came in
 
-    def came_in(self, cve: str, revision: int) -> tuple[str, bool]:
+    def came_in(self, cve: str, revision: int, kind: str) -> tuple[str, bool]:
         """The month of the first update above ``revision`` that fixes a flaw, and whether it
         is that month's own update. The document that names the flaw can be of an earlier
         month, when the fix came later, or of a later one, when the flaw became known after
-        its fix."""
+        its fix. ``kind``: of the updates the host gets. An ordinary host cannot install a
+        hotpatch, which Microsoft may have made earlier."""
         fix = self.line.fixes.get(cve, Fix())
         above = [one for one in fix.ordinary | fix.hotpatch | fix.separate if one[0] > revision]
-        kb = min(above)[1] if above else ""
-        monthly = any(kb == own.kb for own in (*self.line.ordinary, *self.line.hotpatches))
-        return self.kb_month.get(kb) or self.first_month.get(cve, ""), monthly
+        if kind == "ordinary":
+            above = [one for one in above if one not in fix.hotpatch] or above
+        number, kb = min(above, default=(0, ""))
+        monthly = any(kb == m.kb for m in (*self.line.ordinary, *self.line.hotpatches))
+        # Above a month's own update, it cannot be of an earlier month.
+        month = self.kb_month.get(kb) or self.first_month.get(cve, "")
+        return max(month, self.line.month_at(number)), monthly
 
     def dotnet_came_in(self, cve: str) -> str:
         """The same month for the update of .NET Framework that comes apart from Windows'."""
@@ -205,13 +210,14 @@ class MsrcData:
 
 def _months_of(rows: Iterable[WindowsFix]) -> dict[str, str]:
     """The month each update came in: the one that names most flaws for it, as in
-    ``windows_update``. A document names updates of other months too."""
+    ``windows_update``. A document names updates of other months too: of two that name as many,
+    the older one was given a later month's update afterwards."""
     named: dict[tuple[str, str], set[str]] = {}
     for r in rows:
         named.setdefault((r.month, r.kb), set()).add(r.cve_id)
     most: dict[str, tuple[int, str]] = {}
     for (month, kb), cves in sorted(named.items()):
-        if len(cves) > most.get(kb, (0, ""))[0]:
+        if len(cves) >= most.get(kb, (0, ""))[0]:
             most[kb] = (len(cves), month)
     return {kb: month for kb, (_, month) in most.items()}
 

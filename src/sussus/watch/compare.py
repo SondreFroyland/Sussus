@@ -424,8 +424,12 @@ def _ask_earlier_login(db: VulnDb, views: Iterable[_View]) -> None:
     ]
     last: _View | None = None
     servers: dict[tuple[int | None, str], Finding] = {}  # as the last login that could tell
-    for view in ordered:
+    for number, view in enumerate(ordered):
+        known = dict(servers)
         view.snapshot = seen = _with_known_servers(view.snapshot, servers)
+        for older in ordered[:number] if servers != known else ():
+            if older.read.services > view.read.services:  # this is the login of a resumed scan
+                older.snapshot = _with_known_servers(older.snapshot, dict(servers))
         address = seen.hosts[0].address
         if last is not None:
             again = {
@@ -466,19 +470,26 @@ def _with_known_servers(
     seen: ScanSnapshot, servers: dict[tuple[int | None, str], Finding]
 ) -> ScanSnapshot:
     """``servers``: what the last login that could tell said of each outdated OpenSSH server
-    for Windows, by port and title, which has the version. Also that it has no flaws: it can be
-    a build from GitHub."""
+    for Windows, by port and title, which has the version. Also that it has no flaws, when the
+    login to it showed a build from GitHub. Of a server on another port it says no such thing,
+    and nothing when it could not read which Windows this is."""
     record = seen.ssh_hosts.get(seen.hosts[0].address) or {}
     windows = record.get("windows") or {}
     told = {(f.port, f.title): f for f in seen.findings if f.plugin_id == OPENSSH_PLUGIN_ID}
-    if windows.get("build") is not None and windows.get("openssh_packages") is not None:
+    if record.get("status") in HOST_KEY_RESULTS:  # another machine may have the address
         servers.clear()
-        servers.update(told)
-    elif record.get("status") not in HOST_KEY_RESULTS:  # another machine may have the address
-        stands = {told[at].id: one for at, one in servers.items() if at in told}
-        if stands:
-            return replace(seen, findings=[stands.get(f.id, f) for f in seen.findings])
-    return seen
+        return seen
+    if windows.get("build") is not None and windows.get("openssh_packages") is not None:
+        for at in servers.keys() - told.keys():
+            del servers[at]
+        github = not windows["openssh_packages"] and windows.get("packages") is not None
+        for (port, title), f in told.items():
+            if f.cve or (github and port == record.get("port")):
+                servers[port, title] = f
+    stands = {told[at].id: one for at, one in servers.items() if at in told}
+    if not stands:
+        return seen
+    return replace(seen, findings=[stands.get(f.id, f) for f in seen.findings])
 
 
 def _read_at(store: EngagementStore, scan_id: str, fallback: datetime) -> dict[str, Read]:
@@ -802,9 +813,10 @@ def _update_came_after(judge: Judge, finding: Finding, cve: str, view: _View) ->
     if finding.plugin_id == DOTNET_PLUGIN_ID:  # its updates come apart
         return judge.came_after(cve, read, data.dotnet_came_in(cve), "")
     login = view.snapshot.ssh_hosts.get(finding.host) or {}
-    had = ((login.get("matching") or {}).get("updates") or {}).get("month") or ""
-    month, monthly = data.came_in(cve, view.updates.info.revision or 0)
-    return judge.came_after(cve, read, month, had, monthly)
+    updates = (login.get("matching") or {}).get("updates") or {}
+    revision, kind = view.updates.info.revision or 0, updates.get("kind") or ""
+    month, monthly = data.came_in(cve, revision, kind)
+    return judge.came_after(cve, read, month, updates.get("month") or "", monthly)
 
 
 def _carry(out: Comparison, held: _Held, known: Mapping[str, _Known]) -> None:
@@ -1022,7 +1034,7 @@ def _with_stored(store: EngagementStore, found: Found) -> tuple[Found, list[str]
 
 
 def _both(before: Found, found: Found) -> Found:
-    now_said, sure = found.finding, found.sure
+    now_said = found.finding
     more = {
         "kev": now_said.kev or before.finding.kev,
         "cve": tuple(dict.fromkeys((*now_said.cve, *before.finding.cve))),
@@ -1033,11 +1045,18 @@ def _both(before: Found, found: Found) -> Found:
         if now is None or now.item.step < one.item.step:
             told[one.item.cve] = one
     ordered = sorted(told.values(), key=lambda one: (-one.item.step, one.item.cve))
-    if sure is not None and before.sure is not None:
-        worst = min(sure[0], before.sure[0], key=list(Severity).index)
-        sure = (worst, sure[1] or before.sure[1])
+    sure = None
+    if found.sure is not None or before.sure is not None:
+        # Where no update came after the login, all of the finding was sure.
+        parts = [
+            one.sure or (one.finding.severity, one.finding.kev)
+            for one in (found, before)
+            if one.sure or all(t.item.doubt is not Doubt.LATER_UPDATE for t in one.told)
+        ]
+        worst = min((severity for severity, _ in parts), key=list(Severity).index)
+        sure = (worst, any(kev for _, kev in parts))
     finding = now_said.model_copy(update=more)
-    return replace(found, finding=finding, told=tuple(ordered), sure=sure or before.sure)
+    return replace(found, finding=finding, told=tuple(ordered), sure=sure)
 
 
 def as_data(found: Found) -> dict[str, Any]:

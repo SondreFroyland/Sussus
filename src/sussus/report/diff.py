@@ -303,6 +303,11 @@ class ScanSnapshot:
 
     @classmethod
     def from_store(cls, store: EngagementStore, scan_id: str) -> ScanSnapshot:
+        with store.snapshot():
+            return cls._read(store, scan_id)
+
+    @classmethod
+    def _read(cls, store: EngagementStore, scan_id: str) -> ScanSnapshot:
         scan = store.get_scan(scan_id)
         if scan is None:
             raise KeyError(scan_id)
@@ -366,17 +371,22 @@ def _told_about(store: EngagementStore, findings: Iterable[Finding]) -> dict[str
     return told
 
 
+# Not in the title when the login did not read which kind of updates the host gets.
+_MONTH = re.compile(r", (?:monthly update|hotpatch) of [^,()]*(?=\)$)")
+
+
 def _told_of(finding: Finding) -> str:
     """Its ``thing``, with the title where the id changes with the data: that names the build,
     the updates or the version that the host had when it was told."""
     what = thing(finding)
-    return what if what == finding.id else f"{what}/{finding.title}"
+    return what if what == finding.id else f"{what}/{_MONTH.sub('', finding.title)}"
 
 
 def _told(finding: Finding, old: ScanSnapshot, new: ScanSnapshot) -> datetime | None:
     try:
         first, last = (datetime.fromisoformat(scan.scan.started_at) for scan in (old, new))
-        told = (datetime.fromisoformat(one) for one in new.told.get(_told_of(finding), ()))
+        days = {*new.told.get(finding.id, ()), *new.told.get(_told_of(finding), ())}
+        told = (datetime.fromisoformat(one) for one in sorted(days))
         return next((one for one in told if first <= one < last), None)
     except (TypeError, ValueError):  # a date that is none
         return None

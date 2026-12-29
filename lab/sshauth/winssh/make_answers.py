@@ -20,10 +20,13 @@ The list of installed programs (docs/ssh-windows-programs.md) is SYNTHETIC in bo
 few entries of PROGRAMS, in the form that reg.exe prints them. The entries of 7-Zip,
 PostgreSQL, WinSCP 6.1.1 and Edge's updater were read on GitHub's machines in December 2026
 (docs/data-sources.md, "Names and versions seen in the list"); WinSCP 6.7.2 is a later release
-in the same form. The others are made up, to show that they reach neither the store nor a
-report: a program whose name says something about a person, one that Sussus only tells of,
-whose name has a script and control characters in it, and a known one with a script for a
-version. MADE_UP stands in each of them, in the key too.
+in the same form. So were the names, the keys and December's versions of Microsoft's own
+programs, and the form of the two answers that say which build SQL Server and Office have
+(the same section); their older versions are builds that Microsoft's documents name. The others
+are made up, to show that they reach neither the store nor a report: a program whose name says
+something about a person, one that Sussus only tells of, whose name has a script and control
+characters in it, and a known one with a script for a version. MADE_UP stands in each of them,
+in the key too, and is the name of SQL Server's instance, which a customer chooses.
 
 tests/unit/test_lab_winssh.py checks that the committed file equals this output.
 """
@@ -65,44 +68,92 @@ _ANY_STATE = (
     (f"{MADE_UP}-3", "VLC media player", _SCRIPT),
 )
 _UPDATER = ("Microsoft Edge Update", "", "1.3.327.25")  # a version and no name, as Windows has it
+
+
+def _microsofts(runtime: str, office: str) -> tuple[tuple[str, str, str], ...]:
+    """The entry of SQL Server keeps the number of its installation."""
+    return (
+        (
+            "{6621C765-569C-4D46-A8E9-C69A47971357}",
+            "SQL Server 2022 Database Engine Services",
+            "16.0.1000.6",
+        ),
+        (
+            "{ABA80CEF-3E0A-4822-870B-7D9544A4587D}",
+            f"Microsoft .NET Runtime - {runtime} (x64)",
+            "80.64.63230",
+        ),
+        (
+            "ProPlus2024Volume - en-us",
+            "Microsoft Office LTSC Professional Plus 2024 - en-us",
+            office,
+        ),
+    )
+
+
+def _edge(version: str) -> tuple[str, str, str]:
+    return "{4548FEBB-FD78-3DE7-8183-817A095E9DB7}", "Microsoft Edge", version
+
+
+# state -> the build of SQL Server's instance, and Office's
+BUILDS = {
+    "behind": ("16.0.4250.1", "16.0.17932.21056"),
+    "updated": ("16.0.4335.5", "16.0.17932.21236"),
+}
 # state -> view -> (the entry's key, its name, its version)
 PROGRAMS: dict[str, dict[str, tuple[tuple[str, str, str], ...]]] = {
     "behind": {
         "64": (
             ("7-Zip", "7-Zip 22.01 (x64)", "22.01"),
             ("PostgreSQL 14", "PostgreSQL 14 ", "14.25-2"),
+            *_microsofts("10.0.0", BUILDS["behind"][1]),
             *_ANY_STATE,
         ),
-        "32": (_UPDATER, ("winscp3_is1", "WinSCP 6.1.1", "6.1.1")),
+        "32": (_UPDATER, _edge("159.0.4402.55"), ("winscp3_is1", "WinSCP 6.1.1", "6.1.1")),
     },
     "updated": {
         "64": (
             ("7-Zip", "7-Zip 26.06 (x64)", "26.06"),
             ("PostgreSQL 17", "PostgreSQL 17 ", "17.12-4"),
+            *_microsofts("10.0.16", BUILDS["updated"][1]),
             *_ANY_STATE,
         ),
-        "32": (_UPDATER, ("winscp3_is1", "WinSCP 6.7.2", "6.7.2")),
+        "32": (_UPDATER, _edge("159.0.4402.78"), ("winscp3_is1", "WinSCP 6.7.2", "6.7.2")),
     },
 }
 _UNINSTALL = r"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"
+_SQL = r"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Microsoft SQL Server"
+_OFFICE = r"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Office\ClickToRun\Inventory\Office"
 
 
 def program_answers(state: str) -> dict[str, dict[str, Any]]:
-    """The answers to the four commands that read the list."""
+    """The answers to the four commands that read the list, and to the two for the builds of
+    SQL Server and Office. Only an instance's own key has its build: the parts below it and
+    beside it keep older numbers."""
     answers = {}
     for view, entries in PROGRAMS[state].items():
         names = [(key, name) for key, name, _ in entries if name]
         versions = [(key, version) for key, _, version in entries if version]
         answers[f"win-programs-{view}"] = _listed("DisplayName", names)
         answers[f"win-versions-{view}"] = _listed("DisplayVersion", versions)
+    sql, office = BUILDS[state]
+    levels = [
+        (r"160\Bootstrap\Setup", sql),
+        (r"MSODBCSQL17\CurrentVersion", "17.10.6.1"),
+        (r"MSSQL15E.LOCALDB\Setup", "15.0.4382.1"),
+        (rf"MSSQL16.{MADE_UP}\Setup", sql),
+        (rf"MSSQL16.{MADE_UP}\Setup\SQL_Engine_Core_Inst", sql),
+        (rf"MSSQL16.{MADE_UP}\Setup\SQL_Engine_Core_Inst\1033", "16.0.1000.6"),
+        (r"SharedManagementObjects\CurrentVersion", "13.2.5026.0"),
+    ]
+    answers["win-sql-builds"] = _listed("PatchLevel", levels, _SQL)
+    answers["win-office-build"] = _listed("OfficePackageVersion", [("16.0", office)], _OFFICE)
     return answers
 
 
-def _listed(value: str, rows: list[tuple[str, str]]) -> dict[str, Any]:
+def _listed(value: str, rows: list[tuple[str, str]], below: str = _UNINSTALL) -> dict[str, Any]:
     """What ``reg.exe query <key> /s /v <value>`` prints."""
-    lines = [
-        f"\r\n{_UNINSTALL}\\{key}\r\n    {value}    REG_SZ    {text}\r\n" for key, text in rows
-    ]
+    lines = [f"\r\n{below}\\{key}\r\n    {value}    REG_SZ    {text}\r\n" for key, text in rows]
     said = "".join(lines) + f"\r\nEnd of search: {len(rows)} match(es) found.\r\n"
     return {"exit": 0, "stdout": said, "stderr": ""}
 

@@ -3637,9 +3637,9 @@ MSYS2's SSH server on the same machines (`uname` answers `MSYS_NT-10.0-20348` an
 
 **The scope is not wider.** The guard's rules are unchanged: the name must be listed, the address must be private, and exclusions and the time window come first. The name counts for one address: in the HTTP client for the literal address in the caller's URL. A redirect to another address or name is judged on its own, also after a hop through a listed host.
 
-**The requests are the same.** `scope_name` is never sent: `Host` stays the address and there is no SNI. Sending the name would change what the checks see on every host that has one, and findings would differ from earlier scans.
+**The requests are the same.** `scope_name` is never sent: `Host` stays the address and there is no SNI. Sending the name would change what the checks see on every host that has one, and findings would differ from earlier scans. (Since 2026-12-27 the checks ask once more by a name that the server itself sends them to: "A server that sends everyone to its own name".)
 
-**Name-based virtual hosts, not built.** A check that asks for a site by name at the scanned address needs a client that pins the request to that address. The rule for it: the address must be in scope by itself or through `scope_name`, the name the scan resolved it from. The host in the URL never authorises the address, because a page, a redirect or a certificate may have chosen it.
+**Name-based virtual hosts.** Built on 2026-12-27 (`address=`, see that entry). A check that asks for a site by name at the scanned address needs a client that pins the request to that address. The rule for it: the address must be in scope by itself or through `scope_name`, the name the scan resolved it from. The host in the URL never authorises the address, because a page, a redirect or a certificate may have chosen it.
 
 **Effect on earlier scans.** A host in scope only by name that an Nmap scan called down was not scanned. A resume does not redo its discovery, so it needs a new scan.
 
@@ -4285,7 +4285,7 @@ Left as they are:
 - **A second SMB server on another port of the address** answers for the host, as the rule for such checks says. A silent 445 beside a patched 1445 closes EternalBlue.
 - **A port where another service now answers** gives a gap on a reset and none on a close. For SMB it is always a gap, because another service on 445 must not answer for the host. Both err on the careful side.
 
-**Reproduced, but not fixed.** Proposed for a pull request of its own: ask again by the name, when the site itself points to a name that is in scope and belongs to the same address.
+**Reproduced, but not fixed here.** It got a pull request of its own, the entry "A server that sends everyone to its own name":
 
 - **A site that sends everyone to its own name** (`http://10.0.0.5/` to `https://www.example.org/`, both in scope): the path checks ask by address and record that the file is not there. Host and SNI are the address by an earlier decision. Counting it as a gap would give every healthy site of this kind one gap per check, so this needs a decision, not a patch.
 
@@ -4370,6 +4370,117 @@ Two of these were not in the report that started this. `/Startup/FirstUser` is a
 Level `active` with the browser was run with the new code only, on HedgeDoc (no empty note), and on Jellyfin and FreshRSS before their set-up (no user created, set-up not marked as done). n8n's page never got as far as `/rest/login` in the contained browser, with old or new rules, so there the browser is covered by the test page only. CodiMD was read, not run: its route table and titles match HedgeDoc's. Not run: TeamCity.
 
 The container runs were made before this list was joined with the other branch's (2026-12-28); the unit tests of both and the two end-to-end tests pass on the joined rules. The lab job passed before that (c6e8991: 30 passed, 4 skipped), but no lab host is one of these programs.
+
+### A server that sends everyone to its own name is asked by that name (2026-12-27)
+
+`http://10.0.0.5/` answers every request with a redirect to `https://www.example.org/`, the same server under its own name. The checks ask by address, so `/.git/HEAD` was "not there": a first scan reported nothing, and `diff` closed findings that the site still showed to every visitor. Reproduced with real nginx: five findings on port 80 "closed" while each file answered 200 under the name. Counting it as a gap would have given every healthy site of this kind one gap per check, so the owner chose to ask again.
+
+**The rule.** When an answer sends a check to a name of the host, every HTTP check runs once more with that name as `Host` and SNI, at the same address (`CheckEngine._ask_by_name`).
+
+- **Which names.** Only a name the server itself pointed to, or one that an earlier scan in the same store asked here. It must be in `scope.include`, and DNS must have led from it to this address. What is sent is Sussus's own copy of the name, never the text of the `Location`.
+- **Which ports.** The port the redirect names, and the port that sent it: `http://www...` can still serve the files that `http://10.0.0.5/` no longer does. One name can lead to the next (`example.org`, then `www.example.org`).
+- **Which checks.** Every one that applies, except those that send no HTTP, such as the TLS checks. That includes checks that were held back because the address was silent: a default server that refuses a handshake without a name (nginx `ssl_reject_handshake`) is common.
+- **Always, without comparing.** Two sites can have the same start page and the same 404 and still differ in one path.
+- **At most six per host** (`MAX_SITES`, a port asked by a name), since the redirect is the target's choice. A site that does not answer one `GET /` costs that request and one to the address, which keeps it from tripping the host's circuit breaker.
+
+**The scope is not wider.** `GuardedHttpClient.request(address=...)` takes the name from the URL for `Host` and SNI, and the address from the scan, so the name cannot authorise anything. It must be listed, no name is looked up, and no redirect is followed. The transport, the last line of defence, now refuses a `Host` or SNI that is neither the permit's address nor a listed name. The audit log gets a `check_site` record before the first request (the name, what led to it, and the name that puts the address in scope). Each `http_request` record has the name in `url` and the address in `ip`.
+
+**Excluded paths** (`exclude` on a web target) are not requested by name, on any port, although a check's fixed paths are requested by address as before: by name they reach the application the exclusion was written for. An exclusion written for the host's address or another of its names holds on both 80 and 443, where one application often answers to all names; one for port 8443 does not blank 443. The check is a gap that names the paths, also when it left the path out itself because an answer chose it (a script, a profiler, the page `/` leads to). `diff` still closes a finding of it that rests on other paths, since the exclusion is there in every scan. With `/` excluded, the site gets no request at all from the checks.
+
+**One run per name, not one per check.** `CheckRun.site` is the name asked, and `CheckRun.moved_to` where the answers sent the check: the path asked for and the site it led to, or `*` when every path led to one. A path that led to another on the same service goes where that one went. A first version merged the two answers into one run. A reviewer built it and `diff` said "closed" in seven setups where the weakness was still there: other code compares a run's detail as text, and one status cannot stand for two sites. `Finding.sites` lists the names that showed a finding, with "" for the address. Both are in store schema 10 (table `site_runs`; `check_runs` keeps the address's runs as before). Finding ids are unchanged, so a triage decision made for the address also holds for the name.
+
+- `diff` judges a finding by every name it was seen by, and follows `moved_to` to the runs that asked there, for the paths the finding rests on (`evidence.request`). When nobody asked there, it is "not re-tested". A path that was not sent on is judged by the run itself. So a finding closes when the site has been asked and is clean, also when the address no longer answers anything itself.
+- A weakness that moved with its site (from `http://10.0.0.5/` to `https://www.example.org/`) is "not re-tested" at the old port, "still reported at www.example.org:443", and new at the other.
+- What the address showed of a check that got only redirects is dropped when the site they led to has answered: a missing HSTS header on the redirect says nothing about the site. Software that named itself there (`X-Powered-By` on the redirect) and an insecure cookie that it set are kept: they are there whatever comes after.
+- When both show a finding, the one with the higher CVSS score is kept, then the confirmed one, then the site's. Its `evidence.request` names the requests of both.
+- Coverage gaps does not list the address's silence when the site was asked, and the host assessment does not count it. Silence of a site asked by its name is always a gap.
+
+**A name nobody asked** (not in scope, in scope at another address, on a port that was not scanned, over the limit): `diff` closes nothing that a check was sent there for. Coverage gaps, and `scan.sites_not_asked` in the JSON report, name the site. The report does not advise listing it: the target chose the name. A site that some check asked is not named there. The host assessment does not count these.
+
+**Which redirects count.** To a name of the host: all. To any other name: one to the path asked for or to `/`, without a query of its own. A login service in front of the application gets another path or the way back in the query, and an application that moved behind one is a real fix. A start page that leads to another page of such a name counts when other paths lead to that name too, on any port of the host. A redirect that puts something in front of the path (`/.env` to `/app/.env`, `/` to `/shop/`) counts, but no check asks the site for that page, so `diff` closes nothing on it, unless the site's own `/` leads there. Repeated slashes are one, and a missing last slash makes no other page.
+
+**A check that was shut out.** A default server can also refuse everyone who does not give the name. Then the check has no redirect of its own, and `_shut_out` works out where it has to ask (`moved_to` as above):
+
+- *When.* The check was refused (401 or 403; 400 from IIS and Django, and 421, for a name they do not know), and no check got an answer of the port's own (a page, a 404); or it got no answer, and no check got any HTTP answer from the port, redirects included. A port that serves something speaks for itself, and a 403 there is the usual fix. A port that redirects but lost one request has a gap for that path. HTTP 429, 502, 503 and 504 are nobody's answer.
+- *Where.* Where the port sends visitors of its start page. Without that, where the other ports send visitors of theirs, if that is this port, and per path where they sent the same check: a CDN for `/static/` must not decide for `/.git/HEAD`. Without that, wherever the port sends anyone. When the ports name two sites, the one that nobody asked counts, then one that gave no answer: a clean site must not speak for the other. A site is never pointed to itself.
+
+**Cost.** 46 requests per site with the built-in checks, about 9 seconds at 5 requests per second. A host with http and https and one name goes from about 100 requests to 200. The rate does not change. A host without a name in scope, or whose server points to none, gets the same requests as before.
+
+**Not covered.**
+
+- A site that its address does not mention: a default server that answers 404, or redirects to `https://$host/`. Nothing says that there is a site to ask for.
+- A redirect to the address itself, on another port or from a site by its name, is not followed by `diff`: port 443 has runs and gaps of its own, but a finding on port 80 closes. Neither is one that puts something in front of the path on the same service (`/.env` to `/app/.env`).
+- A port that answered before and is silent to every check now counts as a default server when a redirect leads to it. If its site is clean, the finding closes, although the files may be there for someone the filter lets through.
+- An excluded path that a check needs before it can ask for the others: `diff` takes the others as asked for.
+- TLS checks still use the host's first name. A certificate shown only to another name is not looked at.
+- The web stage: it has `web.targets` for this.
+- Redirects by JavaScript or `<meta http-equiv="refresh">`.
+
+**What the review of the first version found** (2026-12-28; five reviewers, each finding tried by another: 34 held, 2 did not). Two rules of the first version closed findings that were still there, reproduced with real nginx:
+
+- *One redirect stood for the whole run.* `/files/` led to a clean site, `/uploads/` answered 503, and the open listing at `/uploads/` was "closed" by the clean site's answer. A CDN redirect for `/static/` did the opposite and kept every finding of the check open for good. Hence the site per path.
+- *A check without an answer went wherever any redirect led*, although the port served pages to the checks before it. Rate limiting was enough. Hence the condition that the port has no answer of its own.
+
+A host that stopped answering in the middle also lost the note of where its checks had been sent. The stand-in answer for an excluded path was 403, which a check can take for a finding; it is 503 now, which the checks already read as "not the application's answer" (`NOT_SERVED`). The rest was about texts and counts, and rules that no test held.
+
+**What the review of the second version found** (2026-12-28; two reviewers, each with a checker: 18 findings, all held, two of them the same). The worst was a mistake in the first review's own fix: "no answer of its own" did not count redirects, so on a port that redirects everything one lost request to `/uploads/` was enough for the clean site to close an open listing there. The rest, all reproduced:
+
+- The guess took the first redirect it met, so a CDN could keep findings open for good, or a clean site close one that belonged elsewhere. Hence the start page first, and the path.
+- Paths were compared as written: `/..;/manager/html` and `/%7Ebackup/` never matched. Both sides go through `plain_path` now.
+- `web-js-libraries` named only `/`, not the script it had read the version in. Its `evidence.request` has both now. (A finding from an older scan has `/` only.)
+- An exclusion written for the address did not hold by name, a query that could not be read switched the exclusion off, and one excluded path kept every finding of the check open.
+- An insecure cookie on the redirect was dropped, and so was a finding on a redirect to a dead site when another site was clean.
+
+**What the review of the third version found** (2026-12-28; two reviewers, each with a checker: 13 findings, all held, two of them the same). Five were new with the second round of fixes. The two worst: a site asked by its own name that went silent was judged by another site, which closed its findings and hid its gaps; and a prefix or an extra slash in the redirect (`https://www.example.org/$request_uri`) made a healthy host "somewhat vulnerable" and kept fixed findings open for good. The others led to the rules above for two sites, for 400 and 421, for the start page and for paths that a check leaves out itself.
+
+Random servers with a known truth were scanned twice and compared (2 ports, 4 names, 8 paths, redirects, refusals and lost answers). Of 969 findings that `diff` closed, 7 may still have been there, against 19 of 1063 before the second round of fixes: 6 on a port gone silent (the third limit above), and one whose path leads to the start page now. Every rule above has a test that fails without it: 74 were taken out one at a time.
+
+**Merged with `web-product` (2026-12-28).** `main` had meanwhile got its own way to ask by name: `web-product` (P1-P3) asks the address and every name in scope, always, and the checks of one web program use its pages. Where the two meet:
+
+- **One way to ask by name in the HTTP client**, `address=` of P2. `ask_as` is gone; the check of `Host` and SNI in the transport is kept. A context has the host's names (`hostnames`) and the name this round asks by (`site`).
+- **`web-product` and the checks of one program are not run again for a site.** They have asked there. `web-product` keeps one run, for the address, and `moved_to` in it. `diff` reads from the stored programs which names it asked by (`_by_key`).
+- **An excluded path is not requested by name there either**: not by `web-product` (its start page, icon or version page), and a program whose check needs such a path is "cannot tell".
+- **`Finding.sites` is one field with one meaning**, the names that showed the finding. The rules for a program's weakness (rule P in `report/diff.py`) hold only for those. A finding of any other check that both scans have is new at a name only where the older scan's check had got the site's own answer and not seen it: the older scan may not have asked there.
+- **A version** that a check read by a name is stored with it (`components.sites`), so `sussus watch` and a scan say the same of its CVEs, and `diff` closes them only when every such place told a version again.
+- **An address without an answer** is still a gap for `web-product` when no name shows a program, also when the site was asked: it may show one to somebody else. Every other check asks the site instead, and has no gap then.
+- **Store schema 10**: `site_runs` and `components.sites`. A store from before it that is opened read-only is read without them.
+
+**The review of that merge (2026-12-29).** Three reviewers, each with a verifier who ran every finding again: 24 findings (20 without the doubles), all real, all where the two ways to ask by name meet. Each has a test that fails without its fix, except two: a sentence in the report format, and `diff`, which had become 9 times slower on 10,000 findings. What was decided:
+
+- **What `web-product` meets at an icon is not where the site is.** Only its start page counts for the rounds by name (`Trail.only_the_start_page`). A web server's own 404 for `/favicon.ico` made a port that refuses everyone look as if it had shown its site, and closed findings; an icon on a CDN became "a site nobody asked" and kept a fixed one open.
+- **An exclusion is for the name it was written for**, also in `web-product` (`exclude_by_name`, the third argument of `path_refusal`). One list for all names lost the programs of the address and of the other names. A program that only an excluded icon could name is a gap, and a finding that rests on an icon has its path in `evidence.request`.
+- **A name whose `/` is excluded keeps nothing open elsewhere**: `web-product` then ends with just that text, which `diff` knows. A silent name or one that answers 503 still does.
+- **The address's redirect says nothing about a program that only a name showed**, so a version updated at www closes although the address leads to a name nobody asks.
+- **By address is a place like any name.** `sites` is empty there, which `TriageRecord.covers` and `new_names` took for "nowhere": a decision made for www hid the same weakness when it opened at the address, and `diff` called it unchanged. A decision about a finding that only `sussus watch` has gets its names too.
+- **New at a name is judged by the paths of the finding**, as closing is: another page of the site that is excluded or leads to a CDN no longer hides it.
+- **`sussus watch` keeps names apart.** Two versions of one product at two names are one finding with both names, as in the scan (`match_components`; only the copies of one check, since a list of names on a finding from `web-product` would make it a program's weakness). Another program at the address does not mean that the one at www is gone. A distribution's package decides only when every name shows its version.
+- **The table of programs** asks the older checks (Jenkins and four more) for their run at the program's own name. The last run on the port used to win.
+- **`--record-dir`** keeps only the status of answers by a name whose start page `web-product` did not get: nobody knows whether that program's pages hold keys.
+
+Two more reviewers read those fixes and found seven errors in them, run again by two verifiers and fixed. One more was refuted: `diff` still calls a program at www closed when www itself sends everyone to another port, since `web-product` does not store where a name led.
+
+- **An exclusion must not hide a failure.** `web-product` stored only the first gap when it named no program, so "/ is excluded" stood for a name that answered 500 as well, and `diff` closed what was there. It ends with the text of an exclusion only when nothing else went wrong at any name (`LeftOut`).
+- **An excluded icon keeps nothing open elsewhere** either. The run then names every path left out, and `diff` judges a finding by its own; "/" among them is a name that was not asked (`site_not_asked`).
+- **An icon after a redirect** is in `evidence.request` with both paths.
+- **`exclude_by_name` is filled for every check**: an operator's own that asks by `hostname=` got the exclusions of the address.
+- **`sussus watch`: another program** is judged by the program's name, not its product (Pi-hole's core is a part, and Jupyter has two products), and where the address sends everyone (`diff.answered_at`). A store from before schema 8 does not say which name it was: any of the port.
+- **`sussus watch`: a package and a container** that `web-product` read at two names share a finding, which tells one version. The package list decided for both, so an exploited vulnerability in the container was never told. `listed_versions` gives every version that the finding holds for.
+
+One last reviewer read these, and found four errors. Three are fixed:
+
+- **A hidden version is not another program.** With `expose_php=Off`, `sussus watch` took the WordPress on the same page, or behind the redirect, for what had replaced PHP, and an exploited vulnerability in PHP was only listed. What the older scan saw there as well replaces nothing.
+- **An icon that named the program at one name only** was not in `evidence.request` when the address showed the same version by other means, so excluding it later closed a finding that nobody had looked at. Every icon at any name is there now.
+- **A program that was updated where its address now leads** kept its matches open for good: `diff` wanted a version by address, where there is only a redirect. It follows the redirect, as `watch` does. The same version there is still reported, so it is not closed.
+
+The fourth is a limit: when the start page at one name leads to a page that the engagement excludes, what `web-product` found at other names stays "not re-tested". `evidence.request` does not say which page named a program, so closing it could be wrong.
+
+**The merge with the updates of Windows (2026-12-29).** Four reviewers read where the two meet (`diff`, the notices of scheduled scans, `sussus watch`, the store and the reports), and one ran their findings again: four, all in the notices, three of them real. A notice compares a finding with the last run that could tell of it, which may be older than the previous one, and that knew nothing of names:
+
+- **What is new at a name is taken from the run that judged the finding** (`Judged`). After a night without a database, a version that had come to www was told as new at the address, where it was old.
+- **What `sussus watch` told of a program at one name says nothing about another** (`told_before` gives the names). An exploited vulnerability that reached www after `watch` had told of the address was never in a notice. Without the merge this was so only when no night lacked its database.
+- **A check that was sent on to a silent site did not look** (`last_that_kept`). The address's own "ran" made a known, exploited finding "more urgent" once more.
+
+A limit: a version that comes to a name which was asked for the first time on a night without a database, and was clean then, is in the report but not in the notice. The run that judges it never asked by that name, so nothing there says that it is new. 150 random series of nights without names gave the same notices as `main` did; in 150 with names, nothing new was left out and nothing was told twice.
 
 ### Windows hosts over SSH: a synthetic lab host and a weekly check (2026-12-26)
 

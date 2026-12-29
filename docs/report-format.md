@@ -40,11 +40,16 @@ without raising the version. The reason keys `ssh_no_login`,
 reason key they do not know. `scan.ssh_not_run` and `scan.web_reduced` were
 added the same day, also without raising the version.
 
+Checks that ask a server by its own name (2026-12-27) added `site` and `moved_to` on each
+check run, `sites` on each finding (also the last CSV column) and `scan.sites_not_asked`,
+without raising the version. A reader that counts check runs per host and port now sees one
+more per check for each name asked.
+
 The summary per program added `programs`, and `component` and `matched` on each finding,
 also without raising the version. Since 2026-12-27 `programs` holds every recognised web
 program, also one without a match or without a version, so its `product`, `version`, `matches`,
 `kev` and `epss_at_least_0_1` can be null; `access`, `access_suppressed`, `sites`, `access_sites`,
-`weakness_finding_ids`, `matches_at_least` and `suppressed_matches` were added, and `sites` on each finding.
+`weakness_finding_ids`, `matches_at_least` and `suppressed_matches` were added.
 
 `since_scan`, the reason key `since_scan` and `diff.entries[].told_at` came the same day
 ([`new-cves.md`](new-cves.md)), also without raising the version.
@@ -138,6 +143,7 @@ are present, and `note` says why the rest is missing.
 | `scope_changed_on_resume` | SHA-256 of the earlier engagement file when the scope changed before a resume; otherwise null |
 | `ssh_not_run` | set when the engagement asks for SSH login and the scan profile turned it off: `{reason, level, hosts}` with `reason` `level_off_in_profile`, `level` the engagement's (`inventory` or `config`) and `hosts` the scan's hosts that an `ssh.targets` entry names (may be empty). Null otherwise, also when the scan has no stored engagement copy or profile to tell from. The host assessment does not count it |
 | `web_reduced` | set when the scan profile turned off or lowered the web application testing the engagement asks for: `{reason, level, scan_level, intrusive_off, targets}`. `reason` is `level_off_in_profile`, `level_lowered_in_profile` or, when only the intrusive probes were turned off, `intrusive_off_in_profile`; `level` is the engagement's and `scan_level` the one the scan ran at (`off`, `passive`, `active` or `full`); `intrusive_off` is true when the engagement allows intrusive probes and the scan ran without them, at any `reason`; `targets` holds the labels of the engagement's `web.targets` (may be empty). Null otherwise, also when the scan has no stored engagement copy, profile or web plan to tell from. The host assessment does not count it |
+| `sites_not_asked` | `[{host, port, url}]`: a port sent checks to a site by name (`url`, such as `https://www.example.org:443`) that this scan did not ask at this address. The scanned server chose the names. The host assessment does not count them |
 
 Older scans may lack any of these; the key is then present with the value
 null. The full engagement file is deliberately not included.
@@ -169,8 +175,8 @@ the scan was resumed is listed there instead. Scans an earlier version made kept
 Each finding has every field of the finding model (`id`, `host`, `hostname`,
 `port`, `proto`, `plugin_id`, `title`, `severity`, `severity_source`, `cvss`,
 `cve`, `cwe`, `kev`, `epss`, `confidence`, `evidence`, `description`,
-`remediation`, `references`, `via`, `component`, `matched`, `condition`, `exploited_versions`, `sites`, `web_target`, `location`, `parameter`,
-`first_seen`, `last_seen`), plus:
+`remediation`, `references`, `via`, `component`, `matched`, `condition`, `exploited_versions`,
+`web_target`, `location`, `parameter`, `sites`, `first_seen`, `last_seen`), plus:
 
 | Key | Content |
 |---|---|
@@ -195,14 +201,17 @@ product, and which one runs is not known); "" otherwise. `exploited_versions` na
 vulnerabilities in KEV of a program whose version nobody read, on the finding that names the
 program. Both were added on 2026-12-27; an older scan has "" and an empty list.
 
-`sites` is set for the checks of one web program (`docs/web-weaknesses.md`): the names of the host the
-weakness was seen under, "" for by address. It is an empty list for every other finding.
-
 `web_target` and `location` are set for web findings only: the web application
 (origin and base path, such as `https://app.example/shop/`) and the page or form
 the finding is about, with query values masked (`?id=<5>`). They are empty
 strings otherwise. `parameter` is set for the findings of level 2 and intrusive probes only:
 the query parameter that was probed (`id`).
+
+`sites` lists the names by which the service showed the finding, with an empty string for
+its address. It is empty when only the address did, as in scans an earlier version made; a
+weakness of a web program (`docs/web-weaknesses.md`) always lists them, also when it is the
+address alone. It is always empty for the findings of `web-product` and for the version and
+end-of-life matches of a version it read (`via`): `programs[].sites` has their names.
 
 ### `programs`
 
@@ -221,7 +230,7 @@ for both versions is one finding, and counts for one of them.
 | `suppressed_matches` | the number of matches a triage decision holds on; they are not in `matches` |
 | `access` | what the checks of the program say, seen from where the scan ran: `open` (can be used without a login), `setup` (its set-up was never finished), `cannot_tell`, `sign_up` (a visitor can make an account, or ask for one), `public` (a part of it can be read or used without a login), `closed` (nothing open found; not a promise that it has a login), `not_checked` (no check for it, or none applied), or null (known from a version match only) |
 | `access_suppressed` | true when a triage decision holds on every finding behind `access` |
-| `sites`, `access_sites` | the names it was seen under, and those of them `access` holds for; "" is by address. `access_sites` is empty for the five programs whose access an older check reads (CouchDB, Solr, Consul, Jenkins, Prometheus): it asks the port, not the name |
+| `sites`, `access_sites` | the names it was seen under, and those of them `access` holds for; "" is by address. For the five programs whose access an older check reads (CouchDB, Solr, Consul, Jenkins, Prometheus) `access` is what that check got at the same names, and `not_checked` when it did not ask there. When it found an open one at a name that showed no program, `access` is `open` and `access_sites` is empty |
 | `weakness_finding_ids` | the findings behind `open`, `setup`, `sign_up` or `public`, suppressed ones too |
 | `highest_severity` | the highest rating among them, null when none is rated |
 | `clean_version` | the lowest later version that none of the matches is listed for; `"> 2.63.1"` when the sources only name the last affected version; null when they name neither, or when a named version cannot be compared with every affected range. A patch level belongs to its version: `"> 9.2"` is after 9.2p1 as well. A newer release can have vulnerabilities of its own |
@@ -229,9 +238,18 @@ for both versions is one finding, and counts for one of them.
 
 ### `check_runs` and `incomplete_tasks`
 
-`check_runs`: `{host, port, proto, plugin_id, status, detail}`, where `status`
-is `ran`, `no_result`, `error` or `not_run`. Only `ran` means that a missing
-finding is evidence of absence.
+`check_runs`: `{host, port, proto, plugin_id, status, detail, site, moved_to}`, where
+`status` is `ran`, `no_result`, `error` or `not_run`. Only `ran` means that a missing
+finding is evidence of absence. `site` is the name the service was asked by, and empty when
+it was asked by its address: a check that a redirect sent to a name of the host has one run
+for each. `moved_to` is an object, empty when no answer sent the check anywhere: from a path
+the check asked for to the site it was sent to, such as
+`{"/login": "https://www.example.org:443"}`. The key `*` stands for every path not named. A
+site followed by a path (`{"/.env": "https://www.example.org:443/app/.env"}`) is a page
+there that no check asks for. Paths are without query and without path parameters.
+`status` and `detail` are this service's own answer and hold for the paths that were not
+sent on. For the others the run with that name and port tells, and if there is none, nobody
+asked.
 
 `incomplete_tasks`: `{target, stage, key, status, detail}` for every task whose
 status is not `done`. An empty list means the scan did all its work.
@@ -361,11 +379,12 @@ scans of the same service.
 | `until` | last day the decision holds, inclusive, as a UTC date (`YYYY-MM-DD`); null: no end |
 | `operator` | who decided |
 | `decided_at` | when |
-| `sites` | for a weakness of a web program: the names the finding had when it was decided, "" for by address; empty for every other finding |
+| `sites` | the names the finding had when it was decided (its `sites`), "" for by address; empty for a finding that had none |
 
-A decision about a weakness of a web program holds only for those names. When the finding is
-later seen at another name, it is open again: two servers of one program can share a finding,
-and accepting one must not hide the other.
+A decision holds only for those names, when it has any. When the finding is later seen at
+another name, it is open again: two servers of one program can share a finding, and accepting
+one must not hide the other. A decision without names, on a finding that only the address
+showed, holds for the finding wherever it is seen.
 
 Decisions are read when the report is made, not when the scan ran: rebuilding
 an old scan's report applies the decisions that hold today. A decision whose
@@ -419,6 +438,7 @@ correctly), comma-separated, with CRLF line endings and RFC 4180 quoting.
 | `parameter` | web probe findings: the query parameter probed; empty otherwise |
 | `triage` | `accepted_risk` or `false_positive` for a suppressed finding; empty for an open one |
 | `triage_reason` | the reason, then who decided and the last day it holds, as `reason (operator, through YYYY-MM-DD)`; empty for an open one |
+| `sites` | the names by which the service showed the finding, comma-separated, the address among them if it did too; empty when only the address did, and for what rests on `web-product` (see `sites` above) |
 
 ### Formula guard
 

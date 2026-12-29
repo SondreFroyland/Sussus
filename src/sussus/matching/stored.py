@@ -30,6 +30,7 @@ from sussus.matching.distro import (
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.matcher import (
     PLUGIN_ID,
+    PRODUCT_PLUGIN_ID,
     component_findings,
     exploit_data,
     findings_for_host,
@@ -308,7 +309,7 @@ def match_components(
     places: dict[tuple[str, str, int], tuple[Host, Service]] = {
         (h.address, s.proto, s.port): (h, s) for h in hosts for s in h.services
     }
-    out: list[Finding] = []
+    out: dict[str, Finding] = {}
     memo = {} if memo is None else memo
     for seen in components:
         place = places.get((seen.host, seen.proto, seen.port or 0))
@@ -324,8 +325,41 @@ def match_components(
                 memo[key] = windows_findings(db, host, service, part, now, scanned)
             else:
                 memo[key] = component_findings(db, host, service, part, now)
-        via = {"via": seen.plugin_id, "component": part.key}
-        out += [f.model_copy(update=via) for f in memo[key]]
+        of_it: dict[str, Any] = {"via": seen.plugin_id, "component": part.key, "sites": seen.sites}
+        if name := next((one for one in reversed(seen.sites) if one), ""):
+            of_it["hostname"] = name
+        for found in (f.model_copy(update=of_it) for f in memo[key]):
+            before = out.get(found.id)
+            if before is not None and before.via == found.via and before.sites != found.sites:
+                # Two versions, at two names, with one vulnerability: one finding, and the
+                # copy that the scan keeps (``CheckEngine``).
+                sites = dict.fromkeys((*(before.sites or ("",)), *(found.sites or ("",))))
+                kept = found if any(found.sites) else before
+                found = kept.model_copy(update={"sites": tuple(sites)})
+            out[found.id] = found
+    return list(out.values())
+
+
+def listed_versions(
+    db: VulnDb,
+    now: datetime,
+    host: Host,
+    components: Iterable[ComponentSeen],
+    memo: Memo | None = None,
+) -> dict[str, set[str]]:
+    """The versions that a finding holds for, by its id, where ``web-product`` read more than
+    one of a program on a port: two names, two servers. The finding tells of one of them, and
+    not by which name."""
+    read: dict[tuple[str, int | None, str], dict[str, ComponentSeen]] = {}
+    for seen in components:
+        if seen.host == host.address and seen.plugin_id == PRODUCT_PLUGIN_ID and seen.version:
+            read.setdefault((seen.proto, seen.port, seen.product), {})[seen.version] = seen
+    out: dict[str, set[str]] = {}
+    for versions in read.values():
+        if len(versions) > 1:
+            for version, seen in versions.items():
+                for found in match_components(db, now, [host], [seen], None, memo):
+                    out.setdefault(found.id, set()).add(version)
     return out
 
 

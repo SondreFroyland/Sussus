@@ -47,8 +47,14 @@ def _unb64(text: str) -> bytes:
 
 def transcript(plugin_id: str, address: str, hostnames: tuple[str, ...], service: Service,
                events: list[dict[str, Any]],
-               web_exclude: tuple[str, ...] = ()) -> dict[str, Any]:  # fmt: skip
-    excluded = {"web_exclude": list(web_exclude)} if web_exclude else {}
+               web_exclude: tuple[str, ...] = (), site: str = "",
+               exclude_by_name: Mapping[str, tuple[str, ...]] | None = None,
+               ) -> dict[str, Any]:  # fmt: skip
+    extra: dict[str, Any] = {"web_exclude": list(web_exclude)} if web_exclude else {}
+    if exclude_by_name and (web_exclude or any(exclude_by_name.values())):
+        extra["exclude_by_name"] = {name: list(paths) for name, paths in exclude_by_name.items()}
+    if site:
+        extra["site"] = site
     return {
         "format": TRANSCRIPT_FORMAT,
         "plugin": plugin_id,
@@ -56,7 +62,7 @@ def transcript(plugin_id: str, address: str, hostnames: tuple[str, ...], service
         "hostnames": list(hostnames),
         "service": service.model_dump(mode="json"),
         "events": events,
-        **excluded,
+        **extra,
     }
 
 
@@ -170,6 +176,10 @@ class ReplayContext:
         self._service = Service.model_validate(data["service"])
         self._events: list[dict[str, Any]] = list(data["events"])
         self.web_exclude: tuple[str, ...] = tuple(data.get("web_exclude", ()))
+        self.exclude_by_name: dict[str, tuple[str, ...]] = {
+            name: tuple(paths) for name, paths in data.get("exclude_by_name", {}).items()
+        }
+        self.site: str = data.get("site", "")
         self._statuses: list[int] = []
         self._visit = WebVisit()
         self._check = ""
@@ -193,7 +203,7 @@ class ReplayContext:
 
     @property
     def hostname(self) -> str | None:
-        return self._hostnames[0] if self._hostnames else None
+        return self.site or (self._hostnames[0] if self._hostnames else None)
 
     @property
     def hostnames(self) -> tuple[str, ...]:

@@ -16,7 +16,8 @@ component (``matching/matcher.py``).
 
 A server can show a different site for each name. So a host with names listed in
 scope is asked by address and then by each name, at the same address; a name that
-shows the same page, byte for byte, costs one request (or the redirects to it).
+shows the same page, byte for byte, costs one request (or the redirects to it). A path
+that the engagement excludes is not asked for by name, a fixed one neither.
 
 A service that stops answering is left alone, before it costs the host its other
 checks: no name is asked for after two failures in a row, 60 requests or 30 seconds,
@@ -35,7 +36,8 @@ more than three programs, give "no result": the program may still be there.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field, replace
 
 from sussus.plugins.api import (
     MAX_VERSION_PATHS,
@@ -54,6 +56,7 @@ from sussus.plugins.api import (
     Recognised,
     Severity,
     SiteSeen,
+    excluded_gap,
     http_gap,
     icon_path,
     path_refusal,
@@ -61,6 +64,7 @@ from sussus.plugins.api import (
     recognise,
     redirect_path,
     redirect_target,
+    shown_path,
 )
 
 MAX_REDIRECTS = 3
@@ -74,24 +78,62 @@ KNOWN_LOGIN = (
 )
 
 
+class LeftOut(NoResult):
+    """Only what the engagement excludes is missing."""
+
+    def __init__(self, paths: Iterable[str], observations: Sequence[Observation] = ()) -> None:
+        self.paths = tuple(paths)
+        super().__init__(excluded_gap(self.paths), observations)
+
+    @staticmethod
+    def alone(errors: Iterable[Exception]) -> list[str]:
+        """The paths left out, when nothing else went wrong at any name; none otherwise."""
+        paths: list[str] = []
+        for error in errors:
+            if not isinstance(error, LeftOut):
+                return []
+            paths += error.paths
+        return paths
+
+
 @dataclass(frozen=True, slots=True)
 class Site:
     """The service as one name of the host shows it, and what was seen of it."""
 
     ctx: ProbeContext
     seen: SiteSeen
+    left_out: list[str] = field(default_factory=list)  # icons that the engagement excludes
+
+    def refused(self, path: str) -> bool:
+        """Whether an icon that an answer chose is not to be asked for."""
+        why = path_refusal(self.ctx, path, self.seen.name)
+        if why == "excluded":
+            self.left_out.append(path)
+        return why is not None
+
+    def excluded(self, path: str) -> bool:
+        """Whether the engagement keeps ``path`` from being asked for by this name."""
+        fixed = path.partition("?")[0]
+        return bool(self.seen.name) and path_refusal(self.ctx, fixed, self.seen.name) == "excluded"
 
     async def get(self, path: str) -> HttpResponse:
+        if self.excluded(path):
+            raise LeftOut([path])
         return await self.ctx.visit.ask(self.ctx, path, self.seen.name)
 
-    async def icon(self, path: str) -> bytes | None:
-        """The icon at ``path``, after at most one redirect."""
+    async def icon(self, path: str) -> tuple[bytes, list[str]] | None:
+        """The icon at ``path``, after at most one redirect, and the paths asked for."""
+        asked: list[str] = []
         for _ in range(2):
+            if self.excluded(path):
+                self.left_out.append(path)
+                return None
             answer = await self.get(path)
+            asked.append(shown_path(path))
             if answer.status == 200:
-                return None if answer.truncated else answer.body or None
+                return None if answer.truncated or not answer.body else (answer.body, asked)
             moved = redirect_path(answer.url, answer)
-            if moved is None or moved == path or path_refusal(self.ctx, moved):
+            if moved is None or moved == path or self.refused(moved):
                 return None
             path = moved
         return None
@@ -107,6 +149,7 @@ class Found:
     edition: str = ""
     cpe: str = ""
     parts: tuple[tuple[str, str, str], ...] = ()  # name, CPE name and version
+    icons: tuple[str, ...] = ()  # the paths of the icons, when only they named it
 
 
 def read_from(
@@ -143,6 +186,8 @@ async def find_version(site: Site, product: Recognised, pages: list[HttpResponse
     for path in list(dict.fromkeys(v.path for v in own if v.path))[:MAX_VERSION_PATHS]:
         if any(None in seen.answers.values() for seen in site.ctx.visit.sites):
             break  # no version path is asked for after one that got no answer
+        if site.excluded(path):
+            continue
         asked = path
         try:
             answer = answers[path] = await site.get(path)
@@ -176,13 +221,14 @@ async def look(ctx: ProbeContext, name: str | None) -> tuple[list[Found], str]:
     ctx.visit.sites.append(site.seen)
     asked = ["/"]
     icons: tuple[bytes, ...] = ()
+    where: list[str] = []  # the icons that were read
     earlier: list[SiteSeen] = []
     lost: ConnectionError | TimeoutError | None = None
     try:
         while len(asked) <= MAX_REDIRECTS:
             last = site.seen.pages[-1][1]
             path = redirect_path(last.url, last)
-            if path is None or path in asked or path_refusal(ctx, path):
+            if path is None or path in asked or path_refusal(ctx, path, name):
                 break
             asked.append(path)
             site.seen.pages.append((path, await site.get(path)))
@@ -196,12 +242,15 @@ async def look(ctx: ProbeContext, name: str | None) -> tuple[list[Found], str]:
             icons = earlier[0].icons
         else:
             named = icon_path(last.url, last)
-            if named is not None and path_refusal(ctx, named):
+            if named is not None and site.refused(named):
                 named = None
             for place in dict.fromkeys((named, "/favicon.ico")):
-                icon = await site.icon(place) if place is not None else None
+                if place is None or place in site.left_out:
+                    continue
+                icon = await site.icon(place)
                 if icon is not None:
-                    icons += (icon,)
+                    icons += (icon[0],)
+                    where += icon[1]
     except (ConnectionError, TimeoutError) as error:
         lost = error  # the start page answered: go by what there is
     pages = [answer for _, answer in site.seen.pages]
@@ -217,6 +266,8 @@ async def look(ctx: ProbeContext, name: str | None) -> tuple[list[Found], str]:
     if not products and redirect_target(pages[-1].url, pages[-1]) is not None:
         # Another path of the same service, refused, asked for already or one too many.
         raise NoResult("the start page redirects to a page that this check did not read")
+    if not products and site.left_out:
+        raise LeftOut(site.left_out)
     names = [product.name for product in products]
     mine = shape(site.seen)
     alike = (one for one in ctx.visit.sites[:-1] if one.known and shape(one) == mine)
@@ -225,6 +276,9 @@ async def look(ctx: ProbeContext, name: str | None) -> tuple[list[Found], str]:
     site.seen.same_as = next((e for e in alike if [p.name for p in e.programs] == names), None)
     found = [await find_version(site, product, pages) for product in products]
     site.seen.programs = tuple(ProgramAt(f.product.name, f.version, f.cpe) for f in found)
+    if where:
+        by_page = {product.name for product in await recognise(pages, ())}
+        found = [f if f.product.name in by_page else replace(f, icons=tuple(where)) for f in found]
     silent = [f"GET {path}" for path, answer in site.seen.answers.items() if answer is None]
     if lost is not None:  # not its path: a redirect can hold a token
         silent.insert(0, "a page or an icon that the start page leads to")
@@ -238,6 +292,7 @@ def observation(found: Found, discriminator: str) -> Observation:
     summary = f"The web service{' at ' + found.site if found.site else ''} is {name}"
     excerpt = "recognised by: " + ", ".join(found.product.by[:5])
     asked = f", GET {found.asked}" if found.asked not in ("", "/") else ""
+    icons = "".join(f", GET {icon}" for icon in found.icons)
     if found.version:
         summary += f" {found.version}, going by its start page or icon and by the version it gives."
         excerpt += f"\nversion: {found.version}, from GET {found.asked} ({found.status})"
@@ -256,7 +311,7 @@ def observation(found: Found, discriminator: str) -> Observation:
     return Observation(
         summary=summary,
         excerpt=excerpt,
-        request=f"GET /{asked}{host}",
+        request=f"GET /{icons}{asked}{host}",
         confidence=Confidence.PROBABLE,
         discriminator=discriminator,
         title=f"{title} recognised",
@@ -342,13 +397,20 @@ class WebProduct(Plugin):
                     raise NoResult(f"not looked at: {why}")
                 shown, silent = await look(ctx, name)
                 for found in shown:
-                    programs.setdefault(found.product.name, {}).setdefault(found.version, found)
+                    versions = programs.setdefault(found.product.name, {})
+                    known = versions.setdefault(found.version, found)
+                    # ``sussus diff`` must know every icon that named it, at any name.
+                    icons = tuple(dict.fromkeys((*known.icons, *found.icons)))
+                    versions[found.version] = replace(known, icons=icons)
                 if silent:
                     raise NoResult(silent)
             except (ConnectionError, TimeoutError, NoResult) as error:
                 failed.append((name, error))
         if failed and not programs:
-            first = failed[0][1]
+            if left_out := LeftOut.alone(error for _, error in failed):
+                raise LeftOut(left_out)
+            # An exclusion must not hide that another name gave no answer.
+            first = next(error for _, error in failed if not isinstance(error, LeftOut))
             statuses = [page.status for site in ctx.visit.sites for _, page in site.pages]
             if isinstance(first, NoResult) and all(s in NOT_SERVED for s in statuses):
                 raise NoResult(http_gap(statuses) or first.detail)  # as every check says it
@@ -356,10 +418,13 @@ class WebProduct(Plugin):
         seen = self.observations(programs)
         # A server that shows its programs by name only often has no answer by address.
         answered = any(site.name is None for site in ctx.visit.sites)
+        failed = [(name, error) for name, error in failed if name is not None or answered]
+        if left_out := LeftOut.alone(error for _, error in failed):
+            # ``sussus diff`` knows this text: what is never asked for keeps nothing else open.
+            raise LeftOut(left_out, seen)
         said = [
             (name, error.detail if isinstance(error, NoResult) else type(error).__name__)
             for name, error in failed
-            if name is not None or answered
         ]
         gaps = [f"asked by address: {what}" for name, what in said if name is None]
         if by_name := ", ".join(f"{name} ({what})" for name, what in said if name is not None):

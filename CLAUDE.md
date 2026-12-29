@@ -351,7 +351,7 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   it, the 93 of one web program each on a recording (such a status is never `safe`; `own_statuses` in
   the row for Vault and OpenBao). MongoDB secondaries and binary-only Memcached are read; NFS asks
   rpcbind for mountd. Checked against real servers and 63 lab hosts in a cloud session (612 check runs unchanged); lab job green on
-  `wsl-lab` (e75ed93: 30 passed, 4 skipped), but no lab host is silent (decision log entry of that
+  `wsl-lab` (359c18d: 30 passed, 4 skipped), but no lab host is silent (decision log entry of that
   name).
 - An answer to another question is not a no (2026-12-27, same branch): `NotRun` (nothing to ask
   with), `NothingFound(detail)` (clean, but leaves something open), `landing`/`own_path` (redirects on
@@ -362,8 +362,23 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   `_FOLLOWS_A_NAME` or `_BY_EVERY_NAME`; one about a certificate also in `_CERTIFICATE_CHECKS`). Quoted
   answer headers never show a cookie's value, and a value at all only for the headers the row asks about
   (`yaml_plugin._shown_header`). Merged with `main` on 2026-12-28 (what the merge decided: end of that
-  decision log entry); the lab job has not run since. One reproduced case is left: a site that sends
-  everyone to its own name (decision log "More checks that called something else a no").
+  decision log entry). Decision log "More checks that called something else a no".
+- A server that sends everyone to its own name (2026-12-27, branch `claude/site-by-its-name`, on top of
+  the two entries above): every HTTP check runs again by a name the server points to
+  (`CheckEngine._ask_by_name`, `ctx.site`, `request(address=)`; at most `MAX_SITES` per host), at the same
+  address. One `CheckRun` per name (`site`, `moved_to`: path -> site), `Finding.sites`, store schema 10
+  (`site_runs`); `diff` follows `moved_to` for the paths in a finding's `evidence.request` (compared as
+  `api.plain_path` writes them), `sites_not_asked` in the report. A check that got 400, 401, 403, 421 or
+  silence from a port with nothing of its own is sent where `engine._shut_out` works out. A check that
+  leaves an excluded page out itself ends with `NoResult(excluded_gap([path]), found)`. Not `web-product` and
+  the checks of one program: they ask by every name themselves, with one run (the merge with them on 2026-12-28
+  and its three reviews, 24, 7 and 4 findings, one of them a limit now: end of the decision log entry). `sites` is empty for a finding by address
+  only (compare with `f.sites or ("",)`), and always for `web-product`'s (`ProgramSeen` has its names). An
+  exclusion holds for one name: `path_refusal(ctx, path, name)`. Reviewed adversarially six times, and the merge
+  with the Windows updates (PR #56) once: the notices of scheduled scans know at which name a finding is new
+  (`Judged`, `told_before`). Checked with real nginx in
+  network namespaces, before and after; no lab host redirects to a name. TLS checks still use the first name
+  (decision log entry of that name).
 - Windows over SSH (2026-12-26; design `docs/ssh-windows.md`, approved, all eight questions as
   recommended; decision log "Windows hosts over SSH"). Built: phase W1. A server named
   `OpenSSH_for_Windows_` gets the login and eight `reg.exe` commands (`platform` in `net/ssh.py`'s

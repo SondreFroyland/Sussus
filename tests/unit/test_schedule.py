@@ -1220,3 +1220,58 @@ def test_a_failed_login_is_a_problem_worth_a_notice() -> None:
         " mismatch)"
     ]
     assert item.kind == "problem" and item.worth_telling
+
+
+# -- sites by name --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("first", "asked", "told"),
+    [
+        ((), ("", "www.test"), "192.0.2.10:443 (www.test)"),
+        # The site at the name got the same weakness.
+        (("",), ("", "www.test"), "192.0.2.10:443 (www.test)"),
+        (("",), ("",), None),  # nobody had asked by the name: nothing says that it is new
+    ],
+)
+def test_a_weakness_at_a_name_is_told_once(
+    tmp_path: Path, first: tuple[str, ...], asked: tuple[str, ...], told: str | None
+) -> None:
+    with contextlib.closing(EngagementStore(tmp_path / "s.sqlite")) as store:
+
+        def night(sites: tuple[str, ...], names: tuple[str, ...]) -> list[str]:
+            scan = store.create_scan(
+                engagement_id="E", engagement_sha256="x", operator="o", engine="c"
+            )
+            store.update_scan_info(scan, schedule="nightly", vulndb=[])
+            store.save_host(
+                scan, Host(address=SSH_HOST, services=(Service(port=443, name="https"),))
+            )
+            one = _ssh_finding("git", "http-exposed-git", "")
+            if sites:
+                store.save_findings(scan, [one.model_copy(update={"port": 443, "sites": sites})])
+            store.save_check_runs(
+                scan,
+                [
+                    CheckRun(
+                        host=SSH_HOST, port=443, plugin_id=one.plugin_id, status="ran", site=name
+                    )
+                    for name in names
+                ],
+            )
+            runs = [s.id for s in store.scans("E")]
+            if len(runs) == 1:
+                return []
+            old, new = (ScanSnapshot.from_store(store, i) for i in runs[-2:])
+            comparison = diff_scans(old, new)
+            news, held = _news(store, "E", "nightly", comparison, new)
+            store.update_scan_info(scan, **{HELD_BACK: held})
+            item = notice.Notice(local(3), "E", "nightly")
+            places = {e.finding.id: e.detail for e in comparison.entries}
+            notice.changes(item, news, [], [], {}, Severity.LOW, names=places)
+            return [f["where"] for f in item.new_findings]
+
+        now = ("www.test",) if not first else ("", "www.test")
+        assert night(first, asked) == []
+        assert night(now, ("", "www.test")) == ([] if told is None else [told])
+        assert night(now, ("", "www.test")) == []

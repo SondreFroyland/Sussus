@@ -86,6 +86,21 @@ def test_a_stored_scan_gives_its_own_findings_again(tmp_path: Path, filled: Vuln
         assert found.model_copy(update=times) == kept[key]
 
 
+def test_only_the_copies_of_one_check_are_one(filled: VulnDb) -> None:
+    """``web-product`` lists no names on its findings, and a list would make it a program's
+    own weakness in ``sussus diff``."""
+    row = {"plugin_id": "web-app-versions"}
+    named = [
+        seen(version, **row).model_copy(update={"sites": (site,)})
+        for site, version in (("a.test", "9.5.1"), ("b.test", "9.5.2"))
+    ]
+    (found,) = match_components(filled, NOW, [HOST], named, None)
+    assert (found.sites, found.hostname) == (("a.test", "b.test"), "b.test")
+    assert found.matched is not None and found.matched.version == "9.5.2"
+    (found,) = match_components(filled, NOW, [HOST], [*named, seen()], None)
+    assert (found.via, found.sites) == ("web-product", ())
+
+
 def test_new_data_gives_a_new_finding_without_a_scan(tmp_path: Path, filled: VulnDb) -> None:
     scan = finished(tmp_path / "e.sqlite", filled)
     add(filled, "CVE-2026-9001", nvd("grafana", "grafana", end_incl="9.5.2"))

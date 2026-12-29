@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,7 @@ import pytest
 
 from sussus.discovery.models import Host, Service
 from sussus.findings.models import (
+    REST,
     CheckRun,
     ComponentSeen,
     Confidence,
@@ -22,14 +24,15 @@ from sussus.findings.models import (
 )
 from sussus.matching import stored as stored_module
 from sussus.matching.stored import match_components
-from sussus.report.diff import ScanSnapshot, diff_scans
+from sussus.recognition.products import shown_by
+from sussus.report.diff import Change, ScanSnapshot, diff_scans
 from sussus.report.html import since_elsewhere
 from sussus.report.since import SinceScan, since_scan
 from sussus.scan.runner import ScanSummary
 from sussus.schedule import notice
 from sussus.service import scan as scan_service
 from sussus.service import watch as watch_service
-from sussus.service.schedule import HELD_BACK, _known, _news, _urgency
+from sussus.service.schedule import HELD_BACK, Judged, _known, _news, _urgency
 from sussus.ssh.inventory import SshHostResult
 from sussus.ssh.parse import Package
 from sussus.store import db as store_module
@@ -613,6 +616,64 @@ def test_an_end_of_life_behind_a_packaged_web_server(world: World) -> None:
     assert result.found[0].finding.component == "grafana:grafana"
 
 
+def at_two_names(check: str, port: int, *read: ComponentSeen | None) -> dict[str, Any]:
+    """What ``check`` read by address and at www; None: no answer."""
+    asked = ((site, one) for site, one in zip(("", "www.test"), read, strict=True))
+    parts, runs = [], []
+    for site, one in asked:
+        status = "ran" if one is not None else "no_result"
+        runs.append(CheckRun(host=HOST, port=port, plugin_id=check, status=status, site=site))
+        if one is not None:
+            changes = {"plugin_id": check, "port": port, "sites": (site,) if site else ()}
+            parts.append(one.model_copy(update=changes))
+    return {"components": tuple(parts), "runs": tuple(runs)}
+
+
+def php(version: str) -> ComponentSeen:
+    return grafana(version).model_copy(update={"product": "php:php", "label": "PHP"})
+
+
+@pytest.mark.parametrize(("by_address", "at_www"), [("8.2.26", "8.1.0"), ("8.2.26", "8.3.0")])
+def test_a_package_does_not_decide_for_another_version_at_a_name(
+    world: World, by_address: str, at_www: str
+) -> None:
+    """Debian's PHP answers by address, and a container behind the web server by its name."""
+    product = EolProduct(
+        "php",
+        label="PHP",
+        identifiers=(("php", "php"),),
+        releases=tuple(
+            EolRelease(cycle, eol_from=ends)
+            for cycle, ends in (("8.1", "2026-12-10"), ("8.2", "2027-12-10"), ("8.3", "2028-12-10"))
+        ),
+    )
+    with world.db.transaction():
+        world.db.replace_eol([product])
+    advisories(
+        world.db,
+        dsa("apache2", "CVE-2026-1000", 1, "2.4.62-1~deb12u2"),
+        dsa("php8.2", "CVE-2026-1000", 1, "8.2.26-1~deb12u1"),
+    )
+    installed = [dpkg("apache2", "2.4.62-1~deb12u2"), dpkg("php8.2", "8.2.26-1~deb12u1")]
+    apache = web(httpd("2.4.62", os_hint="Debian"))
+    login: Any = {"ssh": (inventory(installed),)}
+    both = at_two_names("web-app-versions", 80, php(by_address), php(at_www))
+    world.scan(0, apache, **login, **both)
+    world.cve("CVE-2026-1001", nvd("php", "php", end_excl="8.4"), score=9.8)
+    world.exploited("CVE-2026-1001")
+    result = world.look(1)
+    assert news(result) == [("CVE-2026-1001", Step.EXPLOITED, "new", Doubt.PACKAGED)]
+    (told,) = result.found
+    assert told.finding.matched is not None and told.finding.matched.version == at_www
+    if at_www == "8.1.0":
+        assert "end_of_life" in {why for _, _, why, _ in news(world.look(11))}
+    # The same one at both is the package, and Debian's advisories decide.
+    same = at_two_names("web-app-versions", 80, php(by_address), php(by_address))
+    world.scan(12, apache, **login, **same)
+    world.cve("CVE-2026-1002", nvd("php", "php", end_excl="8.4"), score=9.8)
+    assert not {cve for cve, *_ in news(world.look(13))} & {"CVE-2026-1002"}
+
+
 def test_a_packaged_program_past_its_end_is_not_an_update(world: World) -> None:
     product = EolProduct(
         "php",
@@ -747,6 +808,279 @@ def test_an_update_ends_the_old_version_also_with_a_gap_elsewhere(world: World) 
     world.cve("CVE-2026-1001", BEFORE_954, score=9.8)
     world.exploited("CVE-2026-1001")
     assert world.look(2).found == []
+
+
+JQUERY = nvd("jquery", "jquery", end_excl="3.5.0")
+
+
+@pytest.mark.parametrize(("by_address", "at_www"), [("1.12.4", "3.4.1"), ("3.4.1", "1.12.4")])
+def test_two_versions_of_two_names_are_one_finding_at_both(
+    world: World, by_address: str, at_www: str
+) -> None:
+    """The newer scan got no answer by address, so the old version there may still run."""
+
+    def jquery(version: str) -> ComponentSeen:
+        changes = {"product": "jquery:jquery", "label": "jQuery", "version": version}
+        return grafana().model_copy(update=changes)
+
+    check = "web-app-versions"
+    world.scan(0, web(), **at_two_names(check, 3000, jquery(by_address), jquery(at_www)))
+    world.scan(1, web(), **at_two_names(check, 3000, None, jquery("3.7.1")))
+    world.cve("CVE-2026-1001", JQUERY, score=9.8)
+    result = world.look(2)
+    assert news(result) == [("CVE-2026-1001", Step.SERIOUS, "new", None)]
+    (told,) = result.found
+    assert set(told.finding.sites) == {"", "www.test"} and told.finding.hostname == "www.test"
+    # A decision about it holds for the names it was seen by, as for a finding of a scan.
+    with closing(world.store()) as store:
+        assert store.finding_sites(told.finding.id) == told.finding.sites
+        assert store.finding_sites("unknown") == ()
+
+
+def test_another_name_of_the_port_is_no_other_program(world: World) -> None:
+    """www gave no answer, and the address shows what it always did."""
+
+    def page(product: str, version: str) -> ComponentSeen:
+        changes = {"product": product, "label": product, "version": version}
+        return grafana().model_copy(update=changes)
+
+    check, wordpress = "web-app-versions", page("wordpress:wordpress", "6.3.1")
+    drupal = page("drupal:drupal", "9.1")
+    world.scan(0, web(), **at_two_names(check, 3000, wordpress, wordpress))
+    world.scan(1, web(), **at_two_names(check, 3000, drupal, None))
+    world.cve("CVE-2026-1001", nvd("wordpress", "wordpress", end_excl="6.4"), score=9.8)
+    assert news(world.look(2)) == [("CVE-2026-1001", Step.SERIOUS, "new", None)]
+    # Another program at both of them.
+    world.scan(3, web(), **at_two_names(check, 3000, drupal, drupal))
+    world.exploited("CVE-2026-1001")
+    ((_, step, _, doubt),) = news(world.look(4)) or [("", Step.LISTED, "", Doubt.NOT_SEEN)]
+    assert (step, doubt) == (Step.LISTED, Doubt.NOT_SEEN)
+
+
+def seen_by_name(
+    world: World, when: float, *seen: tuple[str, str, str, str], gap: str = "", kept: bool = True
+) -> str:
+    """What ``web-product`` stores of (site, program, product, version) on port 3000. Two sites
+    with one version have one component. ``kept``: a scan from before schema 8 has no programs."""
+    parts = dict.fromkeys(
+        grafana(version).model_copy(update={"product": product, "label": program})
+        for _, program, product, version in seen
+    )
+    run = ran().model_copy(update={"status": "no_result", "detail": gap}) if gap else ran()
+    made = world.scan(when, web(), components=tuple(parts), runs=(run,))
+    with closing(world.store()) as store:
+        store.save_programs(
+            made,
+            [
+                ProgramSeen(
+                    host=HOST,
+                    port=3000,
+                    site=site,
+                    program=program,
+                    product=shown_by(product),
+                    version=version if product == shown_by(product) else "5.21",
+                    status=200,
+                )
+                for site, program, product, version in seen
+                if kept
+            ],
+        )
+    return made
+
+
+CORE = ("Pi-hole", "pi-hole:pi-hole")
+OTHER_PROGRAM = ("Gitea", "gitea:gitea", "1.24.0")
+
+
+@pytest.mark.parametrize(
+    ("later", "doubt"),
+    [
+        ([("", *CORE, "5.18.3")], None),  # updated there, and www did not answer
+        ([("", *OTHER_PROGRAM)], None),
+        ([("", *OTHER_PROGRAM), ("www.test", *OTHER_PROGRAM)], Doubt.NOT_SEEN),
+    ],
+)
+def test_a_part_of_a_program_is_as_gone_as_the_program(
+    world: World, later: list[tuple[str, str, str, str]], doubt: Doubt | None
+) -> None:
+    """Pi-hole's core has no row of its own in the list of programs."""
+    seen_by_name(world, 0, ("", *CORE, "5.17.2"), ("www.test", *CORE, "5.17.2"))
+    silent = "asked by name: www.test (ConnectionError)"
+    seen_by_name(world, 1, *later, gap=silent if len(later) == 1 else "")
+    world.cve("CVE-2026-1001", nvd("pi-hole", "pi-hole", end_excl="5.18"), score=9.8)
+    ((_, step, _, why),) = news(world.look(2))
+    assert (step, why) == (Step.LISTED if doubt else Step.SERIOUS, doubt)
+
+
+def test_a_program_with_another_product_name_is_the_same_program(world: World) -> None:
+    """Jupyter says which of the two it is at ``/api``, and somebody closed that."""
+    seen_by_name(world, 0, ("", "Jupyter", "jupyter:notebook", "6.4.0"))
+    seen_by_name(world, 1, ("", "Jupyter", "jupyter:jupyter_server", ""))
+    world.cve("CVE-2026-1001", nvd("jupyter", "notebook", end_excl="6.4.12"), score=9.8)
+    assert news(world.look(2)) == [("CVE-2026-1001", Step.SERIOUS, "new", None)]
+
+
+@pytest.mark.parametrize("kept", [True, False])
+def test_a_program_that_was_replaced_at_its_name_is_not_seen(world: World, kept: bool) -> None:
+    grafana_at = ("Grafana", "grafana:grafana", "9.5.2")
+    seen_by_name(world, 0, ("www.test", *grafana_at), kept=kept)
+    seen_by_name(world, 1, ("www.test", "Gitea", "gitea:gitea", "1.24.0"))
+    world.cve("CVE-2026-1001", BEFORE_954, score=9.8)
+    assert news(world.look(2)) == [("CVE-2026-1001", Step.LISTED, "new", Doubt.NOT_SEEN)]
+
+
+@pytest.mark.parametrize("version", ["", "9.5.4"])
+def test_a_program_of_an_old_scan_is_looked_for_at_every_name(world: World, version: str) -> None:
+    """The scan did not store which name showed it."""
+    seen_by_name(world, 0, ("www.test", "Grafana", "grafana:grafana", "9.5.2"), kept=False)
+    here = ("www.test", "Grafana", "grafana:grafana", version)
+    seen_by_name(world, 1, ("", *OTHER_PROGRAM), here)
+    world.cve("CVE-2026-1001", BEFORE_954, score=9.8)
+    assert [doubt for *_, doubt in news(world.look(2))] == ([] if version else [None])
+
+
+@pytest.mark.parametrize("check", ["web-app-versions", "web-product"])
+@pytest.mark.parametrize("port", [3000, 443])
+def test_a_program_whose_address_now_leads_to_another_one_is_not_seen(
+    world: World, check: str, port: int
+) -> None:
+    """It was at the address, which now sends everyone to www, on another port perhaps."""
+    here = web(Service(port=443, name="https", tls=True))
+    host = here.model_copy(update={"services": (GRAFANA, *here.services)})
+    first = grafana().model_copy(update={"plugin_id": check})
+    world.scan(0, host, components=(first,), runs=(ran(plugin_id=check),))
+    with closing(world.store()) as store:
+        (old,) = store.scans()
+        store.save_programs(old.id, [at_site("", 3000, "Grafana", "grafana:grafana", "9.5.2")])
+    world.cve("CVE-2026-1001", BEFORE_954, score=9.8)
+
+    def later(when: float, *seen: ProgramSeen, by_name: str = "ran") -> list[Doubt | None]:
+        led = {"*": f"https://www.test:{port}"}
+        sent = ran(plugin_id=check).model_copy(update={"moved_to": led})
+        named = [
+            CheckRun(host=HOST, port=p, plugin_id=check, status=by_name, site="www.test")
+            for p in sorted({3000, port})
+        ]
+        parts = tuple(
+            ComponentSeen(
+                host=HOST,
+                port=p.port,
+                product=p.product,
+                version=p.version,
+                plugin_id=check,
+                sites=(p.site,) if check == "web-app-versions" else (),
+            )
+            for p in seen
+        )
+        runs = (sent, *named) if check == "web-app-versions" else (sent, ran(443, check))
+        made = world.scan(when, host, components=parts, runs=runs)
+        with closing(world.store()) as store:
+            # The name answers on both ports, with a redirect on this one.
+            here = [at_site("", 3000), *([at_site("www.test", 3000)] if port != 3000 else [])]
+            store.save_programs(made, [*here, *seen])
+        return [doubt for *_, doubt in news(world.look(when + 0.5, tell=False))]
+
+    assert later(1, by_name="no_result") == [None]
+    assert later(2, at_site("www.test", port, "Grafana", "grafana:grafana", "")) == [None]
+    assert later(3, at_site("www.test", port, "Gitea", "gitea:gitea", "1.24.0")) == [Doubt.NOT_SEEN]
+    # Updated: the version was read where the address leads.
+    if check == "web-product":
+        assert later(4, at_site("www.test", port, "Grafana", "grafana:grafana", "9.5.4")) == []
+
+
+@pytest.mark.parametrize("sent_on", [False, True])
+@pytest.mark.parametrize("still", ["wordpress:wordpress", "drupal:drupal"])
+def test_a_hidden_version_is_not_another_program(world: World, sent_on: bool, still: str) -> None:
+    """``expose_php=Off``. What the same page or the site behind the redirect also showed
+    before has not replaced PHP; another program there has."""
+    check, port = "web-app-versions", 443 if sent_on else 3000
+    here = web(GRAFANA, Service(port=443, name="https", tls=True))
+    site = "www.test" if sent_on else ""
+    old, new = (
+        grafana("6.5").model_copy(
+            update={"plugin_id": check, "product": product, "port": port, "sites": (site,)}
+        )
+        for product in ("wordpress:wordpress", still)
+    )
+    hidden = php("8.1.2").model_copy(update={"plugin_id": check})
+    led = {"*": f"https://www.test:{port}"} if sent_on else {}
+    runs = [ran(plugin_id=check).model_copy(update={"moved_to": led}), ran(443, check)]
+    runs += [
+        CheckRun(host=HOST, port=p, plugin_id=check, status="ran", site="www.test")
+        for p in (3000, 443)
+    ]
+    world.scan(0, here, components=(hidden, old), runs=tuple(runs))
+    world.scan(1, here, components=(new,), runs=tuple(runs))
+    world.cve("CVE-2026-1001", nvd("php", "php", end_excl="8.2.20"), score=9.8)
+    replaced = still != "wordpress:wordpress"
+    assert [doubt for *_, doubt in news(world.look(2))] == [Doubt.NOT_SEEN if replaced else None]
+
+
+def at_site(
+    site: str, port: int, program: str = "", product: str = "", version: str = ""
+) -> ProgramSeen:
+    return ProgramSeen(
+        host=HOST,
+        port=port,
+        site=site,
+        program=program,
+        product=product,
+        version=version,
+        status=200,
+    )
+
+
+ROUNDCUBE = ("Roundcube", "roundcube:webmail")
+
+
+@pytest.mark.parametrize(
+    ("container", "told"), [("1.6.1", True), ("1.6.6", True), ("1.6.9", False), ("1.6.5", False)]
+)
+def test_a_package_does_not_decide_for_a_container_that_web_product_read(
+    world: World, container: str, told: bool
+) -> None:
+    """Its finding tells one version, and at no name; the package list holds for its own."""
+    advisories(
+        world.db,
+        dsa("apache2", "CVE-2026-1000", 1, "2.4.62-1~deb12u2"),
+        dsa("roundcube", "CVE-2026-1000", 1, "1.6.5+dfsg-1+deb12u4"),
+    )
+    installed = [
+        dpkg("apache2", "2.4.62-1~deb12u2"),
+        dpkg("roundcube", "1.6.5+dfsg-1+deb12u4"),
+    ]
+    program, product = ROUNDCUBE
+    parts = dict.fromkeys(
+        grafana(version).model_copy(update={"product": product, "label": program})
+        for version in sorted({"1.6.5", container})
+    )
+    login: Any = {"ssh": (inventory(installed),)}
+    world.scan(0, web(), components=tuple(parts), runs=(ran(),), **login)
+    world.cve("CVE-2026-1001", nvd("roundcube", "webmail", end_excl="1.6.8"), score=9.8)
+    world.exploited("CVE-2026-1001")
+    expected = [("CVE-2026-1001", Step.EXPLOITED, "new", None)] if told else []
+    result = world.look(1)
+    assert news(result) == expected
+    # A scan tells what it found, and files the rest as decided.
+    later = world.scan(2, web(), components=tuple(parts), runs=(ran(),), **login)
+    with closing(world.store()) as store:
+        why = {s.why for s in store.steps(later) if "CVE-2026-1001" in str(s.steps)}
+    assert why == {"scan" if told else "decided"}
+
+
+def test_a_program_of_web_product_is_looked_for_at_its_own_name(world: World) -> None:
+    scan_of_sites(world, 0, a="9.5.2")
+    gap = "asked by name: a.test (the start page answered 503)"
+    other = {"product": "gitea:gitea", "version": "1.22.0"}
+    run = ran().model_copy(update={"status": "no_result", "detail": gap})
+    parts = (grafana().model_copy(update=other | {"label": "Gitea"}),)
+    newer = world.scan(1, web(), components=parts, runs=(run,))
+    seen = {"host": HOST, "port": 3000, "site": "b.test", "program": "Gitea", "status": 200}
+    with closing(world.store()) as store:
+        store.save_programs(newer, [ProgramSeen.model_validate(seen | other)])
+    world.cve("CVE-2026-1001", BEFORE_954, score=9.8)
+    world.exploited("CVE-2026-1001")
+    assert news(world.look(2)) == [("CVE-2026-1001", Step.EXPLOITED, "new", None)]
 
 
 def windows_scan(world: World, when: float, port: int, *found: Finding, **runs: str) -> str:
@@ -1200,27 +1534,34 @@ def test_an_edition_that_a_scan_before_schema_9_knew(world: World) -> None:
 # -- the notice of a scheduled scan (schedule/notice.py) --------------------------------
 
 
-def noticed(
-    world: World, old: str, new: str, floor: Severity = Severity.HIGH
-) -> tuple[list[str], list[tuple[list[str], bool]]]:
-    """New findings' ids and the known ones that are more urgent, as a schedule tells them."""
+def notice_of(world: World, old: str, new: str, floor: Severity = Severity.HIGH) -> notice.Notice:
+    """What a schedule tells of scan ``new``."""
     store = world.store()
     now = ScanSnapshot.from_store(store, new)
     diff = diff_scans(ScanSnapshot.from_store(store, old), now)
-    judged_by: dict[str, str] = {}
+    judged_by: dict[str, Judged] = {}
     news, held = _news(store, "E", "nightly", diff, now, judged_by)
     known = _known(diff, news, held)
     item = notice.Notice(world.now, "E", "nightly")
     hosts, decisions = store.hosts(new), store.active_triage(world.now.date())
     urgency = _urgency(store, "E", diff, now, news, known, judged_by)
     others = [entry.finding for entry in known]
-    notice.changes(item, news, hosts, hosts, decisions, floor, urgency, others)
+    names = {e.finding.id: e.detail for e in diff.entries if e.change is Change.NEW}
+    notice.changes(item, news, hosts, hosts, decisions, floor, urgency, others, names)
     if any(store.scan_info(scan).get("schedule") for scan in (old, new)):
         store.update_scan_info(new, **{HELD_BACK: held})
     store.close()
     more = f"{len(item.worse_findings)} known finding(s) more urgent"
     if item.worse_findings:
         assert more in item.headline() and item.worth_telling
+    return item
+
+
+def noticed(
+    world: World, old: str, new: str, floor: Severity = Severity.HIGH
+) -> tuple[list[str], list[tuple[list[str], bool]]]:
+    """New findings' ids and the known ones that are more urgent, as a schedule tells them."""
+    item = notice_of(world, old, new, floor)
     return (
         [found["id"] for found in item.new_findings],
         [(found["cves"], found["exploited"]) for found in item.worse_findings],
@@ -1314,6 +1655,101 @@ def test_what_was_told_as_exploited_is_not_told_again(
     for when, with_data in ((2, False), (3, True), (4, False), (5, True)):
         scans.append(run(when, with_data))
         assert noticed(world, scans[-2], scans[-1]) == ([], [])
+
+
+# A program at port 80 of the host, by address and by its name.
+SITE = "www.test"
+
+
+def by_name(world: World, when: float, *sites: str, flaw: str = "", **more: Any) -> str:
+    """A scan that asked by address and by ``SITE``, and saw the old version (or the check's
+    ``flaw``) at ``sites``. The site can be ``silent``, and the address send everyone there."""
+    silent = more.pop("silent", False)
+    part = grafana(port=80).model_copy(update={"plugin_id": "web-app-versions", "sites": sites})
+    asked = "web-app-versions"
+    if flaw:
+        asked = "http-ms15-034"
+        found = of_check(flaw).model_copy(update={"plugin_id": asked, "port": 80, "sites": sites})
+        more["findings"] = (found,) if sites else ()
+    elif sites:
+        more["components"] = (part,)
+    away = {REST: f"http://{SITE}:80"} if more.pop("away", False) else {}
+    runs = [
+        CheckRun(host=HOST, port=80, plugin_id=asked, status="ran", moved_to=away),
+        CheckRun(
+            host=HOST,
+            port=80,
+            plugin_id=asked,
+            status="no_result" if silent else "ran",
+            site=SITE,
+        ),
+    ]
+    info = {"schedule": "nightly", **more.pop("info", {})}
+    return world.scan(when, web(Service(port=80, name="http")), runs=(*runs,), info=info, **more)
+
+
+@pytest.mark.parametrize("poor_night", [False, True])
+@pytest.mark.parametrize("told_by_watch", ["", "new", "exploited"])
+def test_a_version_at_another_name_is_told_with_the_name(
+    world: World, told_by_watch: str, poor_night: bool
+) -> None:
+    """Also when ``sussus watch`` told of the program at the address, and after a night without
+    a database, which has no such finding to compare with."""
+    flaw = "CVE-2026-1001"
+    if told_by_watch != "new":
+        world.cve(flaw, BEFORE_954, score=9.8)
+    scans = [by_name(world, 0, "")]
+    if told_by_watch:
+        world.now = day(0.4)
+        world.cve(flaw, BEFORE_954, score=9.8)
+        if told_by_watch == "exploited":
+            world.exploited(flaw)
+        assert len(world.look(0.5).news) == 1
+    if poor_night:
+        scans.append(by_name(world, 1, "", with_data=False))
+        assert noticed(world, *scans) == ([], [])  # type: ignore[arg-type]
+    scans.append(by_name(world, 2, "", SITE))
+    told = notice_of(world, scans[-2], scans[-1])
+    assert [f["where"] for f in told.new_findings] == [f"{HOST}:80 ({SITE})"]
+    scans.append(by_name(world, 3, "", SITE))
+    assert noticed(world, scans[-2], scans[-1]) == ([], [])
+
+
+def test_a_name_that_watch_told_is_not_told_by_the_schedule(world: World) -> None:
+    flaw = "CVE-2026-1001"
+    world.cve(flaw, BEFORE_954, score=9.8)
+    old = by_name(world, 0, "")
+    by_name(world, 1, "", SITE, info={"schedule": ""})  # by hand
+    world.exploited(flaw)
+    assert len(world.look(1.5).news) == 1
+    assert noticed(world, old, by_name(world, 2, "", SITE)) == ([], [])
+
+
+@pytest.mark.parametrize(
+    ("sites", "away", "gone"),
+    [
+        ((SITE,), True, False),
+        (("",), True, False),  # the address sent everyone to the silent site
+        (("",), False, True),  # it answered itself, and did not show it
+        (("", SITE), False, False),
+    ],
+)
+def test_a_silent_site_did_not_show_that_the_flaw_was_gone(
+    world: World, sites: tuple[str, ...], away: bool, gone: bool
+) -> None:
+    """That the check "ran" at an address that sends everyone to a site says nothing."""
+    flaw = "CVE-2026-1001"
+    world.exploited(flaw)
+    scans = [by_name(world, 0, flaw=flaw), by_name(world, 1, *sites, flaw=flaw)]
+    ((told,), worse) = noticed(world, *scans)  # type: ignore[arg-type]
+    assert worse == []
+    scans.append(by_name(world, 2, flaw=flaw, silent=True, away=away))
+    assert noticed(world, scans[-2], scans[-1]) == ([], [])
+    scans.append(by_name(world, 3, *sites, flaw=flaw, with_data=False))
+    assert noticed(world, scans[-2], scans[-1]) == ([told], [])  # it is back
+    scans.append(by_name(world, 4, *sites, flaw=flaw))
+    again = [([flaw], True)] if gone else []
+    assert noticed(world, scans[-2], scans[-1]) == ([], again)
 
 
 def test_an_accepted_risk_that_comes_back_exploited_is_told(world: World) -> None:

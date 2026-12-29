@@ -28,8 +28,11 @@ from sussus.plugins.api import (
     PluginMeta,
     ProbeContext,
     Severity,
+    excluded_gap,
     own_path,
     path_refusal,
+    plain_path,
+    shown_path,
 )
 
 MAX_SCRIPTS = 8
@@ -152,11 +155,13 @@ class WebJsLibraries(Plugin):
         if page.status != 200:
             return []
         found: dict[tuple[str, str], tuple[str, Confidence]] = {}
+        read: dict[tuple[str, str], str] = {}  # the script whose banner told
         inline = from_banner(page.text)
         if inline:
             found[inline] = ("a licence banner in the page itself", Confidence.CONFIRMED)
         fetched = 0
         gap = f"GET / is longer than the {MAX_PAGE // 1048576} MB read" if page.truncated else ""
+        held_back: list[str] = []  # scripts left out that might have named a library
         for src in dict.fromkeys(a or b for a, b in _SCRIPT_SRC.findall(page.text)):
             path = same_origin_path(src, ctx)
             if path is not None and not refused(ctx, path) and fetched < MAX_SCRIPTS:
@@ -165,31 +170,35 @@ class WebJsLibraries(Plugin):
                     script = await ctx.http("GET", path, max_body=8192)
                 except OSError as exc:
                     # The page's own paths still name libraries; no more scripts are fetched.
-                    gap = f"no answer to GET {path} ({type(exc).__name__})"
+                    gap = f"no answer to GET {shown_path(path)} ({type(exc).__name__})"
                     fetched = MAX_SCRIPTS
                     script = None
                 banner = from_banner(script.text) if script and script.status == 200 else None
                 if banner:
-                    found.setdefault(
-                        banner, (f"the licence banner of {path}", Confidence.CONFIRMED)
-                    )
+                    if banner not in found:
+                        read[banner] = plain_path(path)
+                        how = f"the licence banner of {shown_path(path)}"
+                        found[banner] = (how, Confidence.CONFIRMED)
                     continue
             named = from_path(src)
             if named:
                 found.setdefault(named, (f"the script path {src}", Confidence.PROBABLE))
+            elif path is not None and path_refusal(ctx, path) == "excluded":
+                held_back.append(path)
         observations = [
             Observation(
                 summary=f"The page at / loads {name} {version} (identified by {how}).",
                 excerpt=how,
-                request="GET /",
+                request="GET /" + (f" ; GET {read[lib]}" if lib in read else ""),
                 confidence=confidence,
                 discriminator=f"{name}@{version}",
                 title=f"JavaScript library {name} {version}",
                 component=Component("npm", name, version, how.rsplit(" ", 1)[-1]),
             )
-            for (name, version), (how, confidence) in sorted(found.items())
+            for lib, (how, confidence) in sorted(found.items())
+            for name, version in (lib,)
         ]
-        if gap:
+        if gap := gap or excluded_gap(held_back):
             raise NoResult(gap, observations)
         return observations
 

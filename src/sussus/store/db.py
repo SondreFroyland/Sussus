@@ -22,7 +22,7 @@ import json
 import os
 import sqlite3
 import uuid
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -35,7 +35,7 @@ from sussus.findings.verdict import LEVELS, Level
 # Additive only: a newer version adds tables (``CREATE TABLE IF NOT EXISTS``), so an
 # older database opens and is upgraded in place (``_NEW_COLUMNS`` for a table that grew).
 # Scans made before an upgrade lack the new data; reports say so instead of guessing.
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -98,6 +98,21 @@ CREATE TABLE IF NOT EXISTS check_runs (
     status TEXT NOT NULL,
     detail TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (scan_id, host, proto, port, plugin_id)
+);
+
+-- Schema 10. A check asked by a name of the host (``site``), and where answers sent a check
+-- (``moved_to``, path -> site; ``site`` is empty for one asked by address, which is in
+-- ``check_runs`` as well).
+CREATE TABLE IF NOT EXISTS site_runs (
+    scan_id TEXT NOT NULL REFERENCES scans(id),
+    host TEXT NOT NULL,
+    port INTEGER NOT NULL,
+    plugin_id TEXT NOT NULL,
+    site TEXT NOT NULL,
+    status TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '',
+    moved_to TEXT NOT NULL,  -- JSON object
+    PRIMARY KEY (scan_id, host, port, plugin_id, site)
 );
 
 -- Schema 3. One row per web target of a scan (listed, or a web service found):
@@ -184,6 +199,7 @@ CREATE TABLE IF NOT EXISTS components (
     label TEXT NOT NULL DEFAULT '',
     edition TEXT NOT NULL DEFAULT '',
     seen_at TEXT NOT NULL DEFAULT '',
+    sites TEXT NOT NULL DEFAULT '',  -- schema 10: a JSON list; '' at the address only
     PRIMARY KEY (scan_id, host, proto, port, product, version, plugin_id)
 );
 
@@ -229,7 +245,7 @@ CREATE TABLE IF NOT EXISTS web_programs (
 """
 
 # Columns a table got after its first version; all of them text, empty when unknown.
-_NEW_COLUMNS = {"components": ("label", "edition", "seen_at")}
+_NEW_COLUMNS = {"components": ("label", "edition", "seen_at", "sites")}
 
 type ScanStatus = Literal["running", "paused", "interrupted", "completed", "failed"]
 type TaskStatus = Literal["pending", "done", "skipped", "failed"]
@@ -281,8 +297,8 @@ class TriageRecord:
     decided_at: str
     sites: tuple[str, ...] = ()  # ``Finding.sites`` when it was made; "" is by address
 
-    def covers(self, sites: Iterable[str]) -> bool:
-        return not self.sites or set(sites) <= set(self.sites)
+    def covers(self, sites: Collection[str]) -> bool:
+        return not self.sites or set(sites or ("",)) <= set(self.sites)
 
     def active(self, on: date) -> bool:
         """Whether the decision still holds on ``on`` (the expiry day included)."""
@@ -506,15 +522,41 @@ class EngagementStore:
 
     def save_check_runs(self, scan_id: str, runs: Iterable[CheckRun]) -> None:
         """Record check runs. A repeated run (a resumed scan) replaces the earlier one."""
+        runs = list(runs)
         self._db.executemany(
             "INSERT OR REPLACE INTO check_runs"
             "(scan_id, host, proto, port, plugin_id, status, detail) VALUES (?, ?, ?, ?, ?, ?, ?)",
             [
                 (scan_id, r.host, r.proto, r.port or 0, r.plugin_id, r.status, r.detail)
                 for r in runs
+                if not r.site
+            ],
+        )
+        self._db.executemany(
+            "DELETE FROM site_runs WHERE scan_id = ? AND host = ? AND port = ? AND plugin_id = ?",
+            {(scan_id, r.host, r.port or 0, r.plugin_id) for r in runs if r.proto == "tcp"},
+        )
+        self._db.executemany(
+            "INSERT OR REPLACE INTO site_runs VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                (
+                    *(scan_id, r.host, r.port or 0, r.plugin_id, r.site, r.status, r.detail),
+                    json.dumps(r.moved_to),
+                )
+                for r in runs
+                if r.site or r.moved_to
             ],
         )
         self._commit()
+
+    def asked_sites(self, host: str) -> list[tuple[int, str]]:
+        """The (port, name) pairs by which any scan of this store asked ``host``."""
+        rows = self._db.execute(
+            "SELECT DISTINCT port, site FROM site_runs WHERE host = ? AND site != '' "
+            "ORDER BY port, site",
+            (host,),
+        )
+        return [(int(port), str(site)) for port, site in rows]
 
     def check_runs(self, scan_id: str) -> list[CheckRun]:
         rows = self._db.execute(
@@ -522,20 +564,49 @@ class EngagementStore:
             "WHERE scan_id = ? ORDER BY host, proto, port, plugin_id",
             (scan_id,),
         ).fetchall()
+        named: list[Any] = []
+        # A store opened read-only can be from before schema 10.
+        if self._db.execute("SELECT 1 FROM sqlite_master WHERE name = 'site_runs'").fetchone():
+            named = self._db.execute(
+                "SELECT host, port, plugin_id, site, status, detail, moved_to FROM site_runs "
+                "WHERE scan_id = ? ORDER BY host, port, site, plugin_id",
+                (scan_id,),
+            ).fetchall()
+        moved = {(h, port, i): json.loads(to) for h, port, i, site, _, _, to in named if not site}
         return [
-            CheckRun(host=h, proto=p, port=port or None, plugin_id=i, status=s, detail=d)
+            CheckRun(
+                host=h,
+                proto=p,
+                port=port or None,
+                plugin_id=i,
+                status=s,
+                detail=d,
+                moved_to=moved.get((h, port, i), {}) if p == "tcp" else {},
+            )
             for h, p, port, i, s, d in rows
+        ] + [
+            CheckRun(
+                host=h,
+                port=port,
+                plugin_id=i,
+                site=site,
+                status=s,
+                detail=d,
+                moved_to=json.loads(to),
+            )
+            for h, port, i, site, s, d, to in named
+            if site
         ]
 
     def save_components(self, scan_id: str, seen: Iterable[ComponentSeen]) -> None:
         self._db.executemany(
             "INSERT OR REPLACE INTO components"
-            "(scan_id, host, proto, port, product, version, plugin_id, label, edition, seen_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "(scan_id, host, proto, port, product, version, plugin_id, label, edition, seen_at,"
+            " sites) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 (
                     *(scan_id, c.host, c.proto, c.port or 0, c.product, c.version, c.plugin_id),
-                    *(c.label, c.edition, c.seen_at),
+                    *(c.label, c.edition, c.seen_at, json.dumps(c.sites) if c.sites else ""),
                 )
                 for c in seen
             ],
@@ -545,7 +616,8 @@ class EngagementStore:
     def components(self, scan_id: str) -> list[ComponentSeen]:
         """The products recognised; none for a scan made before schema 7."""
         columns = ["host", "proto", "port", "product", "version", "plugin_id"]
-        # A store opened read-only can be from before schema 7 (no table) or 9 (fewer columns).
+        # A store opened read-only can be from before schema 7 (no table) or 9 and 10 (fewer
+        # columns).
         held = {row[1] for row in self._db.execute("PRAGMA table_info(components)")}
         columns += [name for name in _NEW_COLUMNS["components"] if name in held]
         if not held:
@@ -556,7 +628,12 @@ class EngagementStore:
             (scan_id,),
         )
         seen = (dict(zip(columns, row, strict=True)) for row in rows.fetchall())
-        return [ComponentSeen.model_validate({**s, "port": s["port"] or None}) for s in seen]
+        return [
+            ComponentSeen.model_validate(
+                {**s, "port": s["port"] or None, "sites": json.loads(s.get("sites") or "[]")}
+            )
+            for s in seen
+        ]
 
     def save_programs(self, scan_id: str, seen: Iterable[ProgramSeen]) -> None:
         self._db.executemany(
@@ -626,13 +703,20 @@ class EngagementStore:
         return out
 
     def finding_sites(self, finding_id: str) -> tuple[str, ...]:
-        """The names a finding was seen under in the latest scan that has it."""
+        """The names a finding was seen under in the latest scan that has it, or by the
+        latest ``sussus watch`` when no scan does."""
         row = self._db.execute(
             "SELECT f.data FROM findings f JOIN scans s ON s.id = f.scan_id "
             "WHERE f.id = ? ORDER BY s.started_at DESC LIMIT 1",
             (finding_id,),
         ).fetchone()
-        return Finding.model_validate_json(row[0]).sites if row else ()
+        if row is not None:
+            return Finding.model_validate_json(row[0]).sites
+        row = self._db.execute(  # what ``sussus watch`` found after a scan
+            "SELECT data FROM watch_findings WHERE finding_id = ? ORDER BY updated_at DESC LIMIT 1",
+            (finding_id,),
+        ).fetchone()
+        return Finding.model_validate(json.loads(row[0])["finding"]).sites if row else ()
 
     def set_triage(self, record: TriageRecord) -> None:
         """Store (or replace) the decision about one finding."""

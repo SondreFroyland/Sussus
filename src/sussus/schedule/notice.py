@@ -42,6 +42,8 @@ class Urgency:
     compared: Set[str] = frozenset()  # findings that ``sussus watch`` told about
     decided: Set[str] = frozenset()  # findings that the host's package list decides
     kept: Set[str] = frozenset()  # findings of which it is known what was told
+    # By finding id: the host's names where a finding is new that was told at others.
+    new_at: Mapping[str, str] = field(default_factory=dict)
 
     def worse(self, what: str) -> dict[str, Step]:
         """The vulnerabilities that nobody told about, or only at a lower step."""
@@ -172,13 +174,13 @@ def changes(
             worse = {c: s for c, s in worse.items() if s is Step.EXPLOITED}
             if decision.state != "accepted_risk" or not worse:
                 continue
-        where = finding.location or f"{finding.host}:{finding.port}"
-        name = names.get(finding.id)
+        where = finding.location or f"{finding.host}:{finding.port}{finding.only_at}"
+        name = urgency.new_at.get(finding.id) or names.get(finding.id)
         row = {
             "id": finding.id,
             "severity": finding.severity.value,
             "title": finding.title,
-            "where": f"{where} ({name})" if name else where,
+            "where": f"{where} ({name})" if name and not where.endswith(f"({name})") else where,
         }
         if new and decision is None:
             told = what in urgency.compared and not worse

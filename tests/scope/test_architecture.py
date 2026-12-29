@@ -149,7 +149,13 @@ NET_NAMES: Final[Mapping[str, frozenset[str]]] = {
     # exception classes it raises when a server gives no usable answer, with a
     # pure function that tells one kind of them).
     "sussus.net.http": frozenset(
-        {"GuardedHttpClient", "HttpResult", "TRANSPORT_ERRORS", "unreadable_header"}
+        {
+            "GuardedHttpClient",
+            "HttpResult",
+            "TRANSPORT_ERRORS",
+            "redirect_target",  # reads a Location, sends nothing
+            "unreadable_header",
+        }
     ),
     # Web level "full": the form value types and the refusal. The submitter
     # itself is the composition root's (below); sussus.web.submit sees it as

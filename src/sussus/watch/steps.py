@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from enum import IntEnum, StrEnum
 
 from sussus.discovery.models import Host, Service
@@ -27,7 +27,7 @@ from sussus.matching.distro import (
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.eol import packaged_by, versioned_cpes
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
-from sussus.matching.stored import Derived
+from sussus.matching.stored import Derived, listed_versions
 from sussus.matching.windows import EOL_PLUGIN_ID as WINDOWS_EOL_PLUGIN_ID
 from sussus.matching.windows import KEV_OTHER_PLUGIN_ID
 from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV_PLUGIN_ID
@@ -169,12 +169,18 @@ class HostFacts:
     match: HostMatch | None = None
     os_ended: bool = False  # its distribution no longer publishes fixes
     windows_ended: date | None = None  # the day its Windows got its last ordinary updates
-    # The versions its checks read, by place and program.
-    versions: dict[tuple[str, int | None, str], str] = field(default_factory=dict)
+    # The versions its checks read, by place, program and name ("" by address).
+    versions: dict[tuple[str, int | None, str, str], set[str]] = field(default_factory=dict)
+    # ``listed_versions``, by finding id.
+    listed: Mapping[str, set[str]] = field(default_factory=dict)
 
     @classmethod
     def of(
-        cls, host: Host, derived: Derived, components: Iterable[ComponentSeen] = ()
+        cls,
+        host: Host,
+        derived: Derived,
+        components: Iterable[ComponentSeen] = (),
+        listed: Mapping[str, set[str]] | None = None,
     ) -> HostFacts:
         ended = [
             _day(found[1])
@@ -182,6 +188,11 @@ class HostFacts:
             if f.host == host.address and f.plugin_id == WINDOWS_EOL_PLUGIN_ID
             if (found := _ENDED.search(f.description))
         ]
+        versions: dict[tuple[str, int | None, str, str], set[str]] = {}
+        for c in components:
+            if c.host == host.address and c.version:
+                for site in c.sites or ("",):
+                    versions.setdefault((c.proto, c.port, c.product, site), set()).add(c.version)
         return cls(
             services={(s.proto, s.port): s for s in host.services},
             login=derived.logins.get(host.address),
@@ -190,11 +201,8 @@ class HostFacts:
                 f.host == host.address and f.plugin_id == OS_EOL_PLUGIN_ID for f in derived.findings
             ),
             windows_ended=max((one for one in ended if one is not None), default=None),
-            versions={
-                (c.proto, c.port, c.product): c.version
-                for c in components
-                if c.host == host.address and c.version
-            },
+            versions=versions,
+            listed=listed or {},
         )
 
     @property
@@ -226,7 +234,8 @@ class HostFacts:
 
         A package from another repository (nginx.org, Grafana's) is none, and is compared as
         on any other host: the distribution's data says nothing about it. Nor is a program
-        with another version than the package, in a container for example. Past the end of
+        with another version than the package, in a container for example, at any of the
+        names that show the finding. Past the end of
         life of the distribution itself, its silence says nothing either."""
         if finding.plugin_id not in (MATCH_PLUGIN_ID, EOL_PLUGIN_ID):
             return False
@@ -239,28 +248,36 @@ class HostFacts:
         product = program.partition(":")[2]
         names = {*_PACKAGE_NAMES.get(program, ()), product, product.replace("_", "-")}
         own = _OWN_RELEASE.get(self.login.package_format or "")
-        return any(
-            _numbers(package.version) == _numbers(shown)
-            and not names.isdisjoint({_stem(package.name), _stem(package.source)})
+        ours = {
+            _numbers(package.version)
+            for package in self.login.packages
+            if not names.isdisjoint({_stem(package.name), _stem(package.source)})
             and not self.match.covered.isdisjoint({package.name, package.source})
             and own is not None
             and own.search(package.version) is not None
             and _FOREIGN_RELEASE.search(package.version) is None
-            for package in self.login.packages
-        )
+        }
+        return {_numbers(version) for version in shown} <= ours
 
-    def _program(self, finding: Finding) -> tuple[str, str]:
-        """The program a finding is about (its CPE's vendor and product) and its version."""
-        if finding.matched is not None:
-            return finding.component, finding.matched.version
-        if finding.via:  # an end of life of what a check read, behind the web server perhaps
+    def _program(self, finding: Finding) -> tuple[str, set[str]]:
+        """The program a finding is about (its CPE's vendor and product) and its version, one
+        at each name that shows it."""
+        if finding.id in self.listed:
+            return finding.component, self.listed[finding.id]
+        if finding.matched is not None and not finding.sites:
+            return finding.component, {finding.matched.version}
+        if finding.via:  # what a check read, behind the web server perhaps
             place = (finding.proto, finding.port, finding.component)
-            return finding.component, self.versions.get(place, "")
+            return finding.component, {
+                version
+                for site in finding.sites or ("",)
+                for version in self.versions.get((*place, site), ())
+            }
         service = self.services.get((finding.proto, finding.port))
         cpe = None if service is None else next(versioned_cpes(service), None)
         if service is None or cpe is None:
-            return "", ""
-        return f"{cpe.vendor}:{cpe.product}", service.version
+            return "", set()
+        return f"{cpe.vendor}:{cpe.product}", {service.version} - {""}
 
     def updates_itself(self, finding: Finding) -> bool:
         """Whether a missing update is probably installed by now. Not the kernel's: that takes
@@ -445,13 +462,22 @@ def from_steps(steps: Mapping[str, Iterable[str]]) -> dict[str, Step]:
 
 
 def steps_of(
-    db: VulnDb, hosts: Iterable[Host], derived: Derived, components: Iterable[ComponentSeen]
+    db: VulnDb,
+    now: datetime,
+    hosts: Iterable[Host],
+    derived: Derived,
+    components: Iterable[ComponentSeen],
 ) -> tuple[dict[str, Steps], dict[str, Steps]]:
     """What a scan told, by finding id: what is not news later. The second are those that the
     host's package list decides, which are no news now either."""
     judge = Judge(db)
     components = list(components)
-    facts = {host.address: HostFacts.of(host, derived, components) for host in hosts}
+    facts = {
+        host.address: HostFacts.of(
+            host, derived, components, listed_versions(db, now, host, components)
+        )
+        for host in hosts
+    }
     told: dict[str, Steps] = {}
     decided: dict[str, Steps] = {}
     # Not ``no_update``: a scan only counts those, so nobody has been told about them.

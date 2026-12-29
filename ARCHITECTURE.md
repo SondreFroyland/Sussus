@@ -4569,3 +4569,21 @@ After these fixes every pair of 480 states of a host with two Remote Desktop por
 One report was refuted: a triage decision on the login's finding also keeps the network's finding out of the next notice. That follows from counting the two as one weakness, and `windows-eol` works the same way. The report still lists the network's finding as open.
 
 **Not verified.** A real machine with the SMBv1 server: GitHub's do not have its files. Windows Server 2016 and 2019, Windows 10, a domain member, settings from Intune, and a shell with a profile that prints.
+
+### Installed programs on Windows: design note, nothing built (2026-12-29)
+
+**Why.** 368 of the 1870 flaws in CISA's catalogue are in programs from others than Microsoft that normally stand in Windows' list of installed programs, against 288 in Windows itself. Sussus reads none of them.
+
+**Status.** `docs/ssh-windows-programs.md` is a proposal. The owner has said yes to reading names and versions, and to the build once the note is merged. One question needs an explicit answer: two more values for Office and SQL Server, which stand outside the list. Only documents changed; section 2 stands as written.
+
+**Measured before writing** (`docs/data-sources.md`, "Installed programs on Windows"): the four commands over SSH as a standard account, on ten GitHub machines with about 60 programs installed. A trial version of the comparison on NVD's real data: 707 cases, and 56 flaws drawn at random whose 428 answers were written down first (410 as expected).
+
+**What the trial changed.** The first draft compared an installed program the way the network scan compares a service.
+
+- **That comparison is itself wrong for five programs.** PostgreSQL's own rows are marked `rpm` and are never compared, so 89 flaws are missed without a word. The newest MySQL, nginx and Jenkins get false hits, and part of Grafana's flaws are never looked up. They are repaired first, in a pull request of their own.
+- **Neither source is enough alone.** Taking NVD's and the vendor's rows together gives false hits on updated programs; NVD alone lacks most Firefox flaws of 2026. NVD decides, and the vendor fills in.
+- **The version in the list is not always the program's.** Jenkins 2.426.1 stands there as 2.255.4261. A row is built only when its name and version were seen in a real registry, so nine server programs wait.
+- **The list alone shows the build of SQL Server and Office** after an update. The first draft said that it does not.
+- **The rules that repair the installed programs must not be used for the network scan**: tried there, several of them lost true hits.
+
+**Not verified.** A complete run on a host, the CVE List itself (the trial read the vendors' rows from NVD's feeds), Windows 10, Server 2016 and 2019, a domain member, a Windows that is not English, and what Microsoft Defender for Endpoint makes of the commands (section 10 of the note).

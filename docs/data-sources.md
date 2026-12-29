@@ -1166,6 +1166,95 @@ Thirty-two settings commands in one login took 1.0 to 1.6 s with cmd; 38 took 5.
 PowerShells. A standard account is refused the settings of WinRM (`WSMAN\Service`) and the system log.
 `cacls.exe /s` works for it and shows who can write to a file.
 
+## Installed programs on Windows
+
+For `docs/ssh-windows-programs.md` (a proposal). "Machines": GitHub's Windows Server 2022, Server 2025 and
+Windows 11 25H2 on ARM64, read over SSH by an account that is only in Users, 2026-12-26 to 2026-12-29. For the
+last two days about 60 programs were installed on them first, from Chocolatey, winget and the vendors' own files.
+
+**The list itself**
+
+| Fact | Value | Source |
+|---|---|---|
+| Where | `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall`, one subkey per program, in a 64-bit and a 32-bit view. The view follows the installer, not the program: 64-bit Edge, and 64-bit Chrome set up from its `.exe`, stand in the 32-bit one | `https://learn.microsoft.com/en-us/windows/win32/msi/uninstall-registry-key`; machines |
+| Who can read it | an ordinary account, both views, on every machine | machines |
+| Size and time | 439 to 693 names per machine; each of the four commands 29 to 77 kB and 0.2 to 0.6 s. The first command of an account's first login took 6 to 20 s | machines |
+| Last line | `End of search: N match(es) found.`, N equal to the lines read in all 40 answers. English Windows only | machines |
+| Types | `REG_SZ`, and `REG_EXPAND_SZ` for one program (Microsoft Azure Service Fabric) | machines |
+| Entries without a pair | some have a name and no version; `Microsoft Edge Update` has a version and no name | machines |
+| Other values of an entry | Inno Setup writes `Inno Setup: User` and, for some programs, the name, organisation and serial number that the user typed. `InstallSource` is the folder or share the package came from | `https://github.com/jrsoftware/issrc/blob/main/Projects/Src/Setup.Install.pas`; `https://learn.microsoft.com/en-us/windows/win32/msi/sourcedir` |
+| Not a full list | Microsoft writes that programs which register no uninstaller are missing | `https://learn.microsoft.com/en-us/powershell/scripting/samples/working-with-software-installations` |
+| One user's programs | in that user's own part of the registry, which an ordinary account cannot read, and which is loaded only while the user is logged on. The usual form for VS Code, Zoom's `.exe`, Discord and Spotify | `https://projectzero.google/2024/10/the-windows-registry-adventure-4-hives.html`; `https://code.visualstudio.com/docs/setup/windows`; winget's manifests |
+| Store programs | `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Appx\AppxAllUserStore\Applications` lists the packages for all users, name and version in the key's name (`MSTeams_26334.1708.5530.6563_x64...`). An ordinary account could read it. The key above it holds lists per user | machines; `https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/package-identity-overview` |
+| `Win32_Product` | asking for it starts a check of every installed package, which can repair it | `https://learn.microsoft.com/en-us/troubleshoot/windows-server/admin-development/windows-installer-reconfigured` |
+| What rule sets make of the commands | Sigma: "System Information Discovery via Registry Queries", level low. Its rule for `CurrentControlSet\Services`, which the settings commands match, is medium. A search with `/f` and `/t REG_SZ` matches a rule about passwords. Elastic: a building-block rule for every `reg.exe query` | `https://github.com/SigmaHQ/sigma`, folder `rules/windows/process_creation`; `https://github.com/elastic/detection-rules` |
+
+**Names and versions seen in the list** (machines):
+
+| Name | Version in the list | Meaning |
+|---|---|---|
+| `Google Chrome` | 159.0.8154.59 | as it stands |
+| `Mozilla Firefox (x64 nb-NO)`, `Mozilla Firefox ESR (x64 en-US)`, `Mozilla Thunderbird (x64 en-US)` | 162.0.2, 115.10.0, 162.0 | Thunderbird 115.10.0 is an ESR version, and its name does not say so. In Mozilla's newer source the name does |
+| `Adobe Acrobat (64-bit)`, `Adobe Acrobat Reader 2020 MUI` | 26.003.22210, 20.001.30002 | the third part tells the track: 2xxxx continuous, 3xxxx classic. The first name is that of both Acrobat and the 64-bit Reader. `https://www.adobe.com/devnet-docs/acrobatetk/tools/AdminGuide/identify.html` |
+| `Foxit PDF Reader` | 2026.2.2.39862 | in both views, and once more without a name |
+| `LibreOffice 7.6.7.2`, `7-Zip 22.01 (x64)`, `WinRAR 6.22 (64-bit)`, `WinSCP 6.1.1`, `Wireshark 4.2.0 x64`, `KeePass Password Safe 2.53`, `VLC media player`, `Notepad++ (64-bit x64)`, `PuTTY release 0.78 (64-bit)` | 7.6.7.2, 22.01, 6.22.0, 6.1.1, 4.2.0, 2.53, 3.0.18, 8.5.4, 0.78.0.0 | as it stands |
+| `ImageMagick 7.1.2-25 Q16-HDRI (64-bit) (2026-06-04)` | 7.1.2.25 | 7.1.2-25 |
+| `Java 8 Update 391 (64-bit)`, `Java(TM) SE Development Kit 17.0.9 (64-bit)` | 8.0.3910.13, 17.0.9.0 | update = third part / 10 |
+| `Python 3.11.9 Core Interpreter (64-bit)` | 3.11.9150.0 | third part = patch x 1000 + 150 for a final release. `https://raw.githubusercontent.com/python/cpython/3.12/PCbuild/field3.py` |
+| `Node.js`, `OpenSSL 3.6.5 (64-bit)`, `Docker Desktop`, `Git` | 22.24.0, 3.6.5, 4.25.0, 2.56.1.2 | Git: the fourth part is Git for Windows' own |
+| `MySQL Server 8.4`, `MariaDB 10.6 (x64)`, `MongoDB 7.0.50 2008R2Plus SSL (64 bit)` | 8.4.13, 10.6.16.0, 7.0.50 | MariaDB stands there twice |
+| `PostgreSQL 16 ` (with the space) | 16.16-4 | 16.16; the rest is the packager's |
+| `Apache Tomcat 9.0 Tomcat9 (remove only)` | 9.0.80 | one entry per service |
+| `Jenkins 2.426.1` | 2.255.4261 | the version stands in the name only |
+| `TeamViewer`, `AnyDesk`, `FortiClient VPN` | 15.85.6, `ad 9.8.6`, 7.4.3.6002 | |
+| `OpenVPN 2.6.8-I001 amd64`, `OpenVPN` | 2.6.801, 2.7.1001 | third part = patch x 100 + build: 2.6.8 and 2.7.10. `OpenVPN Connect` is another program |
+| `Oracle VM VirtualBox 7.0.14`, `Plex Media Server 1.43.6.11212 (x64)` | 7.0.14, 1.43.6.11212 | from 7.1 on "Oracle VirtualBox" (winget) |
+| `Confluence 8.5.3`, `Zoom Workplace (64-bit)`, `Citrix Workspace 2701 (x64)`, `Webex`, `UniversalForwarder` | 8.5.3, 7.3.55624, 27.1.0.183, 46.12.0.36362, 10.6.2.5 | Zoom: 7.3.x build 55624, the x is lost |
+| `Microsoft .NET Runtime - 8.0.0 (x64)` | 8.0.0.33031 and 64.0.4211 | two entries; the version stands in the name |
+| `Microsoft Edge`, `Microsoft Edge WebView2 Runtime` | 159.0.4402.55, 131.0.2903.86 | two programs |
+| `Hotfix 4325 for SQL Server 2022 (KB5125472) (64-bit)` | 16.0.4325.4 | after a cumulative update. `SQL Server 2022 Database Engine Services` stays at 16.0.1000.6 |
+| `Microsoft 365 Apps for enterprise - en-us`, `Microsoft Office LTSC Professional Plus 2024 - en-us` | 16.0.20625.20254, 16.0.17932.21236 | equal to `WINWORD.EXE`'s own version right after installation |
+
+TeamCity, Zabbix' agent and Grafana from Chocolatey left no entry. Not installed, so never seen: VMware Tools,
+PaperCut, ScreenConnect, Veeam Backup & Replication, MOVEit, FortiClient EMS, Serv-U, Web Help Desk.
+
+**How the vulnerability data speaks of these programs** (NVD's yearly and `modified` feeds and KEV of 2026-12-28;
+the vendors' rows as NVD's feeds repeat them, in `affected`)
+
+| Fact | Value |
+|---|---|
+| Who names the versions | NVD has finished 45,018 of 120,374 CVEs from 2026 (37 %). 566 recent Firefox flaws and 195 for Chrome have a version from the vendor only |
+| Rows without a version | they match every version: 19 for Firefox, from 2003 to 2016 |
+| Condition on the operating system | NVD: an `AND` with a second node, for example Chrome and Android. Sussus stores `conditional` and not what the condition is. CVE List: `platforms` |
+| Mozilla | writes only "unaffected from N", with `153.*` for a line. Google writes the fix as both the version and `lessThan`. LibreOffice writes the comparator into `lessThan` (`< 26.2.7`) |
+| PostgreSQL | its own rows have `versionType` `rpm`: 490 rows, 110 CVEs. `matching/versions.py` never compares that type |
+| Oracle | vendor `Oracle Corporation`, ranges as text (`8.4.0-8.4.13`); Java: only the newest affected update of each line |
+| Jenkins | separate ranges for the weekly and the long-term line, in NVD as `sw_edition` |
+| Grafana | product names `grafana_oss` and `grafana_enterprise`, fixed versions such as `11.6.1+security-01` |
+| Ended lines | the vendors stop naming them. LibreOffice 7.6 has one flaw, Tomcat 8.5 and PostgreSQL 14 none that is newer than their end |
+
+**Microsoft's programs in the MSRC documents** ("MSRC (Windows updates)" above; all 132 months, vendor fixes since
+2021-05 unless another month is named):
+
+| Program | A build that can be compared | Note |
+|---|---|---|
+| Edge | 98 % of 6,804 rows | match the name, the product numbers change. 52 of the 73 Chromium flaws in KEV; NVD has 9 of them for Edge |
+| SQL Server | every row since 2022-06 | GDR and CU are separate products, told apart by the build. Two CU builds for one CVE occur: between them the data does not decide |
+| Exchange | every row | a product per cumulative update. An older one disappears from the documents without a word |
+| .NET 8, 9, 10 | 95 to 99 % | SDK and runtime numbers share a product |
+| Visual Studio 2022, PowerShell 7 | nearly every row | no KB |
+| Office LTSC 2021 and 2024 | only from 2026-09 on | before that a web address |
+| Office 2016 (MSI) | 98 % | a build per application |
+| Office 2019 | 16 % | |
+| Microsoft 365 Apps | 8 %, all from 2026-09 | that build is below every channel's on Microsoft's own page, `https://learn.microsoft.com/en-us/officeupdates/microsoft365-apps-security-updates` |
+| SharePoint 2016, 2019, SE | 99 % | often two updates for one CVE. No registry value with the installed build was found |
+
+Office's installed build: `HKLM\SOFTWARE\Microsoft\Office\ClickToRun\Inventory\Office\16.0`, value
+`OfficePackageVersion`. Microsoft writes that `VersionToReport` can be ahead of what is on the disk:
+`https://learn.microsoft.com/en-us/microsoft-365-apps/updates/microsoft-guidance-on-office-build-install`. SQL Server's:
+`HKLM\SOFTWARE\Microsoft\Microsoft SQL Server\<instance id>\Setup`, value `PatchLevel`. An ordinary account could
+read both.
+
 ## Windows editions and channel releases
 
 Checked 2026-12-26 for `matching/windows_host.py`. "Hive" is the `SOFTWARE` registry file in one of

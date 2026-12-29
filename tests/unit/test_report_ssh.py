@@ -26,7 +26,7 @@ from sussus.ssh.parse import Kernel, OsRelease, Package
 from sussus.ssh.stage import CONFIG_IS_FOR_LINUX
 from sussus.ssh.windows import WindowsInfo
 from sussus.store.db import EngagementStore, VerdictRecord
-from tests.helpers import load
+from tests.helpers import MATCHED, load, match_packages
 
 NOW = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)
 
@@ -261,7 +261,7 @@ def test_a_windows_host_in_the_report(
     assert page.count(f'<span class="flag">{updates}') == 1 and refused in page
     # No count of packages (Sussus read names, not an inventory) and no claim about data.
     row = page[page.index("10.20.0.7</", page.index('id="ssh"')) :].split("</tr>")[0]
-    assert '<td class="num"></td>' in row and label(lang, "ssh_no", "data") not in row
+    assert '<td class="num"></td>' in row and t(lang, "ssh_gap_no_advisory_data") not in row
     hosts = {h["host"]: h for h in report_to_dict(report)["ssh_hosts"]}
     assert hosts["10.20.0.7"]["windows"]["build"] == 20348
     assert hosts["10.20.0.7"]["matching"]["eol_checked"] is True
@@ -298,6 +298,8 @@ def test_a_report_on_windows_only_does_not_tell_of_linux_commands(
     assert shown() == []  # it said it is Windows, and nothing was read there
     other = SshHostResult("10.20.0.5", "ok", platform="posix", config=config)
     store.save_ssh_host(scan, other.host, other.record())
+    assert shown() == ["ssh_config_text", "ssh_sudo_text"]  # nothing compared its packages
+    store.save_ssh_host(scan, other.host, other.record() | {"matching": MATCHED})
     assert shown() == list(linux)
 
 
@@ -331,6 +333,7 @@ def _coverage_store(tmp_path: Path, *hosts: str) -> tuple[EngagementStore, str]:
                 commands=commands.get(host, []),
             )
             store.save_ssh_host(scan, host, result.record())
+    match_packages(store, scan)
     store.add_tasks(scan, [(host, "ssh", "") for host in hosts])
     store.set_scan_status(scan, "completed")
     return store, scan
@@ -514,7 +517,7 @@ def _profile_store(
         if plan.enabled and address != UNLISTED:
             commands = [CommandRun("os-release", 0, 200), CommandRun("dpkg", 0, 9000)]
             result = SshHostResult(address, "ok", package_format="dpkg", commands=commands)
-            store.save_ssh_host(scan, address, result.record())
+            store.save_ssh_host(scan, address, result.record() | {"matching": MATCHED})
             store.add_tasks(scan, [(address, "ssh", "")])
     store.set_scan_status(scan, "completed")
     return store, scan

@@ -14,6 +14,7 @@ import yaml
 
 from sussus.engagement.models import LoadedEngagement, parse_engagement
 from sussus.engagement.ssh import HostKey, SshPlatform
+from sussus.matching.distro import HostMatch
 from sussus.net.backend import NmapCommand, ProcessResult, TcpStream
 from sussus.net.guarded import GuardedNet
 from sussus.net.session import TlsResult
@@ -31,6 +32,8 @@ from sussus.plugins.programs import ProgramCheck, ProgramSpec
 from sussus.ratelimit.limiter import RateLimiter
 from sussus.scope.addresses import IPAddress, normalize_ip
 from sussus.scope.guard import LoginPermit, Permit, ScopeDecision, ScopeGuard
+from sussus.ssh.inventory import LOGGED_IN
+from sussus.store.db import EngagementStore
 
 WINDOW_START = datetime(2026, 12, 5, 18, 0, tzinfo=UTC)
 WINDOW_END = datetime(2026, 12, 6, 6, 0, tzinfo=UTC)
@@ -246,6 +249,19 @@ class FakeSshConnection:
 
     async def close(self) -> None:
         self.closed = True
+
+
+# An SSH host record's ``matching`` when its packages were compared with advisories.
+MATCHED = HostMatch(release="debian:12", data=True).record()
+
+
+def match_packages(store: EngagementStore, scan_id: str) -> None:
+    """What ``service.scan.finalize_findings`` adds to the SSH host records after a scan,
+    with a database that has advisories for every host read to the end."""
+    for record in store.ssh_hosts(scan_id):
+        if record["status"] == LOGGED_IN:
+            matching = MATCHED if record["inventory_complete"] else HostMatch().record()
+            store.save_ssh_host(scan_id, record["host"], record | {"matching": matching})
 
 
 def fast_limiter() -> RateLimiter:

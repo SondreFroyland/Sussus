@@ -500,6 +500,7 @@ class CheckEngine:
         """
         first = {done.service.port: done for done in rounds if done.service.proto == "tcp"}
         seen: set[tuple[int, str]] = set()
+        asked = 0
         while (
             todo := next(_sites(first, rounds, self._known_sites(host), seen), None)
         ) is not None:
@@ -515,7 +516,8 @@ class CheckEngine:
             ]
             if not plugins:
                 continue
-            skipped = "" if len(seen) <= MAX_SITES else f"more than {MAX_SITES} sites on the host"
+            asked += 1
+            skipped = "" if asked <= MAX_SITES else f"more than {MAX_SITES} sites on the host"
             self._on_site(host, service, name, why, skipped)
             if skipped:
                 result.notes.append(f"{host.address}:{service.port}: {name} not asked: {skipped}")
@@ -598,7 +600,10 @@ class CheckEngine:
         finally:
             if self._on_run is not None:
                 self._on_run(plugin, ctx)
-            done.add(plugin.meta.id, getattr(ctx, "trail", None) or Trail())
+            trail = getattr(ctx, "trail", None) or Trail()
+            if plugin.meta.id == PRODUCT_CHECK:
+                trail.only_the_start_page()
+            done.add(plugin.meta.id, trail)
 
     async def _run(
         self,

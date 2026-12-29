@@ -535,6 +535,25 @@ def _taken_over(entry: DiffEntry, newer: ScanSnapshot) -> bool:
     return moved or entry.reason == "found_directly"
 
 
+def _another_program(f: Finding, old: ScanSnapshot, new: ScanSnapshot) -> bool:
+    """Whether each name that showed the program of ``f`` (its address counts as one) showed
+    another one to the newer scan. A name that gave no answer did not."""
+    place = (f.proto, f.port)
+    there: dict[str, set[str]] = {}
+    if f.via == PRODUCT_PLUGIN_ID and new.programs:  # it asks by every name in one run
+        for p in new.programs:
+            if (p.proto, p.port) == place and p.program:
+                there.setdefault(p.site, set()).add(p.product)
+        at = {p.site for p in old.programs if (p.proto, p.port, p.product) == (*place, f.component)}
+    else:
+        for c in new.components:
+            if (c.proto, c.port, c.plugin_id) == (*place, f.via):
+                for site in c.sites or ("",):
+                    there.setdefault(site, set()).add(c.product)
+        at = set(f.sites)
+    return all(site in there and f.component not in there[site] for site in at or {""})
+
+
 def _something_else(held: _Held, newer: _View) -> bool:
     """Whether a newer scan, which did not close the finding, saw another program at the port
     or another machine at the address."""
@@ -546,12 +565,7 @@ def _something_else(held: _Held, newer: _View) -> bool:
     now: dict[tuple[str, int], Service] = {(s.proto, s.port): s for s in after.services}
     if (f.proto, f.port) in now:
         if f.via:
-            there = {
-                c.product
-                for c in new.components
-                if (c.proto, c.port, c.plugin_id) == (f.proto, f.port, f.via)
-            }
-            return bool(there) and f.component not in there
+            return _another_program(f, old, new)
         first, second = was.get((f.proto, f.port)), now[f.proto, f.port]
         return first is not None and "" != second.product != first.product != ""
     asked = any(

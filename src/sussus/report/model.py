@@ -356,7 +356,7 @@ def build_report(
         stage_gaps=stages,
         ssh_not_run=_ssh_not_run(engagement, info, hosts),
         web_reduced=_web_reduced(engagement, info),
-        sites_not_asked=sites_not_asked(runs),
+        sites_not_asked=sites_not_asked(runs, store.programs(scan_id)),
         verdicts=verdicts,
         programs=[seen for seen in store.programs(scan_id) if seen.program],
         components=store.components(scan_id),

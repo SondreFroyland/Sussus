@@ -128,6 +128,18 @@ class Trail:
             if at in self.moved:
                 self.moved[path] = self.moved[at]
 
+    def only_the_start_page(self) -> None:
+        """Forget what other pages than "/", and those it leads to, met: an icon that a CDN
+        or the web server in front answers for says nothing of where the site is."""
+        self.follow()
+        keep, at = {"/"}, "/"
+        while (at := self.via.get(at, "/")) not in keep:
+            keep.add(at)
+        self.moved = {path: to for path, to in self.moved.items() if path in keep}
+        self.via = {path: to for path, to in self.via.items() if path in keep}
+        self.own &= keep
+        self.paths &= keep
+
     @property
     def only_pointed(self) -> bool:
         """Every answer sent the check on to a name of the host: none is the site's own."""
@@ -181,11 +193,14 @@ class LiveProbeContext:
         nse: NseRunner | None = None,
         web_exclude: tuple[str, ...] = (),
         site: str = "",
+        exclude_by_name: Mapping[str, tuple[str, ...]] | None = None,
     ) -> None:
         """``hostnames``: the names in scope that the address was resolved from. With ``site``,
         one of them, :meth:`http` asks for the site of that name."""
-        # Path prefixes never requested because an answer says so, nor by any name.
+        # Path prefixes never requested because an answer says so, nor with ``site`` at all.
         self.web_exclude = web_exclude
+        # The same for each name that the check itself asks by (``web-product``).
+        self.exclude_by_name = dict(exclude_by_name or {})
         self.site = site
         self.trail = Trail()
         self._net = net
@@ -212,6 +227,7 @@ class LiveProbeContext:
             nse=self._nse,
             web_exclude=self.web_exclude,
             site=self.site,
+            exclude_by_name=self.exclude_by_name,
         )
         other._visit = self._visit
         return other
@@ -270,7 +286,7 @@ class LiveProbeContext:
         trail = self.trail if hostname is None else Trail()
         trail.paths.add(shown)
         # Without the query: one that cannot be read must not hide the exclusion.
-        if name and path_refusal(self, asked) == "excluded":
+        if name and path_refusal(self, asked, name) == "excluded":
             # The engagement wrote ``exclude`` for the application behind this name. The
             # stand-in is one of ``api.NOT_SERVED``: not the application's answer.
             self._excluded.append(asked)
@@ -406,6 +422,7 @@ class RecordingContext:
     def __init__(self, inner: LiveProbeContext) -> None:
         self._inner = inner
         self.web_exclude = inner.web_exclude
+        self.exclude_by_name = inner.exclude_by_name
         self.events: list[dict[str, Any]] = []
         self._check = ""  # set for a check of a recognised program: its events say so
 

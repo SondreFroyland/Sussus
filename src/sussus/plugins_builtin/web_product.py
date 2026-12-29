@@ -36,7 +36,7 @@ more than three programs, give "no result": the program may still be there.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 
 from sussus.plugins.api import (
     MAX_VERSION_PATHS,
@@ -63,6 +63,7 @@ from sussus.plugins.api import (
     recognise,
     redirect_path,
     redirect_target,
+    shown_path,
 )
 
 MAX_REDIRECTS = 3
@@ -82,11 +83,19 @@ class Site:
 
     ctx: ProbeContext
     seen: SiteSeen
+    left_out: list[str] = field(default_factory=list)  # icons that the engagement excludes
+
+    def refused(self, path: str) -> bool:
+        """Whether an icon that an answer chose is not to be asked for."""
+        why = path_refusal(self.ctx, path, self.seen.name)
+        if why == "excluded":
+            self.left_out.append(path)
+        return why is not None
 
     def excluded(self, path: str) -> bool:
         """Whether the engagement keeps ``path`` from being asked for by this name."""
         fixed = path.partition("?")[0]
-        return bool(self.seen.name) and path_refusal(self.ctx, fixed) == "excluded"
+        return bool(self.seen.name) and path_refusal(self.ctx, fixed, self.seen.name) == "excluded"
 
     async def get(self, path: str) -> HttpResponse:
         if self.excluded(path):
@@ -97,12 +106,13 @@ class Site:
         """The icon at ``path``, after at most one redirect."""
         for _ in range(2):
             if self.excluded(path):
+                self.left_out.append(path)
                 return None
             answer = await self.get(path)
             if answer.status == 200:
                 return None if answer.truncated else answer.body or None
             moved = redirect_path(answer.url, answer)
-            if moved is None or moved == path or path_refusal(self.ctx, moved):
+            if moved is None or moved == path or self.refused(moved):
                 return None
             path = moved
         return None
@@ -118,6 +128,7 @@ class Found:
     edition: str = ""
     cpe: str = ""
     parts: tuple[tuple[str, str, str], ...] = ()  # name, CPE name and version
+    icons: tuple[str, ...] = ()  # the paths of the icons, when only they named it
 
 
 def read_from(
@@ -189,13 +200,14 @@ async def look(ctx: ProbeContext, name: str | None) -> tuple[list[Found], str]:
     ctx.visit.sites.append(site.seen)
     asked = ["/"]
     icons: tuple[bytes, ...] = ()
+    where: list[str] = []  # the icons that were read
     earlier: list[SiteSeen] = []
     lost: ConnectionError | TimeoutError | None = None
     try:
         while len(asked) <= MAX_REDIRECTS:
             last = site.seen.pages[-1][1]
             path = redirect_path(last.url, last)
-            if path is None or path in asked or path_refusal(ctx, path):
+            if path is None or path in asked or path_refusal(ctx, path, name):
                 break
             asked.append(path)
             site.seen.pages.append((path, await site.get(path)))
@@ -209,12 +221,15 @@ async def look(ctx: ProbeContext, name: str | None) -> tuple[list[Found], str]:
             icons = earlier[0].icons
         else:
             named = icon_path(last.url, last)
-            if named is not None and path_refusal(ctx, named):
+            if named is not None and site.refused(named):
                 named = None
             for place in dict.fromkeys((named, "/favicon.ico")):
-                icon = await site.icon(place) if place is not None else None
+                if place is None or place in site.left_out:
+                    continue
+                icon = await site.icon(place)
                 if icon is not None:
                     icons += (icon,)
+                    where.append(shown_path(place))
     except (ConnectionError, TimeoutError) as error:
         lost = error  # the start page answered: go by what there is
     pages = [answer for _, answer in site.seen.pages]
@@ -230,6 +245,8 @@ async def look(ctx: ProbeContext, name: str | None) -> tuple[list[Found], str]:
     if not products and redirect_target(pages[-1].url, pages[-1]) is not None:
         # Another path of the same service, refused, asked for already or one too many.
         raise NoResult("the start page redirects to a page that this check did not read")
+    if not products and site.left_out:
+        raise NoResult(excluded_gap(site.left_out))
     names = [product.name for product in products]
     mine = shape(site.seen)
     alike = (one for one in ctx.visit.sites[:-1] if one.known and shape(one) == mine)
@@ -238,6 +255,9 @@ async def look(ctx: ProbeContext, name: str | None) -> tuple[list[Found], str]:
     site.seen.same_as = next((e for e in alike if [p.name for p in e.programs] == names), None)
     found = [await find_version(site, product, pages) for product in products]
     site.seen.programs = tuple(ProgramAt(f.product.name, f.version, f.cpe) for f in found)
+    if where:
+        by_page = {product.name for product in await recognise(pages, ())}
+        found = [f if f.product.name in by_page else replace(f, icons=tuple(where)) for f in found]
     silent = [f"GET {path}" for path, answer in site.seen.answers.items() if answer is None]
     if lost is not None:  # not its path: a redirect can hold a token
         silent.insert(0, "a page or an icon that the start page leads to")
@@ -251,6 +271,7 @@ def observation(found: Found, discriminator: str) -> Observation:
     summary = f"The web service{' at ' + found.site if found.site else ''} is {name}"
     excerpt = "recognised by: " + ", ".join(found.product.by[:5])
     asked = f", GET {found.asked}" if found.asked not in ("", "/") else ""
+    icons = "".join(f", GET {icon}" for icon in found.icons)
     if found.version:
         summary += f" {found.version}, going by its start page or icon and by the version it gives."
         excerpt += f"\nversion: {found.version}, from GET {found.asked} ({found.status})"
@@ -269,7 +290,7 @@ def observation(found: Found, discriminator: str) -> Observation:
     return Observation(
         summary=summary,
         excerpt=excerpt,
-        request=f"GET /{asked}{host}",
+        request=f"GET /{icons}{asked}{host}",
         confidence=Confidence.PROBABLE,
         discriminator=discriminator,
         title=f"{title} recognised",
@@ -375,6 +396,10 @@ class WebProduct(Plugin):
             if name is not None or answered
         ]
         gaps = [f"asked by address: {what}" for name, what in said if name is None]
+        left_out = excluded_gap(["/"])
+        if said and all(what == left_out for _, what in said):
+            # ``sussus diff`` knows this text: a name that is never asked keeps nothing open.
+            raise NoResult(left_out, seen)
         if by_name := ", ".join(f"{name} ({what})" for name, what in said if name is not None):
             gaps.append(f"asked by name: {by_name}")
         if gaps:

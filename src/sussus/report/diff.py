@@ -180,7 +180,9 @@ P. A weakness of a recognised web program (docs/web-weaknesses.md, section 7) at
      address, or a name) where the older scan saw the program
      (``ScanSnapshot.programs``). The newer scan did not ask for one of them, because
      its name was taken out of the scope, say -> not re-tested [``site_not_asked``]:
-     another server of the program can be the one it did ask;
+     another server of the program can be the one it did ask. Where the address was sent
+     says nothing about a program that only a name showed. A name whose start page the
+     engagement excludes is never asked, and keeps nothing open that was seen elsewhere;
    - ``couchdb-no-auth`` about an open database, when the newer scan found the
      list of databases closed: the check asks for no name it was not given, so
      the database may still be open -> [``check_not_run``];
@@ -239,13 +241,12 @@ a login in another, with different ids. When the two builds can be one machine
 Findings present in both scans are unchanged (``previous`` holds the older
 copy so that a changed severity or evidence can be shown). Findings only in
 the newer scan are new, and so is one in both when it now shows at a name (or the
-address) where the older scan's check got the site's own answer and saw nothing
-[``weak_at_new_name``]: the id does not say at which name. One id can be in both: that
-of a certificate finding
-does not say which name it is for. When the two scans asked by different names,
-and it is a mismatch or another certificate, the newer one is new and the older
-one is not re-tested [``name_not_checked``]. A new certificate finding has its
-name as detail.
+address) where the older scan's check got the site's own answer to its paths and saw
+nothing [``weak_at_new_name``]: the id does not say at which name. One id can be in both:
+that of a certificate finding does not say which name it is for. When the two scans
+asked by different names, and it is a mismatch or another certificate, the newer one is
+new and the older one is not re-tested [``name_not_checked``]. A new certificate finding
+has its name as detail.
 """
 
 from __future__ import annotations
@@ -288,7 +289,7 @@ from sussus.matching.windows import KEV_OTHER_PLUGIN_ID as WINDOWS_KEV_OTHER_PLU
 from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV_PLUGIN_ID
 from sussus.matching.windows import VIA_PLUGIN_ID as WINDOWS_VIA_PLUGIN_ID
 from sussus.matching.windows_host import can_be_build, same_windows
-from sussus.plugins.api import EXCLUDED, NOT_SERVED, plain_path
+from sussus.plugins.api import EXCLUDED, NOT_SERVED, excluded_gap, plain_path
 from sussus.plugins.programs import PRODUCT_CHECK, Outcome
 from sussus.recognition.products import shown_by
 from sussus.scan.plan import PlanError, parse_ports
@@ -501,7 +502,7 @@ def diff_scans(old: ScanSnapshot, new: ScanSnapshot) -> DiffResult:
             )
             continue
         continued |= {previous.id, *(f.id for f in same)}
-        added = _new_sites(finding, [previous, *same], old)
+        added = _new_sites(finding, [previous, *same], old, new)
         if added:
             reason = "weak_at_new_name"
             entries.append(DiffEntry(Change.NEW, finding, reason, ", ".join(added), previous))
@@ -529,16 +530,24 @@ def _same_weakness(f: Finding, g: Finding) -> bool:
     )
 
 
-def _new_sites(finding: Finding, before: list[Finding], old: ScanSnapshot) -> list[str]:
+def _new_sites(
+    finding: Finding, before: list[Finding], old: ScanSnapshot, new: ScanSnapshot
+) -> list[str]:
     """The names at which a finding of both scans is new."""
     known = {site for f in before for site in f.sites or ("",)}
-    added = [site for site in finding.sites if site not in known]
-    if not _of_a_program(finding):
+    added = [site for site in finding.sites or ("",) if site not in known]
+    if added and not _of_a_program(finding):
         asked = (finding.host, finding.port, finding.via or finding.plugin_id)
+        paths = _paths_of(finding, new)
         clean = {
             r.site
             for r in old.check_runs
-            if (r.host, r.port, r.plugin_id) == asked and r.status == "ran" and not r.moved_to
+            if (r.host, r.port, r.plugin_id) == asked
+            and (r.status == "ran" or _asked_for(r, paths))
+            and (
+                not r.moved_to
+                or (paths and paths.isdisjoint(r.moved_to) and REST not in r.moved_to)
+            )
         }
         added = [site for site in added if site in clean]
     return [site or "by address" for site in added]
@@ -621,6 +630,7 @@ def _gone(
     else:
         checked = (f.plugin_id, f.via) if f.via else (f.plugin_id,)
     sites, paths = f.sites or ("",), _paths_of(f, old)
+    shown_at = _sites_seen(f, old) if PRODUCT_CHECK in checked else set[str]()
     asked_again: list[tuple[str, str, CheckRun | None]] = []
     read_again = _version_read_again(f, old, new)
     for plugin_id in checked:
@@ -636,6 +646,9 @@ def _gone(
             if run is None or (plugin_id == f.via and read_again):
                 asked_again.append((plugin_id, by, run))
                 continue
+            if plugin_id == PRODUCT_CHECK and shown_at and "" not in shown_at:
+                # Its redirects are the address's, and the program was at a name.
+                run = run.model_copy(update={"moved_to": {}})
             there = _follow(run, runs, paths)
             if isinstance(there, str):
                 if plugin_id == PRODUCT_CHECK and run.status != "ran":  # its detail names the site
@@ -651,6 +664,8 @@ def _gone(
         if run.status != "ran" and not (
             _asked_for(run, paths)
             or (run.status == "no_result" and plugin_id == f.via and read_again)
+            # Every other name was looked at; where the program was is judged below.
+            or (plugin_id == PRODUCT_CHECK and run.detail == excluded_gap(["/"]))
         ):
             what = f"{run.status}: {run.detail}" if run.detail else run.status
             return not_retested("check_not_run", prefix + what)
@@ -720,18 +735,25 @@ def gaps_of(runs: list[CheckRun]) -> list[CheckRun]:
     ]
 
 
-_REQUEST_PATH = re.compile(r"\b(?:GET|HEAD|OPTIONS) (/\S*)")
+# "GET / ; GET /login" of most checks, "GET /, GET /health" of ``web-product``.
+_REQUEST_PATH = re.compile(r"\b(?:GET|HEAD|OPTIONS) (/\S*?),?(?=\s|$)")
 
 
-def sites_not_asked(runs: list[CheckRun]) -> list[tuple[str, int, str]]:
-    """(host, port, URL) for each site that a port sent checks to and no check asked."""
+def sites_not_asked(
+    runs: list[CheckRun], programs: Iterable[ProgramSeen] = ()
+) -> list[tuple[str, int, str]]:
+    """(host, port, URL) for each site that a port sent checks to and no check asked.
+    ``programs``: the sites that ``web-product`` asked in its one run on a service."""
     asked = {(r.host, r.port, r.site) for r in runs}
+    by_product = asked | {(p.host, p.port, p.site) for p in programs}
     return sorted(
         {
             (r.host, r.port, "/".join(url.split("/")[:3]))
             for r in runs
             for url in r.moved_to.values()
-            if r.port and (r.host, *_place(url)) not in asked
+            if r.port
+            and (r.host, *_place(url))
+            not in (by_product if r.plugin_id == PRODUCT_CHECK else asked)
         }
     )
 
@@ -852,10 +874,12 @@ def _still_shown(f: Finding, there: list[CheckRun], new: ScanSnapshot) -> str:
         first = _REQUEST_PATH.search(g.evidence.request)
         return g.host, g.plugin_id, g.title, first[1] if first else g.evidence.request
 
-    for g in new.findings:
+    for g in new.findings if there else ():
         if what(g) == what(f):
+            by_us = g.plugin_id == PRODUCT_CHECK
+            at = {(g.port, site) for site in _sites_seen(g, new)} if by_us else _places(g)
             for run in there:
-                if (run.port, run.site) in _places(g):
+                if (run.port, run.site) in at:
                     return f"{run.site or run.host}:{run.port}"
     return ""
 

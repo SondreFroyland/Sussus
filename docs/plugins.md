@@ -120,7 +120,8 @@ negotiable:
   functions are exported by `sussus.plugins.api`. For a redirect or the icon a
   page names, `redirect_path` and `icon_path` give a path on the same scheme, host and
   port that this gate does not refuse. `path_refusal(ctx, path)` knows the engagement's
-  `exclude` as well (`web-product` uses all three).
+  `exclude` as well (`web-product` uses all three, and gives the name it asks by as a
+  third argument: an exclusion is written for one name).
 - **Versions are not your job.** CVE and end-of-life findings for versions come
   from the vulnerability database (phase 3). A plugin reports behaviour and
   configuration. A check that reads a product version from the service (an API

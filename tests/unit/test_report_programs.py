@@ -401,9 +401,52 @@ def test_a_program_that_an_older_check_tells_of(
         changes = {"port": 9090, "product": "prometheus:prometheus"}
         store.save_components(scan, [_component("2.53.0", "prometheus-no-auth", **changes)])
     (program,), _ = _rows(store, scan)
-    assert (program["access"], program["access_sites"]) == (access, [])
+    assert (program["access"], program["access_sites"]) == (access, [""])
     assert program["version"] == (None if status is None else "2.53.0")
     assert program["weakness_finding_ids"] == [finding.id] * found
+
+
+def test_an_older_check_tells_of_a_program_at_each_name(tmp_path: Path) -> None:
+    """Two servers of Jenkins on one port, and a check that asked by address and both names."""
+    check = "jenkins-anonymous-read"
+    places = {"": "2.440.1", "www.test": "2.440.1", "b.test": "2.500"}
+
+    def told(*sites: str, **runs: str) -> list[tuple[str, str, list[str]]]:
+        open_ = match(1, port=80, plugin_id=check, cve=(), matched=None, sites=sites)
+        (work := tmp_path / str(len([*tmp_path.iterdir()]))).mkdir()
+        store, scan = _store(work, *[open_] * bool(sites))
+        store.save_programs(
+            scan,
+            [
+                seen(site, port=80, program="Jenkins", product="jenkins:jenkins", version=version)
+                for site, version in places.items()
+            ],
+        )
+        asked = {"": runs["address"], "www.test": runs["www"], "b.test": runs["b"]}
+        store.save_check_runs(
+            scan,
+            [
+                CheckRun.model_validate(
+                    {"host": HOST, "port": 80, "plugin_id": check, "site": site, "status": status}
+                )
+                for site, status in asked.items()
+            ],
+        )
+        programs, _ = _rows(store, scan)
+        return sorted((p["version"], p["access"], p["access_sites"]) for p in programs)
+
+    ran = {"address": "ran", "www": "ran", "b": "ran"}
+    assert told("www.test", **ran) == [
+        ("2.440.1", "open", ["www.test"]),
+        ("2.500", "closed", ["b.test"]),
+    ]
+    assert told(**ran | {"www": "no_result"}) == [
+        ("2.440.1", "cannot_tell", ["www.test"]),
+        ("2.500", "closed", ["b.test"]),
+    ]
+    # Open where nothing told which program it is: it can be either.
+    del places[""]
+    assert told("", **ran) == [("2.440.1", "open", []), ("2.500", "open", [])]
 
 
 def test_the_older_checks_are_there() -> None:

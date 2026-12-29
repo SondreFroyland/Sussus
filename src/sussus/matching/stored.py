@@ -167,7 +167,7 @@ def match_components(
     places: dict[tuple[str, str, int], tuple[Host, Service]] = {
         (h.address, s.proto, s.port): (h, s) for h in hosts for s in h.services
     }
-    out: list[Finding] = []
+    out: dict[str, Finding] = {}
     memo = {} if memo is None else memo
     for seen in components:
         place = places.get((seen.host, seen.proto, seen.port or 0))
@@ -183,9 +183,19 @@ def match_components(
                 memo[key] = windows_findings(db, host, service, part, now, scanned)
             else:
                 memo[key] = component_findings(db, host, service, part, now)
-        via = {"via": seen.plugin_id, "component": part.key, "sites": seen.sites}
-        out += [f.model_copy(update=via) for f in memo[key]]
-    return out
+        of_it: dict[str, Any] = {"via": seen.plugin_id, "component": part.key, "sites": seen.sites}
+        if name := next((one for one in reversed(seen.sites) if one), ""):
+            of_it["hostname"] = name
+        for found in (f.model_copy(update=of_it) for f in memo[key]):
+            before = out.get(found.id)
+            if before is not None and before.via == found.via and before.sites != found.sites:
+                # Two versions, at two names, with one vulnerability: one finding, and the
+                # copy that the scan keeps (``CheckEngine``).
+                sites = dict.fromkeys((*(before.sites or ("",)), *(found.sites or ("",))))
+                kept = found if any(found.sites) else before
+                found = kept.model_copy(update={"sites": tuple(sites)})
+            out[found.id] = found
+    return list(out.values())
 
 
 @cache

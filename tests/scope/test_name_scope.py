@@ -3,6 +3,7 @@ and the name that authorises its address authorises no other address."""
 
 from __future__ import annotations
 
+import base64
 import json
 from collections.abc import Awaitable, Callable
 from contextlib import closing
@@ -450,6 +451,73 @@ def test_a_whole_scan_asks_the_site_that_the_address_sends_everyone_to(
         for scan_id in scans:
             (found,) = [f for f in store.findings(scan_id) if f.plugin_id == "http-exposed-git"]
             assert (found.sites, found.hostname) == ((SITE,), SITE)
+
+
+GRAFANA = (
+    "<html><title>Grafana</title><script>window.grafanaBootData = "
+    '{"settings":{"apiKey":"sk_live_KEY","buildInfo":{"version":"10.0.1"}}}</script>'
+)
+
+
+@pytest.mark.parametrize("lost", [0, 1])
+def test_a_recording_leaves_out_the_pages_of_a_program_nobody_recognised(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lost: int
+) -> None:
+    """The one request of web-product to the site got no answer; the other checks were sent
+    there, and got the page that can hold a key."""
+    left = [lost]
+
+    def server(request: httpx.Request) -> httpx.Response:
+        if request.headers["host"].split(":")[0] != SITE:
+            return httpx.Response(301, headers={"Location": f"http://{SITE}{request.url.path}"})
+        if left[0]:
+            left[0] -= 1
+            raise httpx.ReadTimeout("no answer")
+        return httpx.Response(200 if request.url.path == "/" else 404, html=GRAFANA)
+
+    backend = FakeBackend(dns={NAME: [ADDRESS], SITE: [ADDRESS]}, handler=server)
+    recordings = tmp_path / "recordings"
+    options = ("--record-dir", str(recordings))
+    whole_scan(tmp_path, monkeypatch, backend, (SITE, NAME), options)
+    product = json.loads((recordings / f"web-product__{ADDRESS}_80.json").read_text("utf-8"))
+    failed = [e for e in product["events"] if e.get("hostname") == SITE and "error" in e]
+    assert len(failed) == lost
+    by_name = [*recordings.glob(f"*__{ADDRESS}_80_{SITE}.json")]
+    assert by_name
+    for file in recordings.glob("*.json"):
+        bodies = [
+            base64.b64decode(e["response"]["body"])
+            for e in json.loads(file.read_text("utf-8"))["events"]
+            if "response" in e
+        ]
+        assert not [body for body in bodies if b"sk_live_KEY" in body], file.name
+
+
+def test_an_exclusion_holds_for_the_name_and_the_port_it_was_written_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``/login`` of an application on another port of the site is not that of the address."""
+
+    def server(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/":
+            return httpx.Response(302, headers={"Location": "/login"})
+        return httpx.Response(200 if request.url.path == "/login" else 404, html=GRAFANA)
+
+    target = {"url": f"https://{SITE}:8443/", "environment": "test", "exclude": ["/login"]}
+    backend = FakeBackend(dns={NAME: [ADDRESS], SITE: [ADDRESS]}, handler=server)
+    records = whole_scan(tmp_path, monkeypatch, backend, (SITE, NAME), targets=(target,))
+    sent = [r["data"] for r in records if r["event"] == "http_request"]
+    asked = {
+        httpx.URL(r["url"]).host
+        for r in sent
+        if r["check"] == "web-product" and httpx.URL(r["url"]).path == "/login"
+    }
+    assert asked == {ADDRESS, NAME}
+    (database,) = (tmp_path / "data").rglob("engagement.sqlite")
+    with closing(EngagementStore(database)) as store:
+        (scan,) = store.scans()
+        programs = {p.site: p.program for p in store.programs(scan.id)}
+    assert programs == {"": "Grafana", NAME: "Grafana", SITE: ""}
 
 
 def test_a_site_of_an_earlier_scan_is_asked_only_while_it_is_the_hosts(

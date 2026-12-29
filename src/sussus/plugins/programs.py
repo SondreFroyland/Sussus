@@ -553,7 +553,7 @@ async def _judge_one(
             return said(Outcome.UNCLEAR, f"not asked: {why}")
         needs = view.needs or closed.needs
         method, path = ("HEAD", needs[5:]) if needs.startswith("HEAD ") else ("GET", needs)
-        if site.name and path_refusal(ctx, _path(needs)) == "excluded":
+        if site.name and path_refusal(ctx, _path(needs), site.name) == "excluded":
             return said(Outcome.UNCLEAR, f"not asked: {excluded_gap([path])}")
         asked.add(needs)
         try:

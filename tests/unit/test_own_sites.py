@@ -3,8 +3,10 @@ name, the report says what nobody asked, and ``diff`` closes nothing it did not 
 
 from __future__ import annotations
 
+import base64
 import csv
 import io
+import json
 import sqlite3
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import closing
@@ -63,7 +65,7 @@ from sussus.report.exports import report_to_dict, to_csv
 from sussus.report.html import render_html
 from sussus.report.i18n import t
 from sussus.report.model import Lang, build_report
-from sussus.store.db import EngagementStore, ScanRecord
+from sussus.store.db import EngagementStore, ScanRecord, TriageRecord, decision_on
 from tests.helpers import NOW, FakeBackend, make_guard, make_net, program_check
 
 UA = "Sussus/test (authorized security scan; engagement LAB-2026-001; contact a@b.test)"
@@ -76,6 +78,8 @@ HTTPS = Service(port=443, name="http", tls=True)
 GIT = "ref: refs/heads/main\n"
 PLUGINS = load_plugins()
 CHECKS = ("http-exposed-git", "http-security-headers", "https-hsts-missing")
+
+RECORDINGS = Path(__file__).parents[1] / "fixtures" / "plugins"
 
 type Site = Callable[[httpx.Request], httpx.Response]
 
@@ -167,6 +171,11 @@ async def scan(
             hostnames=host.hostnames,
             site=site,
             web_exclude=exclusions.excluded_at({A, *host.hostnames}, service.port, site),
+            exclude_by_name={
+                name: exclusions.excluded_at({A, *host.hostnames}, service.port, name)
+                for name in host.hostnames
+                if plugin.meta.id == PRODUCT_CHECK
+            },
         )
 
     async def answers(host: Host, service: Service, site: str = "") -> bool:
@@ -1705,8 +1714,9 @@ async def test_an_address_that_went_silent_says_nothing_about_its_programs() -> 
         assert entry(old, new, 80, check).change is Change.NOT_RETESTED, check
 
 
-async def test_a_program_check_does_not_ask_for_an_excluded_path_by_name() -> None:
-    exclude = {"url": f"http://{WWW}/", "environment": "test", "exclude": ["/explore"]}
+@pytest.mark.parametrize("url", [f"http://{WWW}/", f"https://{WWW}:8443/"])
+async def test_a_program_check_does_not_ask_for_an_excluded_path_by_name(url: str) -> None:
+    exclude = {"url": url, "environment": "test", "exclude": ["/explore"]}
     server = Server({(80, ""): gone, (80, WWW): gitea("1.22.0")})
     result, _ = await scan(
         server,
@@ -1720,6 +1730,8 @@ async def test_a_program_check_does_not_ask_for_an_excluded_path_by_name() -> No
     assert [(p.site, p.version, p.checks) for p in result.programs if p.program] == [
         (WWW, "1.22.0", {"example-no-login": "cannot_tell"})
     ]
+    (run,) = [r for r in result.checks if r.plugin_id == "example-no-login"]
+    assert "not asked: /explore is excluded by the engagement" in run.detail
     assert not [f for f in result.findings if f.plugin_id == "example-no-login"]
     # The start page itself is excluded: nothing says what is there.
     server.asked.clear()
@@ -1752,6 +1764,252 @@ async def test_an_ordinary_finding_is_new_at_a_name_only_if_it_was_clean_there()
         WWW,
     )
     assert entry(await one(both, silent), after, 80).change is Change.UNCHANGED
+
+
+async def with_match(server: Server, **more: Any) -> ScanSnapshot:
+    """What web-product saw on port 80, and a CVE match on each version of Gitea it read."""
+    result, snap = await scan(server, services=(HTTP,), checks=(PRODUCT_CHECK,), **more)
+    matches = [
+        finding(
+            "cve",
+            plugin_id=MATCH_PLUGIN_ID,
+            via=PRODUCT_CHECK,
+            component=part.product,
+        )
+        for part in result.components
+        if part.version < "1.23"
+    ]
+    matched = CheckRun(host=A, port=80, plugin_id=MATCH_PLUGIN_ID, status="ran")
+    return replace(
+        snap, findings=[*result.findings, *matches[:1]], check_runs=[*result.checks, matched]
+    )
+
+
+async def test_an_icon_does_not_say_where_the_site_is() -> None:
+    """Its answer is the web server's, or a CDN's, and no other check asks for it."""
+    checks = (PRODUCT_CHECK, CHECKS[0])
+    # nginx knows no icon, and Django behind it refuses everyone who does not ask by its name.
+    refuses = paths({"/favicon.ico": gone}, lambda _: httpx.Response(400))
+    sends = to(f"https://{UNASKED}$uri")
+    old = (await scan(BY_ADDRESS, checks=checks))[1]
+    new = (await scan(Server({(80, ""): sends, (443, ""): refuses}), checks=checks))[1]
+    assert entry(old, new, 443).reason == "name_not_checked"
+    # The CDN is no site of the host that nobody asked, and keeps nothing open.
+    for rest in (fixed_site, forbidden):
+        site = paths({"/favicon.ico": to("https://cdn.test/favicon.ico")}, rest)
+        result, new = await scan(Server({(80, ""): site, (443, ""): site}), checks=checks)
+        assert sites_not_asked(result.checks, result.programs) == []
+        assert entry(old, new, 80).change is Change.CLOSED
+    # Nor does an icon under a name of the host make every check ask there.
+    server = Server(
+        {(80, ""): paths({"/favicon.ico": to(f"http://{WWW}/i.png")}, open_page), (80, WWW): gone}
+    )
+    result, _ = await scan(server, services=(HTTP,), checks=checks)
+    assert {r.site for r in result.checks} == {""}
+
+
+async def test_only_a_site_that_is_asked_again_takes_a_seat() -> None:
+    """web-product alone looks at these ports, and it has asked by the name already."""
+    ports = (5050, 7878, 8096, 8989, 9696, 8384)
+    assert len(ports) == MAX_SITES
+    last = Service(port=9443, name="http", tls=True)
+    sites: dict[tuple[int, str], Site] = {
+        (port, ""): to(f"http://{WWW}:{port}$uri") for port in ports
+    }
+    sites |= {(9443, ""): to(f"https://{WWW}:9443$uri"), (9443, WWW): open_site}
+    services = (*(Service(port=port) for port in ports), last)
+    result, _ = await scan(
+        Server(sites), services=services, checks=(PRODUCT_CHECK, CHECKS[0]), names=(WWW,)
+    )
+    assert git(result) == {9443: (WWW,)}
+    assert sites_not_asked(result.checks, result.programs) == []
+
+
+async def test_a_site_that_web_product_alone_asked_is_not_named(tmp_path: Path) -> None:
+    server = Server({(3001, ""): to(f"http://{WWW}:3001$uri"), (3001, WWW): gitea("1.22.0")})
+    result, snap = await scan(server, services=(Service(port=3001),), checks=(PRODUCT_CHECK,))
+    with closing(EngagementStore(tmp_path / "e.sqlite")) as store:
+        scan_id = store.create_scan(
+            engagement_id="LAB", engagement_sha256="sha", operator="t", engine="nmap"
+        )
+        store.save_host(scan_id, snap.hosts[0])
+        store.save_check_runs(scan_id, result.checks)
+        store.save_programs(scan_id, result.programs)
+        report = build_report(store, scan_id, lang="en", plugins={}, now=NOW)
+    assert report.sites_not_asked == []
+    assert [p.site for p in result.programs if p.program] == [WWW]
+    assert sites_not_asked(result.checks)
+    assert sites_not_asked(result.checks, result.programs) == []
+    # Another check was sent there too, and did not ask.
+    sent = {"plugin_id": CHECKS[0], "moved_to": {REST: f"http://{WWW}:3001"}}
+    other = result.checks[0].model_copy(update=sent)
+    assert sites_not_asked([*result.checks, other], result.programs) == [
+        (A, 3001, f"http://{WWW}:3001")
+    ]
+
+
+@pytest.mark.parametrize("leads", [f"http://{WWW}$uri", f"https://{UNASKED}$uri"])
+async def test_a_program_at_a_name_is_not_judged_by_where_the_address_leads(leads: str) -> None:
+    async def one(site: Site) -> ScanSnapshot:
+        server = Server({(80, ""): to(leads), (80, WWW): site})
+        return await with_match(server, names=(WWW,))
+
+    old = await one(gitea("1.22.0"))
+    updated, removed = await one(gitea("1.24.0")), await one(gone)
+    assert entry(old, updated, 80, MATCH_PLUGIN_ID).change is Change.CLOSED
+    assert entry(old, removed, 80, PRODUCT_CHECK).change is Change.CLOSED
+    # The version was not read again: the match may still hold.
+    assert entry(old, removed, 80, MATCH_PLUGIN_ID).change is Change.NOT_RETESTED
+    for unclear in (silent, lambda _: httpx.Response(503)):
+        new = await one(unclear)
+        assert entry(old, new, 80, PRODUCT_CHECK).change is Change.NOT_RETESTED
+        assert entry(old, new, 80, MATCH_PLUGIN_ID).change is Change.NOT_RETESTED
+
+
+async def test_a_name_that_is_never_asked_keeps_no_program_of_the_address_open() -> None:
+    web = {"targets": [{"url": f"http://{WWW}/", "environment": "test", "exclude": ["/"]}]}
+
+    async def one(address: Site, **more: Any) -> ScanSnapshot:
+        return await with_match(
+            Server({(80, ""): address, (80, WWW): gitea("1.20.0")}), names=(WWW,), **more
+        )
+
+    old = await one(gitea("1.22.0"), web=web)
+    (run,) = [r for r in old.check_runs if r.plugin_id == PRODUCT_CHECK]
+    assert (run.status, run.detail) == ("no_result", "/ is excluded by the engagement")
+    updated, removed = await one(gitea("1.24.0"), web=web), await one(gone, web=web)
+    assert entry(old, updated, 80, MATCH_PLUGIN_ID).change is Change.CLOSED
+    assert entry(old, removed, 80, PRODUCT_CHECK).change is Change.CLOSED
+    for unclear in (silent, lambda _: httpx.Response(503), lambda _: httpx.Response(500)):
+        new = await one(unclear, web=web)
+        assert entry(old, new, 80, PRODUCT_CHECK).change is Change.NOT_RETESTED
+    # Seen at the name before the exclusion was written: nobody asked there again.
+    seen = await one(gone)
+    assert entry(seen, removed, 80, PRODUCT_CHECK).reason == "site_not_asked"
+
+
+async def test_an_exclusion_is_for_the_name_it_was_written_for() -> None:
+    """``/login`` of the application at www, and the Gitea at the address leads there."""
+    page = gitea("1.22.0")
+    start = httpx.Request("GET", "http://a.test/")
+    login = paths({"/": to("/login"), "/login": lambda _: page(start)}, gone)
+    web = {
+        "targets": [{"url": f"https://{WWW}:8443/", "environment": "test", "exclude": ["/login"]}]
+    }
+    server = Server({(80, ""): login, (80, WWW): login, (80, APEX): login})
+    result, _ = await scan(server, services=(HTTP,), checks=(PRODUCT_CHECK,), web=web)
+    assert [(p.site, p.program) for p in result.programs] == [
+        ("", "Gitea"),
+        (WWW, ""),
+        (APEX, "Gitea"),
+    ]
+    assert (80, WWW, "/login") not in server.asked
+    assert {(80, A, "/login"), (80, APEX, "/login")} <= {*server.asked}
+
+
+@pytest.mark.parametrize("path", ["/static/i.ico", "/favicon.ico"])
+@pytest.mark.parametrize("name", [WWW, ""])
+async def test_an_icon_that_the_engagement_excludes_is_a_gap(path: str, name: str) -> None:
+    recording = json.loads((RECORDINGS / "web-product" / "alertmanager.json").read_text("utf-8"))
+    (icon,) = [
+        base64.b64decode(e["response"]["body"])
+        for e in recording["events"]
+        if e["path"] == "/favicon.ico" and e["response"]["status"] == 200
+    ]
+    start = f'<link rel="icon" href="{path}">Welcome'
+    site = paths(
+        {
+            "/": lambda _: httpx.Response(200, html=start),
+            path: lambda _: httpx.Response(200, content=icon),
+        },
+        gone,
+    )
+    server = Server({(80, ""): gone, (80, name): site})
+    url = f"http://{name or A}/"
+    web = {"targets": [{"url": url, "environment": "test", "exclude": [path]}]}
+    one: dict[str, Any] = {"services": (HTTP,), "names": (WWW,), "checks": (PRODUCT_CHECK,)}
+    if not name:
+        server.sites = {(80, ""): site, (80, WWW): gone}
+    result, old = await scan(server, **one)
+    (seen,) = result.findings
+    host = f" (Host: {name})" if name else ""
+    assert seen.evidence.request == f"GET /, GET {path}{host}"
+    result, new = await scan(server, **one, web=web)
+    assert not result.findings
+    (run,) = result.checks
+    assert (run.status, run.detail) == ("no_result", f"{path} is excluded by the engagement")
+    assert entry(old, new, 80, PRODUCT_CHECK).reason == "check_not_run"
+
+
+async def test_a_program_that_moved_with_its_site_is_not_gone() -> None:
+    old = (await scan(Server({(80, ""): gitea("1.22.0")}), checks=(PRODUCT_CHECK,)))[1]
+    moved = Server(
+        {(80, ""): to(f"https://{WWW}$uri"), (443, ""): gone, (443, WWW): gitea("1.22.0")}
+    )
+    new = (await scan(moved, checks=(PRODUCT_CHECK,)))[1]
+    gone_entry = entry(old, new, 80, PRODUCT_CHECK)
+    assert (gone_entry.change, gone_entry.detail) == (
+        Change.NOT_RETESTED,
+        f"still reported at {WWW}:443",
+    )
+
+
+@pytest.mark.parametrize(
+    "request_", ["GET /, GET /health", "GET /, GET /health (Host: a.test)", "GET / ; GET /health"]
+)
+def test_the_paths_of_a_finding_are_read_from_its_request(request_: str) -> None:
+    host = Host(address=A, hostnames=(WWW,), services=(HTTP,))
+    old = snapshot([finding("f", evidence=Evidence(summary="s", request=request_))], [], host)
+    for path, change in (
+        ("/", Change.NOT_RETESTED),
+        ("/health", Change.NOT_RETESTED),
+        ("/x", Change.CLOSED),
+    ):
+        run = CheckRun(
+            host=A, port=80, plugin_id="c1", status="ran", moved_to={path: f"http://{UNASKED}:80"}
+        )
+        assert entry(old, snapshot([], [run], host), 80, "c1").change is change, path
+
+
+async def test_a_weakness_that_opens_at_the_address_is_new_and_no_older_decision_holds() -> None:
+    """The same finding was open at www only, and somebody accepted it there."""
+    sends = to(f"https://{WWW}$uri")
+
+    async def one(address: Site, www: Site) -> ScanSnapshot:
+        server = Server({(80, ""): sends, (443, ""): address, (443, WWW): www})
+        return (await scan(server, names=(WWW,), checks=(CHECKS[0],)))[1]
+
+    old, new = await one(fixed_site, open_site), await one(open_site, fixed_site)
+    (before,), (after,) = old.findings, new.findings
+    assert (before.id, before.sites, after.sites) == (after.id, (WWW,), ())
+    told = entry(old, new, 443)
+    assert (told.change, told.reason, told.detail) == (Change.NEW, "weak_at_new_name", "by address")
+    decided = TriageRecord(before.id, "accepted_risk", "why", None, "o", NOW.isoformat(), (WWW,))
+    assert decision_on(after, {before.id: decided}) is None
+    assert decision_on(before, {before.id: decided}) is decided
+    both, everywhere = decided.replace(sites=("", WWW)), decided.replace(sites=())
+    for record in (both, everywhere):
+        assert decision_on(after, {before.id: record}) is record
+
+
+@pytest.mark.parametrize("exclude", [(), ("/backup/",)])
+async def test_a_weakness_is_new_at_a_name_whatever_the_check_met_on_other_paths(
+    exclude: tuple[str, ...],
+) -> None:
+    web = {"targets": [{"url": f"http://{WWW}/", "environment": "test", "exclude": [*exclude]}]}
+    leads = {"/": to(f"http://{WWW}/"), "/uploads/": listing}
+    www: dict[str, Site] = {"/static/": to(f"https://{UNASKED}$uri")}
+
+    async def one(more: Mapping[str, Site]) -> ScanSnapshot:
+        server = Server({(80, ""): paths(leads, gone), (80, WWW): paths(www | {**more}, gone)})
+        return (await scan(server, names=(WWW,), services=(HTTP,), checks=(LISTING,), web=web))[1]
+
+    old, new = await one({}), await one({"/uploads/": listing})
+    told = entry(old, new, 80, LISTING)
+    assert (told.change, told.detail) == (Change.NEW, WWW)
+    # The older check was sent away from this very path: it could not see.
+    away = await one({"/uploads/": to(f"https://{UNASKED}$uri")})
+    assert entry(away, new, 80, LISTING).change is Change.UNCHANGED
 
 
 async def test_the_version_of_a_site_is_stored_with_its_name(tmp_path: Path) -> None:
@@ -1967,3 +2225,33 @@ async def test_a_recording_holds_the_name_asked() -> None:
     assert replayed.site == WWW
     await landing(replayed)
     replayed.finish()
+
+
+async def test_a_recording_holds_what_each_name_excludes() -> None:
+    page = '<link rel="icon" href="/static/i.png"><title>Uptime Kuma</title>'
+    site = paths({"/": lambda _: httpx.Response(200, html=page)}, gone)
+    server = Server({(80, ""): site, (80, WWW): site})
+    net = make_net(make_guard([A, WWW]), FakeBackend(handler=server))
+    ctx = RecordingContext(
+        LiveProbeContext(
+            net,
+            GuardedHttpClient(net, UA),
+            A,
+            HTTP,
+            PRODUCT_CHECK,
+            hostnames=(WWW,),
+            exclude_by_name={WWW: ("/static",)},
+        )
+    )
+    (check,) = [p for p in PLUGINS if p.meta.id == PRODUCT_CHECK]
+    live = await check.run(ctx)
+    assert (80, A, "/static/i.png") in server.asked
+    assert (80, WWW, "/static/i.png") not in server.asked
+    data = transcript(
+        *(PRODUCT_CHECK, A, (WWW,), HTTP, ctx.events, ctx.web_exclude, ctx.site),
+        ctx.exclude_by_name,
+    )
+    assert data["exclude_by_name"] == {WWW: ["/static"]}
+    again = ReplayContext(json.loads(json.dumps(data)))
+    assert await check.run(again) == live
+    again.finish()

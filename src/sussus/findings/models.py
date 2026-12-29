@@ -175,7 +175,8 @@ class Finding(_Model):
     exploited_versions: tuple[str, ...] = ()
     # The names of the host by which the service showed this, "" among them when its address
     # did too: one port can show another site under each name. Empty: at the address only, but
-    # a weakness of a recognised web program (``plugins/programs.py``) says "" then.
+    # a weakness of a recognised web program (``plugins/programs.py``) says "" then. Always
+    # empty for ``web-product`` and the matches of a version it read: ``ProgramSeen`` has them.
     sites: tuple[str, ...] = ()
     # Web findings only: the web target (origin and base path) and the page or
     # form the finding is about, query values masked. ``diff`` uses both.

@@ -199,9 +199,6 @@ product, and which one runs is not known); "" otherwise. `exploited_versions` na
 vulnerabilities in KEV of a program whose version nobody read, on the finding that names the
 program. Both were added on 2026-12-27; an older scan has "" and an empty list.
 
-`sites` is set for the checks of one web program (`docs/web-weaknesses.md`): the names of the host the
-weakness was seen under, "" for by address. It is an empty list for every other finding.
-
 `web_target` and `location` are set for web findings only: the web application
 (origin and base path, such as `https://app.example/shop/`) and the page or form
 the finding is about, with query values masked (`?id=<5>`). They are empty
@@ -210,7 +207,9 @@ the query parameter that was probed (`id`).
 
 `sites` lists the names by which the service showed the finding, with an empty string for
 its address. It is empty when only the address did, as in scans an earlier version made; a
-weakness of a web program always lists them, also when it is the address alone.
+weakness of a web program (`docs/web-weaknesses.md`) always lists them, also when it is the
+address alone. It is always empty for the findings of `web-product` and for the version and
+end-of-life matches of a version it read (`via`): `programs[].sites` has their names.
 
 ### `programs`
 
@@ -229,7 +228,7 @@ for both versions is one finding, and counts for one of them.
 | `suppressed_matches` | the number of matches a triage decision holds on; they are not in `matches` |
 | `access` | what the checks of the program say, seen from where the scan ran: `open` (can be used without a login), `setup` (its set-up was never finished), `cannot_tell`, `sign_up` (a visitor can make an account, or ask for one), `public` (a part of it can be read or used without a login), `closed` (nothing open found; not a promise that it has a login), `not_checked` (no check for it, or none applied), or null (known from a version match only) |
 | `access_suppressed` | true when a triage decision holds on every finding behind `access` |
-| `sites`, `access_sites` | the names it was seen under, and those of them `access` holds for; "" is by address. `access_sites` is empty for the five programs whose access an older check reads (CouchDB, Solr, Consul, Jenkins, Prometheus): it asks the port, not the name |
+| `sites`, `access_sites` | the names it was seen under, and those of them `access` holds for; "" is by address. For the five programs whose access an older check reads (CouchDB, Solr, Consul, Jenkins, Prometheus) `access` is what that check got at the same names, and `not_checked` when it did not ask there. When it found an open one at a name that showed no program, `access` is `open` and `access_sites` is empty |
 | `weakness_finding_ids` | the findings behind `open`, `setup`, `sign_up` or `public`, suppressed ones too |
 | `highest_severity` | the highest rating among them, null when none is rated |
 | `clean_version` | the lowest later version that none of the matches is listed for; `"> 2.63.1"` when the sources only name the last affected version; null when they name neither, or when a named version cannot be compared with every affected range. A patch level belongs to its version: `"> 9.2"` is after 9.2p1 as well. A newer release can have vulnerabilities of its own |
@@ -415,7 +414,7 @@ correctly), comma-separated, with CRLF line endings and RFC 4180 quoting.
 | `parameter` | web probe findings: the query parameter probed; empty otherwise |
 | `triage` | `accepted_risk` or `false_positive` for a suppressed finding; empty for an open one |
 | `triage_reason` | the reason, then who decided and the last day it holds, as `reason (operator, through YYYY-MM-DD)`; empty for an open one |
-| `sites` | the names by which the service showed the finding, comma-separated, the address among them if it did too; empty when only the address did |
+| `sites` | the names by which the service showed the finding, comma-separated, the address among them if it did too; empty when only the address did, and for what rests on `web-product` (see `sites` above) |
 
 ### Formula guard
 

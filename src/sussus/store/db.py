@@ -22,7 +22,7 @@ import json
 import os
 import sqlite3
 import uuid
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -297,8 +297,8 @@ class TriageRecord:
     decided_at: str
     sites: tuple[str, ...] = ()  # ``Finding.sites`` when it was made; "" is by address
 
-    def covers(self, sites: Iterable[str]) -> bool:
-        return not self.sites or set(sites) <= set(self.sites)
+    def covers(self, sites: Collection[str]) -> bool:
+        return not self.sites or set(sites or ("",)) <= set(self.sites)
 
     def active(self, on: date) -> bool:
         """Whether the decision still holds on ``on`` (the expiry day included)."""
@@ -703,13 +703,20 @@ class EngagementStore:
         return out
 
     def finding_sites(self, finding_id: str) -> tuple[str, ...]:
-        """The names a finding was seen under in the latest scan that has it."""
+        """The names a finding was seen under in the latest scan that has it, or by the
+        latest ``sussus watch`` when no scan does."""
         row = self._db.execute(
             "SELECT f.data FROM findings f JOIN scans s ON s.id = f.scan_id "
             "WHERE f.id = ? ORDER BY s.started_at DESC LIMIT 1",
             (finding_id,),
         ).fetchone()
-        return Finding.model_validate_json(row[0]).sites if row else ()
+        if row is not None:
+            return Finding.model_validate_json(row[0]).sites
+        row = self._db.execute(  # what ``sussus watch`` found after a scan
+            "SELECT data FROM watch_findings WHERE finding_id = ? ORDER BY updated_at DESC LIMIT 1",
+            (finding_id,),
+        ).fetchone()
+        return Finding.model_validate(json.loads(row[0])["finding"]).sites if row else ()
 
     def set_triage(self, record: TriageRecord) -> None:
         """Store (or replace) the decision about one finding."""

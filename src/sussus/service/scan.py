@@ -1005,9 +1005,8 @@ class ScanSession:
             ) -> ProbeContext:
                 names = own_names(host)
                 # web-product asks by every name itself.
-                asked = ("", *names) if plugin.meta.id == PRODUCT_CHECK else (site,)
+                asked = names if plugin.meta.id == PRODUCT_CHECK else ()
                 known = {host.address, *host.hostnames}
-                exclude = (eng.web.excluded_at(known, service.port, name) for name in asked)
                 live = LiveProbeContext(
                     net,
                     http,
@@ -1016,7 +1015,8 @@ class ScanSession:
                     plugin.meta.id,
                     hostnames=names,
                     nse=nse,
-                    web_exclude=tuple(dict.fromkeys(path for paths in exclude for path in paths)),
+                    web_exclude=eng.web.excluded_at(known, service.port, site),
+                    exclude_by_name={n: eng.web.excluded_at(known, service.port, n) for n in asked},
                     site=site,
                 )
                 return live if record_dir is None else RecordingContext(live)
@@ -1025,6 +1025,7 @@ class ScanSession:
             # The paths of each service whose answer can hold a secret (None: any of them);
             # web-product, which says what runs there, is the first check on every service.
             secret: dict[tuple[str, int], frozenset[str] | None] = {}
+            looked: dict[tuple[str, int], set[str]] = {}  # the names it got a start page by
 
             def save(plugin: Plugin, ctx: ProbeContext) -> None:
                 if record_dir is None or not isinstance(ctx, RecordingContext):
@@ -1035,7 +1036,11 @@ class ScanSession:
                 if not request.record_secrets:
                     if plugin.meta.id == PRODUCT_CHECK:
                         secret[where] = secret_paths(ctx.visit, program_checks)
+                        looked[where] = {seen.name or "" for seen in ctx.visit.sites}
                     paths = secret.get(where, frozenset())
+                    if plugin.meta.id != PRODUCT_CHECK and where in looked:
+                        # Where web-product got no page, nobody knows what program answers.
+                        paths = paths if ctx.site in looked[where] else None
                     # A program can show such a page at any path: of the other checks'
                     # answers from its port only the status is kept.
                     ours = plugin.meta.id == PRODUCT_CHECK or not paths
@@ -1048,6 +1053,7 @@ class ScanSession:
                     events,
                     ctx.web_exclude,
                     ctx.site,
+                    ctx.exclude_by_name,
                 )
                 record_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
                 site = f"_{ctx.site}" if ctx.site else ""

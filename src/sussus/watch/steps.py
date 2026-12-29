@@ -132,8 +132,8 @@ class HostFacts:
     match: HostMatch | None = None
     os_ended: bool = False  # its distribution no longer publishes fixes
     windows_ended: date | None = None  # the day its Windows got its last ordinary updates
-    # The versions its checks read, by place and program.
-    versions: dict[tuple[str, int | None, str], str] = field(default_factory=dict)
+    # The versions its checks read, by place, program and name ("" by address).
+    versions: dict[tuple[str, int | None, str, str], set[str]] = field(default_factory=dict)
 
     @classmethod
     def of(
@@ -145,6 +145,11 @@ class HostFacts:
             if f.host == host.address and f.plugin_id == WINDOWS_EOL_PLUGIN_ID
             if (found := _ENDED.search(f.description))
         ]
+        versions: dict[tuple[str, int | None, str, str], set[str]] = {}
+        for c in components:
+            if c.host == host.address and c.version:
+                for site in c.sites or ("",):
+                    versions.setdefault((c.proto, c.port, c.product, site), set()).add(c.version)
         return cls(
             services={(s.proto, s.port): s for s in host.services},
             login=derived.logins.get(host.address),
@@ -153,11 +158,7 @@ class HostFacts:
                 f.host == host.address and f.plugin_id == OS_EOL_PLUGIN_ID for f in derived.findings
             ),
             windows_ended=max((one for one in ended if one is not None), default=None),
-            versions={
-                (c.proto, c.port, c.product): c.version
-                for c in components
-                if c.host == host.address and c.version
-            },
+            versions=versions,
         )
 
     @property
@@ -189,7 +190,8 @@ class HostFacts:
 
         A package from another repository (nginx.org, Grafana's) is none, and is compared as
         on any other host: the distribution's data says nothing about it. Nor is a program
-        with another version than the package, in a container for example. Past the end of
+        with another version than the package, in a container for example, at any of the
+        names that show the finding. Past the end of
         life of the distribution itself, its silence says nothing either."""
         if finding.plugin_id not in (MATCH_PLUGIN_ID, EOL_PLUGIN_ID):
             return False
@@ -202,28 +204,34 @@ class HostFacts:
         product = program.partition(":")[2]
         names = {*_PACKAGE_NAMES.get(program, ()), product, product.replace("_", "-")}
         own = _OWN_RELEASE.get(self.login.package_format or "")
-        return any(
-            _numbers(package.version) == _numbers(shown)
-            and not names.isdisjoint({_stem(package.name), _stem(package.source)})
+        ours = {
+            _numbers(package.version)
+            for package in self.login.packages
+            if not names.isdisjoint({_stem(package.name), _stem(package.source)})
             and not self.match.covered.isdisjoint({package.name, package.source})
             and own is not None
             and own.search(package.version) is not None
             and _FOREIGN_RELEASE.search(package.version) is None
-            for package in self.login.packages
-        )
+        }
+        return {_numbers(version) for version in shown} <= ours
 
-    def _program(self, finding: Finding) -> tuple[str, str]:
-        """The program a finding is about (its CPE's vendor and product) and its version."""
-        if finding.matched is not None:
-            return finding.component, finding.matched.version
-        if finding.via:  # an end of life of what a check read, behind the web server perhaps
+    def _program(self, finding: Finding) -> tuple[str, set[str]]:
+        """The program a finding is about (its CPE's vendor and product) and its version, one
+        at each name that shows it."""
+        if finding.matched is not None and not finding.sites:
+            return finding.component, {finding.matched.version}
+        if finding.via:  # what a check read, behind the web server perhaps
             place = (finding.proto, finding.port, finding.component)
-            return finding.component, self.versions.get(place, "")
+            return finding.component, {
+                version
+                for site in finding.sites or ("",)
+                for version in self.versions.get((*place, site), ())
+            }
         service = self.services.get((finding.proto, finding.port))
         cpe = None if service is None else next(versioned_cpes(service), None)
         if service is None or cpe is None:
-            return "", ""
-        return f"{cpe.vendor}:{cpe.product}", service.version
+            return "", set()
+        return f"{cpe.vendor}:{cpe.product}", {service.version} - {""}
 
     def updates_itself(self, finding: Finding) -> bool:
         """Whether a missing update is probably installed by now. Not the kernel's: that takes

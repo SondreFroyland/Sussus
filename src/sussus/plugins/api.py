@@ -551,14 +551,16 @@ def own_path(
     return path if readable and path.startswith("/") and not path.startswith("//") else None
 
 
-def path_refusal(ctx: ProbeContext, path: str) -> str | None:
+def path_refusal(ctx: ProbeContext, path: str, name: str | None = None) -> str | None:
     """Why a check must not request ``path``, a path that an answer chose; None when it may.
 
     The web stage's own gate (``web.urls.request_refusal``, as for the contained browser),
     so the rules cannot drift: debug endpoints, names of state-changing actions, a path it
     cannot read, and the paths the engagement excludes for this service ("excluded").
+    ``name``: the one a check that asks by several names (``ctx.visit``) asks for this path.
     """
     exclude: tuple[str, ...] = getattr(ctx, "web_exclude", ())
+    exclude = getattr(ctx, "exclude_by_name", {}).get(name, exclude)
     return request_refusal("http://path.invalid" + path, exclude)
 
 

@@ -284,13 +284,14 @@ WP. A finding about an installed program (``windows-program-outdated``,
       older login's, or did not read one of the lists that showed the line (both lists, when
       the line is gone) -> not re-tested [``programs_not_judged``] with the reason, a code of
       ``PROGRAM_DETAILS``. The same when the version of an entry of the program could not be
-      read (now, but not before), or when the line is gone and a name in the list resembles
-      the program, or it is there in a version far above all that the data knows;
+      read (now, but not before), or when the line is gone, no entry of the program was
+      recognised and a name in the list resembles it, or it is there in a version far above
+      all that the data knows;
     - the line is gone -> closed: [``line_not_listed``] when the program is there in another
       line, which stands as detail (PostgreSQL 14 for 13), else [``program_not_listed``]. No
       database is needed for that;
-    - the newer scan has another finding about the program and line -> closed [``replaced``].
-      Not for the end of life, which no other finding covers;
+    - the newer scan has another finding about the flaws of the program and line -> closed
+      [``replaced``]. Not for the end of life, which no other finding covers;
     - the scan did not compare the program and line: no database or no data that this Sussus
       can read, a version far above all that the data knows, no catalogue from CISA (which
       flaws are exploited decides the finding and its id) -> not re-tested
@@ -300,14 +301,18 @@ WP. A finding about an installed program (``windows-program-outdated``,
     - the data does not say whether the version of now has the flaws, all of them exploited
       -> not re-tested [``programs_not_judged``]. When it is some of them, ``detail`` names
       them;
-    - an entry still has the version that was judged -> closed, and no fix: rule V;
+    - an entry still has the version that was judged -> closed, and no fix: rule V, or
+      [``no_update_now``] when it still has flaws and only the update is gone from the data;
     - every entry has a later version -> closed [``program_updated``], the only reason that
-      stands for a fix. A flaw that no release fixes can be left in it: ``judged`` has their
-      number, and not which. An older version -> not re-tested [``programs_not_judged``].
+      stands for a fix, or [``updated_out_of_support``] when the line is out of support: the
+      data need not name every flaw of such a line. A flaw that no release fixes can be left in
+      it: ``judged`` has their number, and not which. An older version -> not re-tested
+      [``programs_not_judged``].
     A finding of the same kind about the same program and line whose id differs, because
     other flaws of it are exploited, is new, and the older one is replaced. The reason says
     that the program had one: [``more_exploited``] with the flaws that the older one did not
-    name as exploited, or [``fewer_exploited``] when there are none. It is the older one,
+    name as exploited, [``fewer_exploited``] when there are none, or [``exploited_unknown``]
+    when one of the scans had no catalogue from CISA. It is the older one,
     unchanged, when the newer scan read or knew less (a list that was not read, no catalogue,
     older data) and names no version and no exploited flaw that the older one did not.
 SE. ``os-eol`` of a Linux host, and the newer scan's database did not have the
@@ -404,6 +409,7 @@ from sussus.matching.eol import plain, product_key, versioned_cpes
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.matching.program_findings import EOL_PLUGIN_ID as PROGRAM_EOL_PLUGIN_ID
 from sussus.matching.program_findings import NO_UPDATE_PLUGIN_ID as PROGRAM_NO_UPDATE_PLUGIN_ID
+from sussus.matching.program_findings import OUTDATED_PLUGIN_ID as PROGRAM_OUTDATED_PLUGIN_ID
 from sussus.matching.program_findings import PLUGIN_IDS as PROGRAM_PLUGIN_IDS
 from sussus.matching.program_findings import SOURCES as PROGRAM_SOURCES
 from sussus.matching.program_findings import program_of
@@ -783,11 +789,19 @@ def _exploited_since(f: Finding, old: ScanSnapshot, new: ScanSnapshot) -> list[s
     return None if names is None or named is None else sorted(names - named)
 
 
+def _programs(scan: ScanSnapshot, host: str) -> dict[str, Any]:
+    """What the scan wrote down of the host's installed programs (``matching.programs``)."""
+    matching = (scan.ssh_hosts.get(host) or {}).get("matching") or {}
+    return matching.get("programs") or {}
+
+
 def _under_another_id(f: Finding, old: ScanSnapshot, new: ScanSnapshot) -> tuple[str, str] | None:
     """The reason and its detail for a new finding of a program that had one before."""
     since = _exploited_since(f, old, new)
     if since is None:
         return None
+    if any(_programs(s, f.host).get("exploited") is None for s in (old, new)):
+        return "exploited_unknown", ""  # a scan without CISA's catalogue
     return ("more_exploited", _named(since)) if since else ("fewer_exploited", "")
 
 
@@ -1984,7 +1998,7 @@ def _installed_gone(
     if now.here and f.plugin_id != PROGRAM_EOL_PLUGIN_ID:
         about = (f.host, f.component)
         if any(
-            (g.host, g.component) == about and g.plugin_id in PROGRAM_PLUGIN_IDS
+            (g.host, g.component) == about and g.plugin_id in _FLAWS_OF_PROGRAMS
             for g in new.findings
         ):
             return closed("replaced")
@@ -2011,10 +2025,16 @@ def _installed_gone(
     detail = NOT_DECIDED + _named(open_cves) if open_cves else ""
     change = version_change(f, now, before)
     if change == "same":
-        return closed("compared_anew" if _another_way(f, old, new) else "data_changed", detail)
+        if _another_way(f, old, new):
+            return closed("compared_anew", detail)
+        flawed = judged.get("affected") or judged.get("possible")
+        if flawed and f.plugin_id == PROGRAM_OUTDATED_PLUGIN_ID:
+            return closed("no_update_now", detail)
+        return closed("data_changed", detail)
     if change == "later":
         shown = ", ".join(dict.fromkeys(one.shown for one in now.here))
-        return closed("program_updated", detail or shown)
+        ended = judged.get("support") in ("ended", "paid")
+        return closed("updated_out_of_support" if ended else "program_updated", detail or shown)
     return not_retested("programs_not_judged", "older_version" if change else "not_judged")
 
 
@@ -2129,11 +2149,26 @@ _REASONS = {
     "found_directly": "a guess; the newer scan confirmed it with a direct test",
     "programs_not_judged": "the newer scan could not judge the program",
     "program_updated": "the program was updated: a later version is in the list",
+    "updated_out_of_support": (
+        "the program was updated: a later version is in the list. Its version line is out of"
+        " support, so the data may not name every flaw it has"
+    ),
+    "no_update_now": (
+        "the version is the same and still has known or possible flaws; by the data no released"
+        " update of the version line fixes them now"
+    ),
+    "exploited_unknown": (
+        "the older scan had this finding too; one of the scans did not have CISA's catalogue of"
+        " exploited flaws"
+    ),
     "program_not_listed": (
         "no longer found in the list of installed programs: removed, or under a name that Sussus"
         " does not know"
     ),
-    "line_not_listed": "that version line is no longer in the list; the program is, in another one",
+    "line_not_listed": (
+        "that version line is no longer in the list, or has a name that Sussus does not know; the"
+        " program is there in another one"
+    ),
     "line_supported": "the end-of-life data now says that the version line is supported",
     "more_exploited": "the older scan had this finding too; these flaws were not exploited in it",
     "fewer_exploited": "the older scan had this finding too, with more exploited flaws",

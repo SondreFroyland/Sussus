@@ -3167,7 +3167,7 @@ def test_a_program_out_of_support(login: Login) -> None:
     updated = login("new", [postgresql_in_list("14.25")])
     result = {e.finding.plugin_id: e for e in diff_scans(old, updated).entries}
     assert result[PROGRAM_EOL].change is Change.UNCHANGED
-    assert result[PROGRAM_OUTDATED].reason == "replaced"  # never "fixed" in such a line
+    assert result[PROGRAM_OUTDATED].reason == "updated_out_of_support"
     for support, said in (
         ("supported", (Change.CLOSED, "line_supported", "")),
         ("unknown", unsure("no_eol")),
@@ -3175,6 +3175,11 @@ def test_a_program_out_of_support(login: Login) -> None:
         (7, unsure("no_eol")),
     ):
         assert program_gone(old, judged(updated, support=support), PROGRAM_EOL) == said
+    # Without the catalogue nobody knows whether an exploited flaw is left.
+    blind = changed(updated, "matching", "programs", exploited=None)
+    blind = dataclasses.replace(blind, info=compared("one"))
+    if old.findings[0].kev:
+        assert program_gone(old, blind) == unsure("no_kev")
     older = compared("one", kev="2026-11-30", eol="2026-10-01")
     new = dataclasses.replace(judged(updated, support="supported"), info=older)
     assert program_gone(old, new, PROGRAM_EOL)[:2] == (Change.NOT_RETESTED, "no_database")
@@ -3186,6 +3191,10 @@ def test_a_program_in_the_same_version_is_no_fix(login: Login) -> None:
     assert program_gone(old, new) == (Change.CLOSED, "data_changed", "")
     other = dataclasses.replace(new, info=compared("two", kev="2026-11-30"))
     assert program_gone(old, other) == (Change.CLOSED, "compared_anew", "")
+    # It has flaws still: only the update that the finding asked for is gone from the data.
+    for left in ({"affected": 2}, {"possible": 1}):
+        now = judged(new, **left)
+        assert program_gone(old, now) == (Change.CLOSED, "no_update_now", "")
     # One of two entries has it still.
     both = login("new", [winrar("7.10"), winrar("7.23")])
     new = judged(both, affected=0, exploited=0, outdated=False)
@@ -3332,6 +3341,32 @@ def test_an_exploited_flaw_since_the_older_catalogue_is_news(login: Login) -> No
         new, findings=[only_exploited], info=compared("two", kev="2026-11-30")
     )
     assert only(diff_scans(clean, same).entries).reason == "compared_anew"
+
+
+def test_a_program_without_an_update_and_one_more_exploited_flaw(login: Login) -> None:
+    # Such a finding names exploited flaws only, sure or possible, and the record counts the
+    # sure ones.
+    new = login("new", [winrar("7.10")], info=compared("two", kev="2026-12-05"))
+    f = new.findings[0].model_copy(update={"plugin_id": PROGRAM_NO_UPDATE, "changed": "2026-10-01"})
+    one = f.model_copy(update={"id": "one", "cve": ("CVE-2026-0001",)})
+    two = f.model_copy(update={"id": "two", "cve": ("CVE-2026-0001", "CVE-2026-0002")})
+
+    def night(scan: ScanSnapshot, f: Finding) -> ScanSnapshot:
+        return dataclasses.replace(judged(scan, affected=1, exploited=0), findings=[f])
+
+    old = night(login("old", [winrar("7.10")]), one)
+    entry = next(e for e in diff_scans(old, night(new, two)).entries if e.change is Change.NEW)
+    assert (entry.reason, entry.detail) == ("more_exploited", "CVE-2026-0002")
+
+
+def test_an_exploited_program_without_the_catalogue_in_one_scan(login: Login) -> None:
+    known = login("old", [winrar("7.10")])
+    blind = login("new", [winrar("7.10")], without=("kev",), info=compared("one"))
+    later = login("later", [winrar("7.12")], without=("kev",), info=compared("one"))
+    assert blind.ssh_hosts[HOST]["matching"]["programs"]["exploited"] is None
+    for old, new in ((known, later), (blind, known)):
+        entry = next(e for e in diff_scans(old, new).entries if e.change is Change.NEW)
+        assert (entry.reason, entry.detail) == ("exploited_unknown", "")
 
 
 def test_the_end_of_support_is_never_a_matter_of_how_sussus_compares(login: Login) -> None:

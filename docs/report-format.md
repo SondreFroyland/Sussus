@@ -347,8 +347,9 @@ Each object in `judged`:
 | `not_settled`, `not_settled_exploited` | the number of flaws where the data does not say whether the version has them, and the CVEs of the exploited ones |
 | `outdated` | whether there is a `windows-program-outdated` finding |
 | `ports` | the ports where the network scan saw the program with an exact version, `{"5432": {version, listed}}`; `listed` is false when no entry has that version |
-| `advice` | `{version, later_than, left}`: the release to update to, or with `later_than` the one to look beyond, and how many known flaws are left in it; null when there is none |
-| `later` | only for the newest release of a line that has flaws: `{version, without}`, the newest release of a later line and how many of the flaws it does not have; null when no later line lacks any |
+| `possible_exploited` | the CVEs of the exploited flaws that it may have |
+| `advice` | `{version, later_than, left, exploited}`: the release to update to, or with `later_than` the one to look beyond, how many known flaws are left in it, and how many of the exploited ones in the finding it does not have; null when there is none |
+| `later` | for a program that has flaws and is not outdated: `{version, without, exploited}`, the newest release of a later line, how many it does not have of the flaws in `affected` (in `possible` when there are none), and how many of the exploited ones in the finding; null when no later line lacks any. A flaw that the later release may have is not counted |
 
 Authenticated findings are host-level (`port` null) and carry `via` `ssh:<command id>`:
 `ssh-package-update` (one per source package, discriminator `pkg:<source>`; `cve` lists the
@@ -396,12 +397,14 @@ One that is new because the newer login failed or did not read enough has the re
 older one saw.
 
 Findings on installed programs follow rule WP. Closed: `program_updated` (every entry has a later version, shown
-as detail), `line_not_listed` (that version line is gone and the program is there in another, shown as detail),
-`program_not_listed`, `line_supported`, `replaced`, and with the same version `data_changed` or `compared_anew`. Not
+as detail), `updated_out_of_support` (the same, and the line is out of support), `line_not_listed` (that version line is gone and the program is there in another, shown as detail),
+`program_not_listed`, `line_supported`, `replaced`, and with the same version `data_changed`, `compared_anew` or
+`no_update_now` (it still has flaws, and the data no longer names an update that fixes them). Not
 re-tested: `no_database`, and `programs_not_judged` with a code as detail (`no_list`, `not_read`, `not_compared`,
 `too_high`, `older_version`, `another_machine`, `no_database`, `no_data`, `old_data`, `no_kev`, `no_eol`, `undecided`,
 `not_judged`). The id of such a finding names the exploited flaws. One that is new only for that says so:
-`more_exploited`, with the flaws as detail, or `fewer_exploited`.
+`more_exploited`, with the flaws as detail, `fewer_exploited`, or `exploited_unknown` when one of the scans had no
+catalogue from CISA.
 
 ### `web_targets`
 

@@ -16,6 +16,7 @@ from sussus.discovery.models import Host
 from sussus.findings.models import Finding
 from sussus.matching.distro import HostMatch
 from sussus.matching.program_findings import EOL_PLUGIN_ID as PROGRAM_EOL_PLUGIN_ID
+from sussus.matching.program_findings import NO_UPDATE_PLUGIN_ID as PROGRAM_NO_UPDATE_PLUGIN_ID
 from sussus.matching.program_findings import OUTDATED_PLUGIN_ID as PROGRAMS_GAP
 from sussus.matching.program_findings import PLUGIN_IDS as PROGRAM_PLUGIN_IDS
 from sussus.matching.program_findings import program_of
@@ -277,6 +278,8 @@ def versions_judged(finding: Finding, record: Mapping[str, Any]) -> list[str]:
 def exploited_in_program(finding: Finding, record: Mapping[str, Any]) -> frozenset[str] | None:
     """The exploited flaws that the id of a program's finding names. ``record``: of the login
     that the finding is from. None when it does not say."""
+    if finding.plugin_id == PROGRAM_NO_UPDATE_PLUGIN_ID:
+        return frozenset(finding.cve)  # it names no others, sure or only possible
     if not finding.kev:
         return frozenset()
     count = judged_program(finding, record).get("exploited")

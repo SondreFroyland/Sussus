@@ -179,6 +179,21 @@ def test_without_support_data_the_advice_stays_in_the_line(programs: Programs) -
     assert shown(bare.advise(at(program, "3.11.4"))) == ("3.11.9", 1, 0)
 
 
+def test_a_fix_that_is_named_for_another_system_is_advice_for_what_may_be(
+    programs: Programs,
+) -> None:
+    """It is no release of Windows' version, and still the only thing to go by."""
+    on_mac = [nvd(SEVEN, end_excl="26.00", platforms="apple:macos", conditional=True)]
+    assert programs.data("7-zip", {"rows": on_mac}).releases == ()
+    assert shown(advise(programs, "7-zip", "25.00", on_mac)) == ("26.00", 0, 0)
+    assert advise(programs, "7-zip", "26.00", on_mac) is None
+    # TeamViewer 15.64 is for Windows 7 and 8, and later versions are not.
+    on_mac = [
+        nvd("teamviewer:teamviewer", end_excl="15.70", platforms="apple:macos", conditional=True)
+    ]
+    assert advise(programs, "teamviewer", "15.64.14", on_mac) is None
+
+
 def test_the_last_affected_release_is_judged_too(programs: Programs) -> None:
     """Foxit 2026.2.1 has fewer flaws than 2026.1.1: only those are left after it."""
     foxit = "foxit:pdf_reader"

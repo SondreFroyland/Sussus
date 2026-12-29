@@ -2,7 +2,7 @@
 #
 #   windows_images.ps1 -Work DIR -Images IMAGE@DIGEST, ...            (PowerShell 7)
 #
-# For every image, DIR\images\<n> gets the raw answers of the eight registry commands of level inventory
+# For every image, DIR\images\<n> gets the raw answers of the registry commands of level inventory
 # (registry.cmd, written by windows_compare.py) and what Microsoft's update agent says is missing,
 # from Microsoft's offline catalogue: a container has no working Windows Update of its own.
 param([Parameter(Mandatory)][string]$Work, [Parameter(Mandatory)][string[]]$Images)

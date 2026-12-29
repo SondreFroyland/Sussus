@@ -74,7 +74,8 @@ class Program:
     only_newest: bool = False
     # No Windows installer is made once a line gets security fixes only (python.org).
     sources_only_at_the_end: bool = False
-    # The data calls each version ended when the next one comes: never a finding.
+    # The data calls each version ended when the next one comes: never a finding (the ESR lines
+    # of Firefox have dates of their own).
     ends_with_next: bool = False
     updates_itself: bool = False
     # An update can replace the program and leave the old version in the list.
@@ -976,6 +977,18 @@ def at(program: Program, version: str) -> Installed:
     """A release of the program, as if it were installed."""
     esr = program.line is _mozilla_line and is_esr(version)
     return Installed(program, version, program.line(version), esr)
+
+
+_BY_KEY = {program.key: program for program in PROGRAMS}
+
+
+def stored(key: str, version: str, esr: bool) -> Installed | None:
+    """A program as a scan stored it. None when it is no longer in the table."""
+    program = _BY_KEY.get(key)
+    if program is None:
+        return None
+    line = str(numbers(version)[0]) if esr else program.line(version)
+    return Installed(program, version, line, esr)
 
 
 def digits(line: str) -> tuple[int, ...]:

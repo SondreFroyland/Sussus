@@ -42,6 +42,8 @@ class _Score:
     not_named: int  # flaws that Mozilla does not say whether the line has
     ends: tuple[str, ...]  # the last releases that are known to have what is left
     maybe_ends: tuple[str, ...]  # and those that may have it
+    maybe_fixes: tuple[str, ...]  # the fixes that are named for what it may have
+    not_ruled_out: frozenset[str]  # what it has, may have, or nobody says whether it has
 
 
 @dataclass(slots=True)
@@ -64,17 +66,32 @@ class Advisor:
             return False
         return compare(installed.version, latest) in (0, 1)
 
-    def fixed_later(self, installed: Installed) -> tuple[str, frozenset[str]] | None:
-        """For the newest release of a supported line: the newest release of the later line
-        that has the fewest of its flaws, and those that are fixed there. None when no later
-        line has fixed any."""
+    def fixed_later(
+        self, installed: Installed, used: frozenset[str] = frozenset()
+    ) -> tuple[str, frozenset[str]] | None:
+        """For a release that no later one of its line helps: the newest release of the later
+        line that has the fewest of its flaws, and those that it does not have, the possible
+        ones too. One that the later release may have, or where nobody says, is not among them.
+        None when there are none. ``used``: the flaws that count most, because they are
+        exploited."""
+        own = self._score(installed)
+        counted = own.affected or own.possible
         pool = self._newer(installed)
-        lines = [pool[line][-1] for line in self._lines_above(installed, pool)]
-        best = min(lines, key=lambda one: len(self._score(one).affected), default=None)
+        above = self._lines_above(installed, pool)
+        if installed.line in self.data.program.kept:  # it runs where the ordinary ones do too
+            own_version = installed.version
+            above = [one for one in pool if compare(pool[one][-1].version, own_version) == 1]
+        lines = [pool[line][-1] for line in above]
+
+        def left(release: Installed) -> tuple[int, int]:
+            stays = self._score(release).not_ruled_out
+            return len(used & stays), len(counted & stays)
+
+        best = min(lines, key=left, default=None)
         if best is None:
             return None
-        fixed = self._score(installed).affected - self._score(best).affected
-        return (best.version, fixed) if fixed else None
+        gone = (own.affected | own.possible) - self._score(best).not_ruled_out
+        return (best.version, gone) if gone else None
 
     def advise(self, installed: Installed) -> Advice | None:
         """None when no later release is known that would help."""
@@ -191,9 +208,17 @@ class Advisor:
         """No later release is known. The flaws say up to where they are known."""
         score = self._score(installed)
         ends = score.ends if score.affected else score.maybe_ends
-        if not score.affected and not ends:
-            return None  # what it may have is fixed in a line that one cannot go to
-        return self._later_than(installed, ends)
+        if score.affected or ends:
+            return self._later_than(installed, ends)
+        # Named for another system only, or in a line that one cannot go to.
+        fixes = [one for one in score.maybe_fixes if self._is_later(one, installed)]
+        if not fixes:
+            return None
+        return self._in_line([at(self.data.program, in_order(fixes)[-1])])
+
+    def _is_later(self, version: str, installed: Installed) -> bool:
+        line = at(self.data.program, version).line
+        return line == installed.line and compare(version, installed.version) == 1
 
     def _score(self, release: Installed) -> _Score:
         found = self._scores.get(release)
@@ -203,19 +228,31 @@ class Advisor:
 
     def _judge(self, release: Installed) -> _Score:
         affected, possible, ends, not_named = set(), set(), [], 0
+        not_settled: set[str] = set()
         maybe_ends: list[str] = []
+        maybe_fixes: list[str] = []
         for flaw in self.data.flaws:
             verdict = judge(self.data, release, flaw)
+            if verdict.answer == "not_settled":
+                not_settled.add(flaw.cve_id)
             if verdict.answer == "affected":
                 affected.add(flaw.cve_id)
                 ends += _last(verdict.span)
             elif verdict.answer == "possible":
                 possible.add(flaw.cve_id)
                 maybe_ends += _last(verdict.span)
+                if verdict.span is not None and verdict.span.end and not verdict.span.with_end:
+                    maybe_fixes.append(verdict.span.end)
             elif verdict.why is Why.LINE_NOT_NAMED:
                 not_named += 1
         return _Score(
-            frozenset(affected), frozenset(possible), not_named, tuple(ends), tuple(maybe_ends)
+            frozenset(affected),
+            frozenset(possible),
+            not_named,
+            tuple(ends),
+            tuple(maybe_ends),
+            tuple(maybe_fixes),
+            frozenset(affected | possible | not_settled),
         )
 
 

@@ -217,10 +217,12 @@ async def test_a_windows_host_keeps_its_own_reason(
 ) -> None:
     """Microsoft's data judges its updates, not a distribution's: ``matching/windows_gaps.py``."""
     h = await scanned(tmp_path, database, recorded("server2025"), platform="windows")
+    # The recording is from before Sussus asked for the list of installed programs: no answer.
+    untold = ("windows-update-missing", "windows-dotnet-missing", "windows-program-outdated")
     assert h.assessment() == {
         ADDRESS: (
             "somewhat_vulnerable",
-            [("check_gaps", ("windows-update-missing", "windows-dotnet-missing"))],
+            [("check_gaps", untold)],
         )
     }
     for lang in LANGUAGES:

@@ -20,8 +20,9 @@ What runs, in order, on one connection to a server that is not Windows':
    each tried once; a refusal by sudo is recorded, not retried.
 
 On Microsoft's own server (its name says so, ``session.platform``): ``win-build``,
-then the seven other commands of docs/ssh-windows.md 3.2, at every level. At level
-``config`` then one command per setting (docs/ssh-windows-config.md 3.1).
+then the seven other commands of docs/ssh-windows.md 3.2 and the four that read the list of
+installed programs (docs/ssh-windows-programs.md 3), at every level. At level ``config`` then
+one command per setting (docs/ssh-windows-config.md 3.1).
 """
 
 from __future__ import annotations
@@ -59,6 +60,8 @@ from sussus.ssh.windows import (
     parse_packages,
     parse_revision,
 )
+from sussus.ssh.windows_programs import PROGRAM_COMMANDS, ListAnswer, read_lists
+from sussus.ssh.windows_programs import not_run as programs_not_run
 from sussus.ssh.windows_settings import SETTINGS, Answer, not_run, settings_record
 
 log = structlog.get_logger(__name__)
@@ -152,6 +155,7 @@ class SshStage:
                         shown = await self._windows(session, result)
                         if config:
                             await self._windows_settings(session, result, shown)
+                        await self._windows_programs(session, result)
                     else:
                         await self._inventory(session, result)
                         if config:
@@ -256,6 +260,7 @@ class SshStage:
             )
             raise _Stop
         info = result.windows = WindowsInfo(build)
+        result.programs = programs_not_run()
         try:
             info.revision = parse_revision(await answer("win-ubr"))
             info.installation_type = parse_installation_type(await answer("win-type"))
@@ -292,6 +297,25 @@ class SshStage:
                 answers[command_id] = Answer(result.commands[-1], text, output.error_text)
         finally:
             result.config = {"settings": settings_record(answers, shown)}
+
+    async def _windows_programs(self, session: Session, result: SshHostResult) -> None:
+        """The list of installed programs. Only what the table knows of it is kept."""
+        answers: dict[str, ListAnswer] = {}
+        try:
+            for command_id in PROGRAM_COMMANDS:
+                try:
+                    output = await self._output(session, result, command_id)
+                except _Stop:
+                    answers[command_id] = ListAnswer(error=result.commands[-1].error)
+                    raise
+                answers[command_id] = ListAnswer(
+                    output.stdout.decode("utf-8", "replace"),
+                    output.exit_status,
+                    output.truncated,
+                    error_text=output.error_text,
+                )
+        finally:
+            result.programs = read_lists(answers)
 
     async def _inventory(self, session: Session, result: SshHostResult) -> None:
         run = await self._run(session, result, "os-release")

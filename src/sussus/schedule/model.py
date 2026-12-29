@@ -107,8 +107,9 @@ class Hours:
 
 
 # The number of the list that `add` shows of what a login runs. It grows when a level that a
-# schedule may already have starts to read more. 1: level config on Windows hosts.
-LOGIN_LIST = 1
+# schedule may already have starts to read more. 1: level config on Windows hosts. 2: the
+# list of installed programs on Windows hosts, at every level.
+LOGIN_LIST = 2
 
 
 class Confirmation(BaseModel):
@@ -279,6 +280,17 @@ def mark_run(path: Path, when: datetime, scan_id: str | None) -> None:
 _AGAIN = "it again: sussus schedule remove, then sussus schedule add"
 
 
+def _reads_more(schedule: Schedule, login_level: str) -> str:
+    """What the login of a schedule has begun to read since its list was shown."""
+    programs = "the list of installed programs on Windows hosts"
+    if login_level == "config" and schedule.confirmed.login_list < 1:
+        return (
+            f"reads settings on Windows hosts too, and {programs} (docs/ssh-windows-config.md,"
+            " docs/ssh-windows-programs.md)"
+        )
+    return f"reads {programs} too (docs/ssh-windows-programs.md)"
+
+
 def refusal(
     schedule: Schedule,
     *,
@@ -303,16 +315,17 @@ def refusal(
         )
     if profile_hash is None:
         return f"profile {schedule.profile!r} no longer exists"
+    if login_level is not None and schedule.confirmed.login_list < LOGIN_LIST:
+        return (
+            f"since the schedule was confirmed, its SSH login {_reads_more(schedule, login_level)}."
+            " The engagement does not say which hosts are Windows, so this holds for every "
+            "schedule that logs in. Nothing was scanned: read what the login runs and confirm "
+            + _AGAIN
+        )
     if profile_hash != schedule.profile_sha256:
         return (
             f"profile {schedule.profile!r} changed since the schedule was confirmed, in its file "
             "or with a new version of Sussus (sussus profiles show): check it and confirm " + _AGAIN
-        )
-    if login_level == "config" and schedule.confirmed.login_list < LOGIN_LIST:
-        return (
-            "its SSH login has level config, which reads settings on Windows hosts too since the "
-            "schedule was confirmed (docs/ssh-windows-config.md): read what it runs and confirm "
-            + _AGAIN
         )
     if window_state != "open":
         return f"the engagement's time window is '{window_state}'"

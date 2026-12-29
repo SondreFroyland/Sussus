@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import json
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -29,18 +28,13 @@ from sussus.matching.windows_programs import (
     recognise,
 )
 from sussus.vulndb.db import VulnDb
-from sussus.vulndb.models import Affected, CveRecord, EolProduct, EolRelease
+from sussus.vulndb.models import CveRecord
 
-CASES = Path(__file__).parents[1] / "cases" / "windows_programs"
+from ..installed import fill, program_lines, read_case
 
-
-def _read(name: str) -> Any:
-    return json.loads((CASES / name).read_text(encoding="utf-8"))
-
-
-VERDICTS = _read("verdicts.json")
-RECORDS = _read("database.json")
-LINES = _read("lines.json")
+VERDICTS = read_case("verdicts.json")
+RECORDS = read_case("database.json")
+LINES = read_case("lines.json")
 TODAY = "2026-12-29"
 ANSWER = {
     "hit": "affected",
@@ -48,46 +42,6 @@ ANSWER = {
     "no": "not_affected",
     "undecided": "not_settled",
 }
-
-
-def program_lines(name: str) -> EolProduct:
-    return EolProduct(
-        name,
-        releases=tuple(
-            EolRelease(
-                line,
-                release_date=begun,
-                eol_from=end,
-                eoes_from=paid,
-                latest=latest,
-                lts=lts,
-                eoas_from=active[0] if active else "",
-            )
-            for line, begun, end, paid, latest, lts, *active in LINES[name]
-        ),
-    )
-
-
-def fill(db: VulnDb, records: dict[str, Any]) -> None:
-    with db.transaction():
-        for family in ("cvelist", "nvd"):
-            db.upsert_cves(
-                family,
-                [
-                    CveRecord(
-                        cve,
-                        published=one.get("published", "2026-06-01"),
-                        description=one.get("text", ""),
-                        tags=tuple(one.get("tags", ())),
-                        affected=tuple(
-                            Affected(**{"vendor": "", **row})
-                            for row in one["rows"]
-                            if (row["source"] == "nvd") == (family == "nvd")
-                        ),
-                    )
-                    for cve, one in records.items()
-                ],
-            )
 
 
 @pytest.fixture(scope="module")

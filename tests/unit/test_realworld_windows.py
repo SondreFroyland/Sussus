@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -18,12 +19,17 @@ from typing import Any
 import pytest
 import yaml
 
+from sussus.matching.program_findings import ProgramsData, program_match
+from sussus.matching.windows_programs import PROGRAMS
 from sussus.matching.windows_settings import settings_findings
 from sussus.net.ssh import COMMANDS
+from sussus.ssh.inventory import SshHostResult
 from sussus.ssh.windows import INVENTORY
+from sussus.ssh.windows_programs import PROGRAM_COMMANDS
 from sussus.ssh.windows_settings import settings_record
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.sources.msrc import parse_document
+from tests.installed import program_answers, program_list, programs_db
 from tests.unit.test_ssh_windows import recorded_settings
 from tests.unit.test_windows_settings import answers as settings_answers
 
@@ -52,6 +58,7 @@ def _module(name: str) -> ModuleType:
 
 check = _module("windows_compare")
 account = _module("windows_account")
+programs = _module("windows_programs")
 
 
 @pytest.fixture(scope="module")
@@ -67,8 +74,13 @@ def db(tmp_path_factory: pytest.TempPathFactory) -> Iterator[VulnDb]:
 
 
 def image(folder: Path, **changes: tuple[str, str]) -> Path:
-    """An image's folder: the recorded host, with text replaced per command."""
-    for name, answer in RECORDED["commands"].items():
+    """An image's folder: the recorded host, with text replaced per command, and a list of
+    programs with nothing in it."""
+    empty = {
+        name: {"stdout": answer.text, "exit": answer.exit_status}
+        for name, answer in program_answers(()).items()
+    }
+    for name, answer in {**RECORDED["commands"], **empty}.items():
         text = answer["stdout"]
         if (change := changes.get(name.replace("-", "_"))) is not None:
             assert change[0] in text
@@ -336,11 +348,169 @@ def test_main_compares_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     assert check.main() == 1
 
 
+# From the recordings of GitHub's Windows Server 2022 on 2026-12-29 (docs/data-sources.md,
+# "Names and versions seen in the list"): the nine programs, and three of the others.
+WIDE = [
+    ("7-Zip 26.06 (x64)", "26.06"), ("Git", "2.56.1.2"), ("Google Chrome", "159.0.8154.59"),
+    ("Microsoft Visual C++ 2022 X64 Minimum Runtime - 14.44.35211", "14.44.35211"),
+    ("MongoDB 7.0.50 2008R2Plus SSL (64 bit)", "7.0.50"), ("MongoDB Shell", "2.14.4"),
+    ("Mozilla Firefox (x64 en-US)", "162.0"), ("MySQL Server 8.4", "8.4.13"),
+    ("Node.js", "22.24.0"), ("PostgreSQL 14 ", "14.25-2"),
+    ("Python 3.11.9 Core Interpreter (64-bit)", "3.11.9150.0"),
+    ("Python 3.13.17 Core Interpreter (64-bit)", "3.13.17150.0"),
+]  # fmt: skip
+NARROW = [
+    ("Python 3.11.9 Core Interpreter (32-bit)", "3.11.9150.0"),
+    ("", "1.3.327.25"),  # Microsoft Edge Update: a version and no name
+]
+# What windows_programs.ps1 would say of that machine. The script has not run there yet: what
+# each program prints is written here by hand.
+MYSQL = r"C:\Program Files\MySQL\MySQL Server 8.4\bin\mysqld.exe"
+SAID = [
+    ("7-zip", "26.06"), ("chrome", "159.0.8154.59"), ("firefox", "162.0"),
+    ("git", "git version 2.56.1.windows.2"), ("mongodb", "db version v7.0.50"),
+    ("mysql", f"{MYSQL}  Ver 8.4.13 for Win64 on x86_64 (MySQL Community Server - GPL)"),
+    ("nodejs", "v22.24.0"), ("postgresql", "postgres (PostgreSQL) 14.25"),
+    ("python", "Python 3.11.9"), ("python", "Python 3.11.9"), ("python", "Python 3.13.17"),
+]  # fmt: skip
+
+
+def machine(said: list[tuple[str, str]] = SAID, wide: int = 12, narrow: int = 1) -> dict[str, Any]:
+    files = [{"program": key, "file": f"{key}.exe", "said": text} for key, text in said]
+    return {"names": {"64": wide, "32": narrow}, "programs": files}
+
+
+@pytest.fixture(scope="module")
+def programs_read(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
+    """The report of a scan of that machine. The check syncs NVD and not the CVE List."""
+    result = SshHostResult(check.ADDRESS, "ok", platform="windows")
+    result.programs = program_list(WIDE, NARROW)
+    now = datetime(2026, 12, 29, tzinfo=UTC)
+    path = tmp_path_factory.mktemp("programs") / "v.sqlite"
+    with programs_db(path, without=("cvelist",)) as db:
+        match = program_match(ProgramsData(db, now.date().isoformat()), result, now)
+    assert match is not None
+    return {
+        "ssh_hosts": [{**result.record(), "matching": {"programs": match.record}}],
+        "findings": [f.model_dump(mode="json") for f in match.findings],
+    }
+
+
+def changed(report: dict[str, Any], view: str, **values: Any) -> dict[str, Any]:
+    """The report with other values in one of the two lists."""
+    (host,) = report["ssh_hosts"]
+    lists = {**host["programs"], view: {**host["programs"][view], **values}}
+    return {**report, "ssh_hosts": [{**host, "programs": lists}]}
+
+
+def test_the_programs_as_the_machine_has_them(programs_read: dict[str, Any]) -> None:
+    passed, text = programs.compare(machine(), programs_read, "windows-2022")
+    assert passed, text
+    assert "- 64-bit list: 12 names, 10 compared" in text
+    assert "- 32-bit list: 1 names, 1 compared" in text
+    for line in ("`git`: 2.56.1.2", "`mysql`: 8.4.13", "`python`: 3.11.9, 3.13.17"):
+        assert f"- {line}\n" in text
+    assert "- Sussus: PostgreSQL 14.25 is out of support" in text
+    # A Python in the tool cache that no installer listed is shown, and is no fault.
+    passed, text = programs.compare(
+        machine([*SAID, ("python", "Python 3.10.11")]), programs_read, "x"
+    )
+    assert passed and "  - not in the list: 3.10.11" in text
+
+
+@pytest.mark.parametrize(
+    ("said", "version"),
+    [(text, version) for (_, text), version in zip(SAID, [
+        "26.06", "159.0.8154.59", "162.0", "2.56.1.windows.2", "7.0.50", "8.4.13", "22.24.0",
+        "14.25", "3.11.9", "3.11.9", "3.13.17"], strict=True)],
+)  # fmt: skip
+def test_the_version_in_what_a_program_says(said: str, version: str) -> None:
+    assert programs.own_versions(machine([("x", said)])) == ({"x": [version]}, [])
+
+
+def test_the_check_s_own_way_to_compare_two_versions() -> None:
+    same = programs.numbers
+    assert same("22.01") == same("22.1.0.0") and same("2.56.1.windows.2") == same("2.56.1.2")
+    assert same("3.12.10") != same("3.12.1") and same("3.12") != same("3.12.10")
+
+
+@pytest.mark.parametrize(
+    ("there", "says"),
+    [
+        (machine(wide=13), "64-bit list: Sussus counts 12 names, Windows 13"),
+        (machine(narrow=0), "32-bit list: Sussus counts 1 names, Windows 0"),
+        (machine([(k, t.replace("8.4.13", "8.4.14")) for k, t in SAID]),
+         "mysql: Sussus reads 8.4.13, its own files say 8.4.14"),
+        (machine([*SAID, ("git", "error: Access is denied")]),
+         "git.exe gave no version: 'error: Access is denied'"),
+        (machine([*SAID, ("vlc", "3.0.18")]),
+         "vlc 3.0.18 is on the machine, and Sussus has no version of it"),
+        (machine(SAID[:6]), "only 6 programs could be compared, 7 are needed"),
+    ],
+)  # fmt: skip
+def test_programs_that_do_not_agree_fail(
+    programs_read: dict[str, Any], there: dict[str, Any], says: str
+) -> None:
+    passed, text = programs.compare(there, programs_read, "x")
+    assert not passed and f"**fail**: {says}" in text
+
+
+def test_a_list_that_was_not_read_or_judged_fails(programs_read: dict[str, Any]) -> None:
+    cut = changed(programs_read, "32", reason="cut")
+    passed, text = programs.compare(machine(), cut, "x")
+    assert not passed and "**fail**: the 32-bit list was not read: cut" in text
+    (host,) = programs_read["ssh_hosts"]
+    for matching, reason in (
+        ({"programs": {"checked": False, "reason": "no_data"}}, "no_data"),
+        ({}, "no record"),
+    ):
+        report = {**programs_read, "ssh_hosts": [{**host, "matching": matching}]}
+        passed, text = programs.compare(machine(), report, "x")
+        assert not passed and f"**fail**: the programs were not judged: {reason}" in text
+    refused = {"ssh_hosts": [{"host": check.ADDRESS, "status": "auth_failed"}], "findings": []}
+    passed, text = programs.compare(machine(), refused, "x")
+    assert not passed and "login status auth_failed" in text
+    assert "the 64-bit list was not read: no record" in text
+
+
+def test_an_old_program_must_be_called_outdated(programs_read: dict[str, Any]) -> None:
+    found = {(f["plugin_id"], f["component"]) for f in programs_read["findings"]}
+    assert ("windows-program-outdated", "installed:python/3.11") in found
+    assert ("windows-program-eol", "installed:postgresql/14") in found
+    assert programs.compare(machine(), programs_read, "x", ["python"])[0]
+    for program in ("nodejs", "postgresql", "pyth"):
+        passed, text = programs.compare(machine(), programs_read, "x", [program])
+        assert not passed and f"{program} is there in an old version" in text
+
+
+def test_main_compares_programs(
+    tmp_path: Path, programs_read: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    said, report = tmp_path / "programs.json", tmp_path / "report.json"
+    said.write_text(json.dumps(machine()), encoding="utf-8")
+    report.write_text(json.dumps(programs_read), encoding="utf-8")
+    argv = ["x", str(said), str(report), "--summary", str(tmp_path / "summary.md")]
+    monkeypatch.setattr(sys, "argv", argv)
+    assert programs.main() == 0
+    monkeypatch.setattr(sys, "argv", [*argv, "--expect-outdated", "nodejs"])
+    assert programs.main() == 1
+    assert (tmp_path / "summary.md").read_text("utf-8").count("### ") == 2
+
+
+def test_the_machine_is_asked_for_programs_that_sussus_knows() -> None:
+    script = (ROOT / "lab/realworld/windows_programs.ps1").read_text("utf-8")
+    asked = re.findall(r"^    @\('([^']+)', ", script, re.MULTILINE)
+    assert set(asked) == {key for key, _ in SAID} and len(asked) == 9
+    assert set(asked) <= {program.key for program in PROGRAMS}
+    assert len(asked) > programs.MIN_COMPARED
+
+
 def test_the_images_get_the_command_table(tmp_path: Path) -> None:
     check.write_registry_commands(tmp_path / "registry.cmd")
     lines = (tmp_path / "registry.cmd").read_bytes().decode("ascii").split("\r\n")
     asked = [x.split(" > ")[0] for x in lines if x.startswith("C:\\Windows\\System32\\reg.exe")]
-    assert asked == [COMMANDS[i].text for i in INVENTORY] and len(asked) == 8
+    assert asked == [COMMANDS[i].text for i in (*INVENTORY, *PROGRAM_COMMANDS)]
+    assert len(asked) == 12
     assert not any("%" in x for x in asked)  # nothing for cmd to expand
 
 

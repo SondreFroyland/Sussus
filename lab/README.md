@@ -83,7 +83,7 @@ negative recording. Always start the lab with `-f docker-compose.yml` plus every
 | .182 / .183 (22) | Alpine 3.17.0 (apk) / Rocky Linux 9.0 (rpm, `sshd_config` 0600), key login, nothing upgraded; sudo without a rule for the scan account / sudo with the documented scan rule | SSH package parsers, end-of-life OS |
 | .186 (22) | AlmaLinux 8.10 (rpm, `sshd_config` 0600) with the `nodejs:20` module stream, key login, nothing upgraded but openssh-server, sudo and the module; sudo with the documented scan rule | RHEL-family matching (`docs/ssh-rpm.md`): module packages by stream |
 | .187 (22) | openSUSE Leap 15.6 (rpm, `sshd_config` 0640, `sudoers.d` 0750), libopenssl3 and libxml2-2 put back to older update builds, openssh-server and sudo current; key login, sudo with the documented scan rule | SUSE matching (`docs/ssh-suse.md`) |
-| .188 (22) | **SYNTHETIC, not Windows**: a small asyncssh server (`sshauth/winssh/winssh.py`) that names itself `OpenSSH_for_Windows_9.5` and answers the registry commands from a recorded Windows Server 2022, one month behind and with weak settings; key login | Windows over SSH (`docs/ssh-windows.md`): `windows-update-missing`, `windows-dotnet-missing`; at level config `windows-smb1-on`, `windows-nla-off`, `windows-lsa-protection-off`; no Linux command sent |
+| .188 (22) | **SYNTHETIC, not Windows**: a small asyncssh server (`sshauth/winssh/winssh.py`) that names itself `OpenSSH_for_Windows_9.5` and answers the registry commands from a recorded Windows Server 2022, one month behind, with weak settings and a made-up list of old programs; key login | Windows over SSH (`docs/ssh-windows.md`): `windows-update-missing`, `windows-dotnet-missing`; `windows-program-outdated` and `windows-program-eol` (`docs/ssh-windows-programs.md`); at level config `windows-smb1-on`, `windows-nla-off`, `windows-lsa-protection-off`; no Linux command sent |
 | .184 / .185 (22) | Debian 12, in scope but not in the lab engagement's `ssh.targets` / listed with a pinned host key it does not serve | SSH canaries: no authentication attempt may reach either |
 | .190 / .193 / .194 (389) | OpenLDAP 2.5 (Debian 12) with the package's default access list / anonymous bind refused (`olcDisallows: bind_anon`) but searches answered / `olcRequires: bind` | LDAP family (`compose.d/ldap.yml`, `ldap/`): `ldap-anonymous-access`; the people in `ldap/tree.ldif` are report canaries |
 | .198 (389) | Two databases: `dc=lab,dc=example` closed as on .191, then `dc=open,dc=example` readable by anyone (the root DSE lists the closed one first) | LDAP family: every naming context is searched |
@@ -178,12 +178,27 @@ from `tests/fixtures/ssh/windows/server2022.json` and `settings/server2022.json`
   the rest is recorded.
 - `updated`: the recordings as they are, with nothing missing and nothing weak.
 
+The list of installed programs is typed in for both states (`PROGRAMS` in `make_answers.py`), in the form
+that `reg.exe` prints it:
+
+| State | 64-bit list | 32-bit list | Findings |
+|---|---|---|---|
+| `behind` | 7-Zip 22.01, PostgreSQL 14.25 | WinSCP 6.1.1 | 7-Zip (with an exploited flaw) and WinSCP are outdated, PostgreSQL 14 is out of support |
+| `updated` | 7-Zip 26.06, PostgreSQL 17.12 | WinSCP 6.7.2 | none |
+
+Both states also have three entries that must leave no trace in the store, the logs or a report: a
+program whose name says something about a person, one with a script and control characters in its name,
+and VLC with a script for a version. `sussus-lab-made-up` stands in each of them, and the integration
+test looks for it in everything the scanner has written. What the test's database says of the programs
+are the records of `tests/cases/windows_programs/`.
+
 ```sh
 docker compose -f lab/docker-compose.yml $(printf -- '-f %s ' lab/compose.d/*.yml) \
     exec sshauth-windows sh -c 'echo updated > /etc/sussus-lab/state'
 ```
 
-After a change to a Windows command in the table, record the host again and run:
+After a change to a Windows command in the table, record the host again (the programs need no
+recording) and run:
 
 ```sh
 python -m uv run python lab/sshauth/winssh/make_answers.py

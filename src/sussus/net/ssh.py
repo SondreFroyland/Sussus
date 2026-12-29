@@ -116,6 +116,15 @@ def _setting(command_id: str, key: str, value: str) -> Command:
     return Command(command_id, "config", text, 64 * 1024, platform="windows")
 
 
+def _programs(command_id: str, value: str, view: str) -> Command:
+    """One named value of every entry in Windows' list of installed programs
+    (docs/ssh-windows-programs.md, section 3), never a whole entry: it can hold the name of
+    the user who installed the program, a serial number and folders."""
+    key = r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"
+    text = rf"C:\Windows\System32\reg.exe query {key} /s /v {value} /reg:{view}"
+    return Command(command_id, "inventory", text, 1024 * 1024, platform="windows")
+
+
 _NT = r'"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion"'
 _CBS = r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing"
 _SYSTEM = r"HKLM\SYSTEM\CurrentControlSet"
@@ -209,6 +218,11 @@ COMMANDS: Final[Mapping[str, Command]] = _table(
     _setting("win-nla-policy", _RDP_POLICY, "UserAuthentication"),
     _setting("win-lsa-protection", rf"{_SYSTEM}\Control\Lsa", "RunAsPPL"),
     _setting("win-lsa-policy", rf"{_POLICY}\Windows\System", "RunAsPPL"),
+    # Last in the login: Windows' own updates and settings are answered by then.
+    _programs("win-programs-64", "DisplayName", "64"),
+    _programs("win-versions-64", "DisplayVersion", "64"),
+    _programs("win-programs-32", "DisplayName", "32"),
+    _programs("win-versions-32", "DisplayVersion", "32"),
 )
 
 

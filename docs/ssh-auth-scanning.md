@@ -33,7 +33,7 @@ a fixed table of read-only commands.
 | Level | Name in the engagement | What Sussus does on the host | Rule changes |
 |---|---|---|---|
 | 0 | `off` (default) | nothing | none |
-| 1 | `inventory` | log in; read OS release, kernel and the installed package list | rule 3 and section 5 amended (section 3) |
+| 1 | `inventory` | log in; read OS release, kernel and the installed package list; on Windows the version, the updates and the list of installed programs | rule 3 and section 5 amended (section 3) |
 | 2 | `config` | level 1, plus read world-readable configuration and a narrow permission scan (section 6.3) | as level 1 |
 | 2+ | `sudo: true` (separate switch, like `intrusive`) | `sudo -n` for a short fixed list that needs root (section 6.4) | as level 1, plus its own justification; **proposed for a later phase** |
 
@@ -138,7 +138,8 @@ engagement id:
 ```
 SSH login: level INVENTORY as 'sussus-scan' (credential ops-key) on 10.20.0.10, 10.20.0.16/29, db1.acme.example
            commands: os-release, uname, dpkg-query | rpm -qa | apk (read-only; listed in the report)
-           a Windows host instead gets only: reg.exe query, eight times (build, revision, type, edition, update packages, .NET version, OpenSSH, pending restart)
+           a Windows host instead gets only: reg.exe query, twelve times (build, revision, type, edition, update packages, .NET version, OpenSSH, pending restart, and the names and versions in Windows' list of installed programs)
+           of that list Sussus keeps the programs it knows and the number of the others, not their names
 ```
 
 At level `config` one more line says that a Windows host gets ten more commands, one named setting each.

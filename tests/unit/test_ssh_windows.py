@@ -27,6 +27,7 @@ from sussus.ssh.windows import (
     parse_packages,
     parse_revision,
 )
+from sussus.ssh.windows_programs import PROGRAM_COMMANDS
 from tests.helpers import NOW, FakeSshConnection
 from tests.unit.test_ssh_stage import entry, host, stage_for
 
@@ -110,15 +111,16 @@ def test_every_recording_says_where_it_comes_from() -> None:
     for path in files:
         data = json.loads(path.read_text("utf-8"))
         assert re.search(r"20\d\d-\d\d-\d\d", data["source"]), path.name
-        assert list(data["commands"]) == WINDOWS_COMMANDS, path.name
+        # They are from before Sussus read the installed programs (test_ssh_windows_programs.py).
+        assert tuple(data["commands"]) == INVENTORY, path.name
 
 
 async def test_the_linux_checks_say_nothing_of_a_windows_host() -> None:
-    assert tuple(WINDOWS_COMMANDS) == INVENTORY
+    assert tuple(WINDOWS_COMMANDS) == (*INVENTORY, *PROGRAM_COMMANDS)
     stage, conn = windows_stage(recorded("server2025"), level="config")
     result = await stage.run(host())
     # Level config adds the settings (test_windows_settings.py) and nothing of the Linux checks.
-    assert conn.ran[: len(INVENTORY)] == WINDOWS_COMMANDS and result.inventory_complete
+    assert tuple(conn.ran[: len(INVENTORY)]) == INVENTORY and result.inventory_complete
     assert all(COMMANDS[c].platform == "windows" for c in conn.ran)
     assert config_findings(result, NOW) == []
     for plugin_id in CONFIG_PLUGIN_IDS:

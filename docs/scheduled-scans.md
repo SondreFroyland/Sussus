@@ -40,7 +40,7 @@ every: "daily 02:30"          # or "mon,thu 02:30", "weekly sun 03:00"
 hours: "01:00-06:00"          # a run may only be in progress inside these local hours
 expires: 2027-03-08           # never after the engagement window's end
 notify: { min_severity: medium, channels: [toast, file] }
-confirmed_by: { os_user: owner, operator: Owner, at: "2026-12-08T20:14:03+01:00", login_list: 1 }
+confirmed_by: { os_user: owner, operator: Owner, at: "2026-12-08T20:14:03+01:00", login_list: 2 }
 ```
 
 Commands:
@@ -57,12 +57,17 @@ Commands:
   the audit log and leaves a notice (section 5) when any check fails: the schedule
   expired; the engagement file's hash differs from the confirmed one (any edit, scope or
   not, needs a new `schedule add`); the profile changed, in its file or with a new version of
-  Sussus; it logs in at level `config` and was confirmed before that level read settings on
-  Windows hosts (2026-12-29; it holds for Linux hosts too, since the file does not say which hosts
-  are Windows); the window is not open or the
-  hours have not started; the last run is still in progress (the audit lock). Otherwise it
+  Sussus; it logs in, and the login has begun to read more since the schedule was confirmed; the
+  window is not open or the hours have not started; the last run is still in progress (the audit lock). Otherwise it
   runs the scan as `sussus scan` would, with the confirmation recorded as
   `schedule:<name>` plus `confirmed_by` and the time of the confirmation.
+
+  **When a login reads more** (2026-12-29), every schedule that logs in must be confirmed again, one for
+  Linux hosts too, because the engagement file does not say which hosts are Windows. Number 1 in `login_list` stands
+  for the settings that level `config` reads on Windows hosts, and number 2 for the list of installed programs
+  that every level reads there ([`ssh-windows-programs.md`](ssh-windows-programs.md)). The refusal says what is new, and
+  that `sussus schedule remove` and then `sussus schedule add` confirm it. A schedule without an SSH login goes on
+  as before.
 - `sussus schedule install <name>`: prints the Windows Task Scheduler command (section
   4) for the owner to run; with `--apply` it runs it. Sussus does not edit the system's
   scheduler on its own.
@@ -84,10 +89,18 @@ Commands:
   added. What counts is rule V in `report/diff.py`: the version was read before too, and no source has changed what
   it says of the CVE since the data of that run was fetched, with a day to spare. An old CVE that got its versions
   or its score this week is therefore told as news. The first run after `sussus db sync` has read a source again in full counts
-  as such an update.
+  as such an update. The same goes for a flaw that is added to a finding on an installed program for this reason.
+- **Installed programs on Windows** ([`ssh-windows-programs.md`](ssh-windows-programs.md)). A program has one
+  finding for all its flaws, and the finding gets a new id when one more of them is exploited, or when an update fixes one
+  that was. What was told is therefore remembered by host, program and version line: one more flaw is told, and a new id
+  alone is not. A program that was gone or repaired in between and comes back with the same flaw is news. The programs that
+  update themselves, the browsers among them, are in the notice only when a flaw is exploited, whatever
+  `min_severity` says. The first run that reads the list tells what it finds there as new.
 - **SSH logins that fail or do not read everything** are a problem in the notice ("no complete SSH
   login on N host(s)"), with the host and the reason. These are the hosts that the report names under
-  Coverage gaps, also one that did not answer or was not found. Two kinds are in the report only,
+  Coverage gaps, also one that did not answer or was not found. A Windows host whose list of installed
+  programs was not read to its end is one of them. What was told of its programs counts the night after, so a night
+  without the list, without CISA's catalogue or without the CVE List brings no old news. Two kinds are in the report only,
   because nothing went wrong that night and it would be the same every night: a host whose system or
   distribution Sussus cannot judge (no package database it knows, or no source of advisories), and a
   host that was read whole when the database had nothing to compare its packages or updates with. What
@@ -159,7 +172,10 @@ schedule** (same profile and ports, so coverage noise stays out), writes the HTM
 and decides whether to notify. The previous run is the last one that got as far as its notice:
 what a run found that died before that (the machine restarted, the disk was full) is still new
 to the next one, whose notice says how many runs did not finish. When no run before it got that
-far, there is nothing to compare with: nothing is told as new, and the notice says so.
+far, there is nothing to compare with: nothing is told as new, and the notice says so. What
+another schedule or a scan by hand found in between does not count as told: that notice may have
+had a higher `min_severity`, or there was none. What `sussus watch` told does count, and so does what
+any scan showed before the operator accepted the finding.
 
 - **notify** on: a new finding at or above `min_severity` (triaged findings excepted);
   a finding that came back after being closed; a new host or a new open port; a run that

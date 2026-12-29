@@ -17,7 +17,7 @@ from datetime import UTC, date, datetime
 
 from sussus.findings.models import Confidence, Severity
 from sussus.findings.verdict import Reason
-from sussus.report.diff import Change
+from sussus.report.diff import PROGRAM_DETAILS, Change
 from sussus.report.model import Lang
 
 _EN: dict[str, str] = {
@@ -30,6 +30,7 @@ _EN: dict[str, str] = {
     "not_available": "not available",
     "not_finished": "not finished",
     "none": "none",
+    "and": "and",
     "yes": "Yes",
     "no": "No",
     "never": "never",
@@ -97,6 +98,7 @@ _EN: dict[str, str] = {
     "verdict_reason_notable": ("Medium or unrated findings: {count}"),
     "verdict_reason_host_incomplete": ("The scan of the host stopped early"),
     "verdict_reason_check_gaps": ("Checks that reached the host but could not tell: {count}"),
+    "untold_windows-program-outdated": "installed programs",
     "verdict_reason_checks_incomplete": "The checks of the host did not run to the end",
     "verdict_reason_checks_off": (
         "The checks were turned off for this scan, so none of them tested the host's services"
@@ -232,6 +234,9 @@ _EN: dict[str, str] = {
     "gaps_windows_settings": (
         "Sussus logged in, but could not tell all of the host's settings (the row in the SSH "
         "section says which)"
+    ),
+    "gaps_windows_programs": (
+        "Sussus logged in, but could not judge all of the host's installed programs: {what}"
     ),
     "gaps_windows": (
         "Sussus logged in, but could not judge all of the host's updates (the row in the SSH "
@@ -396,6 +401,9 @@ _EN: dict[str, str] = {
         "GitHub"
     ),
     "fix_none_yet": "no update from the distribution yet: its security tracker says what helps",
+    "fix_not_released": (
+        "no release fixes it yet: limit who and what can reach the program, or remove it"
+    ),
     "fix_own": "see the advice under the finding in the scan's report",
     "doubt_other_part": "listed only together with another component",
     "doubt_edition": "listed for one edition only, and yours is not known",
@@ -403,8 +411,9 @@ _EN: dict[str, str] = {
     "doubt_patch_level": "whether the update is installed cannot be seen from the network",
     "doubt_version_unread": "the version was not read: check it by hand",
     "doubt_rebuild": "Red Hat has the fix, the host's distribution names none",
-    "doubt_self_updating": "the machine installs updates by itself: probably done by now",
+    "doubt_self_updating": "it installs updates by itself: probably done by now",
     "doubt_later_update": "newer than the login: Windows may have installed the update since",
+    "doubt_not_sure": "it is not certain that the installed version has it",
     "doubt_not_seen": "a newer scan saw something else there",
     "risk_since": (
         "Since the scan, more has become known about {n} program(s), and {exploited} of them "
@@ -455,6 +464,9 @@ _EN: dict[str, str] = {
     "label_windows_kev": "Known exploited vulnerability (Windows release)",
     "label_windows_eol": "Unsupported Windows release",
     "label_windows_updates": "Missing Windows updates (authenticated)",
+    "label_windows_program": "Outdated program (authenticated)",
+    "label_windows_program_no_update": "Exploited flaw without a fix (authenticated)",
+    "label_windows_program_eol": "Unsupported program (authenticated)",
     "label_windows_openssh": "Outdated OpenSSH for Windows",
     "label_windows_settings": "Windows settings (authenticated)",
     # hosts
@@ -562,9 +574,9 @@ _EN: dict[str, str] = {
     "ssh_windows_text": (
         "On a Windows host Sussus read the build, the update revision, the installation type, the "
         "edition, the names of the update packages, the .NET Framework version, whether Windows' "
-        "own SSH server is installed and the sign of a pending restart, all from the registry. "
-        "Other programs on the host were not checked."
+        "own SSH server is installed and the sign of a pending restart, all from the registry."
     ),
+    "ssh_windows_other_programs": "Other programs on the host were not checked.",
     "ssh_windows_compared": (
         "The table says which hosts were compared with the updates that Microsoft's Security "
         "Update Guide names as fixes. The guide names security updates only, and knows nothing of "
@@ -607,6 +619,123 @@ _EN: dict[str, str] = {
     "wset_reason_unclear": "the answer could not be told",
     "wset_reason_cut": "the answer was cut",
     "wset_reason_not_run": "the login ended before it",
+    # the installed programs of a Windows host (report/installed.py)
+    "wprog_heading": "Installed programs on Windows hosts",
+    "wprog_intro": (
+        "Windows keeps a list of installed programs. Sussus read it, compared the programs it "
+        "knows with the vulnerability data, and stored the names and versions of those only."
+    ),
+    "wprog_reading": (
+        "The versions are what the list says: Sussus did not open the programs, and did not test "
+        "the flaws. It does not see which version is running either: an updated browser runs the "
+        "old version until it is restarted. A flaw is unclear when the data does not say whether "
+        "the installed version has it."
+    ),
+    "wprog_no_cvelist": (
+        "The vulnerability database did not have the CVE List, where vendors record new flaws "
+        "first. Recent flaws are missing below."
+    ),
+    "wprog_no_kev": (
+        "CISA's catalogue of exploited flaws was not in the database, so it is not known which of "
+        "the flaws are used in attacks."
+    ),
+    "wprog_no_eol": (
+        "The end-of-life data was not in the database, so it is not known which versions are out "
+        "of support."
+    ),
+    "wprog_older_login": (
+        "The list was not read on these hosts, because an older version of Sussus logged in to them"
+        " before the scan was resumed: {hosts}. A new scan reads it."
+    ),
+    "wprog_col_says": "What the data says",
+    "wprog_col_to_do": "What to do",
+    "wprog_flaws": "known flaws: {n}{kev}",
+    "wprog_flaws_maybe": "possible flaws: {n}{kev}",
+    "wprog_newest": "this is the newest release",
+    "wprog_newest_line": "this is the newest release of its version line",
+    "wprog_newest_known": "this is the newest release that Sussus knows",
+    "wprog_newest_known_line": "this is the newest release of its version line that Sussus knows",
+    "wprog_later_same": "the later release {version} has them too",
+    "wprog_later_same_maybe": "the later release {version} may have them too",
+    "wprog_no_fix": "known flaws that no release fixes: {n}{kev}",
+    "wprog_no_fix_maybe": "possible flaws that no release fixes: {n}{kev}",
+    "wprog_no_fix_line": "known flaws without a fix in the version line: {n}{kev}",
+    "wprog_no_fix_line_maybe": "possible flaws without a fix in the version line: {n}{kev}",
+    "wprog_later": "of these, gone in {version}, a later version line: {n}",
+    "wprog_also_maybe": "other possible flaws: {n}",
+    "wprog_maybe_exploited": "possible, and used in attacks: {names}",
+    "wprog_ended": "out of support",
+    "wprog_paid": "out of support, but the vendor sells longer support",
+    "wprog_not_settled": "unclear flaws: {n}",
+    "wprog_not_settled_exploited": "unclear, and used in attacks: {names}",
+    "wprog_port": "port {port} shows version {version}, which is not in the list",
+    "wprog_port_same": "port {port} shows version {version} too",
+    "wprog_update": "Update to {version}.",
+    "wprog_later_than": "Look for a version later than {version} at the vendor.",
+    "wprog_left": "Known flaws that are still in it: {n}.",
+    "wprog_move_on": "Upgrade to a version that is supported, or remove the program.",
+    "wprog_ask_vendor": "Look for the vendor's advice. Until there is a fix, limit access.",
+    "wprog_move_line": (
+        "Move to {version}, which does not have the flaws that are used in attacks. Until then,"
+        " limit access."
+    ),
+    "wprog_ask_if": "Ask the vendor whether this version has the flaws that are used in attacks.",
+    "wprog_fine": (
+        "Compared as well, without a known flaw in the installed version: {n} (each version line "
+        "of a program is counted by itself)."
+    ),
+    "wprog_only_fine": (
+        "Compared, without a known flaw in the installed version: {n}. This says nothing of the "
+        "other programs on the host."
+    ),
+    "wprog_not_compared": "Not compared: {names}.",
+    "wprog_why_test_version": "a test version",
+    "wprog_why_not_read": "the version could not be read",
+    "wprog_why_other_generation": "another generation of the program than Sussus knows",
+    "wprog_why_too_high": "a version far above all that the data knows",
+    "wprog_why_too_many": "more versions of it than Sussus compares",
+    "wprog_resembling": (
+        "Probably installed, and not compared, because the list names them in a way that Sussus "
+        "does not know: {names}."
+    ),
+    "wprog_support_unknown": (
+        "Sussus has no data on whether the installed versions of these are still supported: "
+        "{names}."
+    ),
+    "wprog_entries": "The list has {n} entries (one program can have many).",
+    "wprog_entries_part": (
+        "The part of the list that was read has {n} entries (one program can have many)."
+    ),
+    "wprog_known_all": "Programs in it that Sussus knows: {n}, all compared.",
+    "wprog_known_some": "Programs in it that Sussus knows: {n}, of which it compared {compared}.",
+    "wprog_known_none": "Sussus knows none of the programs, so nothing was compared.",
+    "wprog_unseen": (
+        "Not seen: programs installed for one user only, programs from the Store, programs that "
+        "were unpacked and not installed, and libraries inside other programs."
+    ),
+    "wprog_not_run": "the list of installed programs was not read: the login ended before it",
+    "wprog_unread": "the {bits}-bit list of installed programs was not read: {reason}",
+    "wprog_not_matched": "the installed programs were compared with nothing: {reason}",
+    "wprog_open": (
+        "the data does not say whether {name} has these flaws, which are used in attacks: {names}"
+    ),
+    "wprog_reason_no_answer": "the host gave no answer that could be used",
+    "wprog_reason_count": "the answer does not have as many entries as it says itself",
+    "wprog_reason_no_database": "no vulnerability database was used for this scan",
+    "wprog_reason_matching_not_run": "the comparison did not run",
+    "wprog_reason_no_data": (
+        "the vulnerability database has no data from NVD. Run “sussus db sync”"
+    ),
+    "wprog_reason_old_data": (
+        "an older version of Sussus read the data from NVD or the CVE List. Run “sussus db sync”"
+    ),
+    "wprog_cell": "installed programs compared: {n}, outdated: {outdated}, out of support: {ended}",
+    "wprog_cell_none": "installed programs: none that Sussus knows, nothing compared",
+    "wprog_cell_open": "installed programs: not read or compared in full",
+    "wprog_folded": "Outdated programs on {host}: {n} more",
+    "wprog_count_note": (
+        "Of these findings, {n} are about installed programs on {m} Windows host(s)."
+    ),
     "win_no_database": "not checked: no vulnerability database",
     "win_not_matched": "not checked: the scan was not compared with the vulnerability data",
     "win_not_checked": "not checked: {reason}",
@@ -892,6 +1021,41 @@ _EN: dict[str, str] = {
     ),
     "reason_support_not_judged": "The new scan could not judge the host's end of support",
     "reason_updates_not_judged": "The new scan could not judge the host's updates",
+    "reason_programs_not_judged": "The new scan could not judge the program",
+    **{f"diff_program_{code}": text for code, text in PROGRAM_DETAILS.items()},
+    "reason_program_updated": (
+        "The program was updated: a later version is in the list of installed programs"
+    ),
+    "reason_updated_out_of_support": (
+        "The program was updated: a later version is in the list of installed programs. Its "
+        "version line is out of support, so the data may not name every flaw it has"
+    ),
+    "reason_no_update_now": (
+        "The version is the same as before and still has known or possible flaws. By the data no "
+        "released update of the version line fixes them now"
+    ),
+    "reason_exploited_unknown": (
+        "The old scan had this finding about the program too. One of the scans did not have "
+        "CISA's catalogue of exploited flaws"
+    ),
+    "reason_program_not_listed": (
+        "The program is no longer found in the list of installed programs: it was removed, or has "
+        "a name that Sussus does not know"
+    ),
+    "reason_line_not_listed": (
+        "This version line is no longer in the list of installed programs, or has a name that "
+        "Sussus does not know. The program is there in another one"
+    ),
+    "reason_line_supported": (
+        "The end-of-life data now says that this version line is still supported"
+    ),
+    "reason_more_exploited": (
+        "The old scan had this finding about the program too, and did not give these flaws as "
+        "exploited"
+    ),
+    "reason_fewer_exploited": (
+        "The old scan had this finding about the program too, and gave more flaws as exploited"
+    ),
     "reason_replaced": (
         "Replaced by another finding on the host that covers it; this does not mean it is fixed"
     ),
@@ -961,6 +1125,7 @@ _NB: dict[str, str] = {
     "not_available": "ikke tilgjengelig",
     "not_finished": "ikke avsluttet",
     "none": "ingen",
+    "and": "og",
     "yes": "Ja",
     "no": "Nei",
     "never": "aldri",
@@ -1027,6 +1192,7 @@ _NB: dict[str, str] = {
     "verdict_reason_notable": ("Middels eller uvurderte funn: {count}"),
     "verdict_reason_host_incomplete": ("Skanningen av verten stoppet før den var ferdig"),
     "verdict_reason_check_gaps": ("Sjekker som nådde verten, men ikke kunne avgjøre: {count}"),
+    "untold_windows-program-outdated": "installerte programmer",
     "verdict_reason_checks_incomplete": "Sjekkene av verten ble ikke kjørt ferdig",
     "verdict_reason_checks_off": (
         "Sjekkene var slått av for denne skanningen, så ingen av dem testet tjenestene på verten"
@@ -1164,6 +1330,10 @@ _NB: dict[str, str] = {
     "gaps_windows_settings": (
         "Sussus logget inn, men kunne ikke avgjøre alle innstillingene på verten (raden i "
         "SSH-delen sier hvilke)"
+    ),
+    "gaps_windows_programs": (
+        "Sussus logget inn, men kunne ikke vurdere alle de installerte programmene på maskinen: "
+        "{what}"
     ),
     "gaps_windows": (
         "Sussus logget inn, men kunne ikke vurdere alle oppdateringene på verten (raden i "
@@ -1329,6 +1499,9 @@ _NB: dict[str, str] = {
     ),
     "fix_none_yet": "ingen oppdatering fra distribusjonen ennå: sikkerhetssiden dens sier hva som "
     "hjelper",
+    "fix_not_released": (
+        "ingen utgave retter det ennå: begrens hvem og hva som når programmet, eller fjern det"
+    ),
     "fix_own": "se rådet under funnet i rapporten for skanningen",
     "doubt_other_part": "oppført bare sammen med en annen komponent",
     "doubt_edition": "oppført bare for én utgave, og hvilken du har, er ikke kjent",
@@ -1336,8 +1509,9 @@ _NB: dict[str, str] = {
     "doubt_patch_level": "om oppdateringen er installert, kan ikke ses fra nettverket",
     "doubt_version_unread": "versjonen ble ikke lest: sjekk den for hånd",
     "doubt_rebuild": "Red Hat har rettelsen, vertens distribusjon navngir ingen",
-    "doubt_self_updating": "maskinen installerer oppdateringer selv: trolig gjort nå",
+    "doubt_self_updating": "oppdateringer installeres automatisk: trolig gjort nå",
     "doubt_later_update": "nyere enn innloggingen: Windows kan ha installert oppdateringen siden",
+    "doubt_not_sure": "det er ikke sikkert at den installerte versjonen har den",
     "doubt_not_seen": "en nyere skanning så noe annet der",
     "risk_since": (
         "Etter skanningen er det blitt kjent mer om {n} program(mer), og {exploited} av dem "
@@ -1388,6 +1562,9 @@ _NB: dict[str, str] = {
     "label_windows_kev": "Aktivt utnyttet sårbarhet (Windows-utgave)",
     "label_windows_eol": "Windows-utgave uten støtte",
     "label_windows_updates": "Manglende Windows-oppdateringer (innlogget)",
+    "label_windows_program": "Utdatert program (innlogget)",
+    "label_windows_program_no_update": "Utnyttet sårbarhet uten rettelse (innlogget)",
+    "label_windows_program_eol": "Program uten støtte (innlogget)",
     "label_windows_openssh": "Utdatert OpenSSH for Windows",
     "label_windows_settings": "Windows-innstillinger (innlogget)",
     "hosts_none": "Det ble ikke funnet noen verter.",
@@ -1499,8 +1676,9 @@ _NB: dict[str, str] = {
         "På en Windows-maskin leste Sussus byggnummeret, oppdateringsrevisjonen, "
         "installasjonstypen, utgaven, navnene på oppdateringspakkene, .NET Framework-versjonen, "
         "om Windows' egen SSH-server er installert og tegnet på en ventende omstart, alt fra "
-        "registeret. Andre programmer på maskinen ble ikke kontrollert."
+        "registeret."
     ),
+    "ssh_windows_other_programs": "Andre programmer på maskinen ble ikke kontrollert.",
     "ssh_windows_compared": (
         "Tabellen viser hvilke maskiner som ble sammenlignet med oppdateringene Microsofts "
         "Security Update Guide oppgir som rettelser. Den oppgir bare sikkerhetsoppdateringer og "
@@ -1543,6 +1721,131 @@ _NB: dict[str, str] = {
     "wset_reason_unclear": "svaret lot seg ikke tolke",
     "wset_reason_cut": "svaret ble kuttet",
     "wset_reason_not_run": "innloggingen sluttet før den kom dit",
+    "wprog_heading": "Installerte programmer på Windows-maskiner",
+    "wprog_intro": (
+        "Windows har en liste over installerte programmer. Sussus leste den, sammenlignet "
+        "programmene det kjenner, med sårbarhetsdataene, og lagret bare navn og versjon på dem."
+    ),
+    "wprog_reading": (
+        "Versjonene er de som står i listen: Sussus åpnet ikke programmene og testet ikke "
+        "sårbarhetene. Det ser heller ikke hvilken versjon som kjører: en oppdatert nettleser "
+        "kjører den gamle versjonen til den startes på nytt. En sårbarhet er uavklart når "
+        "dataene ikke sier om den installerte versjonen har den."
+    ),
+    "wprog_no_cvelist": (
+        "Sårbarhetsdatabasen hadde ikke CVE List, der leverandørene fører opp nye sårbarheter "
+        "først. Nyere sårbarheter mangler nedenfor."
+    ),
+    "wprog_no_kev": (
+        "CISAs katalog over utnyttede sårbarheter var ikke i databasen, så det er ikke kjent "
+        "hvilke av sårbarhetene som brukes i angrep."
+    ),
+    "wprog_no_eol": (
+        "Dataene om slutt på støtte var ikke i databasen, så det er ikke kjent hvilke versjoner "
+        "som er uten støtte."
+    ),
+    "wprog_older_login": (
+        "Listen ble ikke lest på disse maskinene, fordi en eldre versjon av Sussus logget inn på"
+        " dem før skanningen ble gjenopptatt: {hosts}. En ny skanning leser den."
+    ),
+    "wprog_col_says": "Dette sier dataene",
+    "wprog_col_to_do": "Hva du bør gjøre",
+    "wprog_flaws": "kjente sårbarheter: {n}{kev}",
+    "wprog_flaws_maybe": "mulige sårbarheter: {n}{kev}",
+    "wprog_newest": "dette er den nyeste versjonen",
+    "wprog_newest_line": "dette er den nyeste versjonen i sin versjonslinje",
+    "wprog_newest_known": "dette er den nyeste versjonen Sussus kjenner",
+    "wprog_newest_known_line": (
+        "dette er den nyeste versjonen Sussus kjenner i denne versjonslinjen"
+    ),
+    "wprog_later_same": "den nyere versjonen {version} har dem også",
+    "wprog_later_same_maybe": "den nyere versjonen {version} kan også ha dem",
+    "wprog_no_fix": "kjente sårbarheter som ingen versjon retter: {n}{kev}",
+    "wprog_no_fix_maybe": "mulige sårbarheter som ingen versjon retter: {n}{kev}",
+    "wprog_no_fix_line": "kjente sårbarheter uten rettelse i versjonslinjen: {n}{kev}",
+    "wprog_no_fix_line_maybe": "mulige sårbarheter uten rettelse i versjonslinjen: {n}{kev}",
+    "wprog_later": "av disse er borte i {version}, en nyere versjonslinje: {n}",
+    "wprog_also_maybe": "andre mulige sårbarheter: {n}",
+    "wprog_maybe_exploited": "mulig, og brukes i angrep: {names}",
+    "wprog_ended": "uten støtte",
+    "wprog_paid": "uten støtte, men leverandøren selger forlenget støtte",
+    "wprog_not_settled": "uavklarte sårbarheter: {n}",
+    "wprog_not_settled_exploited": "uavklart, og brukes i angrep: {names}",
+    "wprog_port": "port {port} viser versjon {version}, som ikke står i listen",
+    "wprog_port_same": "port {port} viser også versjon {version}",
+    "wprog_update": "Oppdater til {version}.",
+    "wprog_later_than": "Se etter en nyere versjon enn {version} hos leverandøren.",
+    "wprog_left": "Kjente sårbarheter som fortsatt er i den: {n}.",
+    "wprog_move_on": "Gå over til en versjon som har støtte, eller fjern programmet.",
+    "wprog_ask_vendor": (
+        "Se etter råd fra leverandøren. Begrens tilgangen til det finnes en rettelse."
+    ),
+    "wprog_move_line": (
+        "Gå over til {version}, som ikke har sårbarhetene som brukes i angrep. Begrens tilgangen"
+        " til det er gjort."
+    ),
+    "wprog_ask_if": ("Spør leverandøren om denne versjonen har sårbarhetene som brukes i angrep."),
+    "wprog_fine": (
+        "Også sammenlignet, uten noen kjent sårbarhet i den installerte versjonen: {n} (hver "
+        "versjonslinje av et program telles for seg)."
+    ),
+    "wprog_only_fine": (
+        "Sammenlignet, uten noen kjent sårbarhet i den installerte versjonen: {n}. Det sier ikke "
+        "noe om de andre programmene på maskinen."
+    ),
+    "wprog_not_compared": "Ikke sammenlignet: {names}.",
+    "wprog_why_test_version": "en testversjon",
+    "wprog_why_not_read": "versjonen kunne ikke leses",
+    "wprog_why_other_generation": "en annen generasjon av programmet enn den Sussus kjenner",
+    "wprog_why_too_high": "en versjon langt over alt dataene kjenner til",
+    "wprog_why_too_many": "flere versjoner av det enn Sussus sammenligner",
+    "wprog_resembling": (
+        "Trolig installert, og ikke sammenlignet, fordi listen skriver navnet på en måte Sussus "
+        "ikke kjenner: {names}."
+    ),
+    "wprog_support_unknown": (
+        "Sussus har ingen data om hvorvidt de installerte versjonene av disse fortsatt har "
+        "støtte: {names}."
+    ),
+    "wprog_entries": "Listen har {n} oppføringer (ett program kan ha mange).",
+    "wprog_entries_part": (
+        "Den delen av listen som ble lest, har {n} oppføringer (ett program kan ha mange)."
+    ),
+    "wprog_known_all": "Programmer i den som Sussus kjenner: {n}, alle sammenlignet.",
+    "wprog_known_some": (
+        "Programmer i den som Sussus kjenner: {n}, hvorav {compared} ble sammenlignet."
+    ),
+    "wprog_known_none": "Sussus kjenner ingen av programmene, så ingenting ble sammenlignet.",
+    "wprog_unseen": (
+        "Ikke sett: programmer som bare er installert for én bruker, programmer fra Microsoft "
+        "Store, programmer som er pakket ut og ikke installert, og biblioteker inne i andre "
+        "programmer."
+    ),
+    "wprog_not_run": (
+        "listen over installerte programmer ble ikke lest: innloggingen sluttet før den kom dit"
+    ),
+    "wprog_unread": "{bits}-bitslisten over installerte programmer ble ikke lest: {reason}",
+    "wprog_not_matched": "de installerte programmene ble ikke sammenlignet med noe: {reason}",
+    "wprog_open": (
+        "dataene sier ikke om {name} har disse sårbarhetene, som brukes i angrep: {names}"
+    ),
+    "wprog_reason_no_answer": "maskinen ga ikke noe svar som kunne brukes",
+    "wprog_reason_count": "svaret har ikke så mange oppføringer som det selv oppgir",
+    "wprog_reason_no_database": "ingen sårbarhetsdatabase ble brukt i denne skanningen",
+    "wprog_reason_matching_not_run": "sammenligningen ble ikke kjørt",
+    "wprog_reason_no_data": ("sårbarhetsdatabasen har ingen data fra NVD. Kjør «sussus db sync»"),
+    "wprog_reason_old_data": (
+        "en eldre versjon av Sussus leste dataene fra NVD eller CVE List. Kjør «sussus db sync»"
+    ),
+    "wprog_cell": (
+        "installerte programmer sammenlignet: {n}, utdaterte: {outdated}, uten støtte: {ended}"
+    ),
+    "wprog_cell_none": "installerte programmer: ingen som Sussus kjenner, ingenting sammenlignet",
+    "wprog_cell_open": "installerte programmer: ikke lest eller sammenlignet i sin helhet",
+    "wprog_folded": "Utdaterte programmer på {host}: {n} til",
+    "wprog_count_note": (
+        "Av disse funnene gjelder {n} installerte programmer på {m} Windows-maskin(er)."
+    ),
     "win_no_database": "ikke kontrollert: ingen sårbarhetsdatabase",
     "win_not_matched": "ikke kontrollert: skanningen ble ikke sammenlignet med sårbarhetsdataene",
     "win_not_checked": "ikke kontrollert: {reason}",
@@ -1833,6 +2136,61 @@ _NB: dict[str, str] = {
     "reason_no_database": "Den nye skanningens sårbarhetsdatabase manglet dataene funnet bygger på",
     "reason_support_not_judged": "Den nye skanningen kunne ikke avgjøre om støtten er slutt",
     "reason_updates_not_judged": "Den nye skanningen kunne ikke vurdere vertens oppdateringer",
+    "reason_programs_not_judged": "Den nye skanningen kunne ikke vurdere programmet",
+    "diff_program_no_list": (
+        "innloggingen leste ikke listen over programmer, eller skanningen er fra før Sussus "
+        "gjorde det"
+    ),
+    "diff_program_not_read": "listen ble ikke lest til slutt",
+    "diff_program_not_compared": (
+        "programmet, eller noe som ligner, står fortsatt i listen og lot seg ikke sammenligne"
+    ),
+    "diff_program_too_high": "versjonen er nå langt over alt som dataene kjenner",
+    "diff_program_older_version": "nå står det en eldre versjon i listen enn før",
+    "diff_program_another_machine": "SSH-porten kan lede til en annen maskin",
+    "diff_program_no_database": (
+        "skanningen hadde ingen sårbarhetsdatabase, eller sluttet før den sammenlignet dem"
+    ),
+    "diff_program_no_data": "dataene fra NVD er ikke lastet ned",
+    "diff_program_old_data": "dataene ble lest av en eldre Sussus; kjør sussus db sync",
+    "diff_program_no_kev": "databasen manglet CISAs katalog over utnyttede sårbarheter",
+    "diff_program_no_eol": "dataene sier ikke om versjonslinjen er støttet",
+    "diff_program_undecided": "dataene sier ikke om versjonen som er der nå, har sårbarhetene",
+    "diff_program_not_judged": "skanningen sier ikke hva sammenligningen viste",
+    "reason_program_updated": (
+        "Programmet er oppdatert: en nyere versjon står i listen over installerte programmer"
+    ),
+    "reason_updated_out_of_support": (
+        "Programmet er oppdatert: en nyere versjon står i listen over installerte programmer. "
+        "Versjonslinjen er uten støtte, så dataene nevner kanskje ikke alle sårbarhetene den har"
+    ),
+    "reason_no_update_now": (
+        "Versjonen er den samme som før og har fortsatt kjente eller mulige sårbarheter. Ifølge "
+        "dataene er det nå ingen utgitt oppdatering av versjonslinjen som retter dem"
+    ),
+    "reason_exploited_unknown": (
+        "Den gamle skanningen hadde også dette funnet om programmet. En av skanningene hadde ikke "
+        "CISAs katalog over utnyttede sårbarheter"
+    ),
+    "reason_program_not_listed": (
+        "Programmet står ikke lenger i listen over installerte programmer: det er fjernet, eller "
+        "har et navn som Sussus ikke kjenner"
+    ),
+    "reason_line_not_listed": (
+        "Denne versjonslinjen står ikke lenger i listen over installerte programmer, eller har et "
+        "navn som Sussus ikke kjenner. Programmet står der i en annen"
+    ),
+    "reason_line_supported": (
+        "Dataene om slutt på støtte sier nå at denne versjonslinjen fortsatt er støttet"
+    ),
+    "reason_more_exploited": (
+        "Den gamle skanningen hadde også dette funnet om programmet, og oppga ikke disse "
+        "sårbarhetene som utnyttet"
+    ),
+    "reason_fewer_exploited": (
+        "Den gamle skanningen hadde også dette funnet om programmet, og oppga flere "
+        "sårbarheter som utnyttet"
+    ),
     "reason_replaced": (
         "Erstattet av et annet funn på verten som dekker det; det betyr ikke at det er rettet"
     ),
@@ -1932,6 +2290,13 @@ def _label(lang: Lang, prefix: str, value: str) -> str:
     return value if text is None else text
 
 
+def why_unread(lang: Lang, why: str) -> str:
+    """Why an answer of a Windows host was not read: a code of ``ssh/windows_settings.py`` or
+    ``ssh/windows_programs.py``, or of ``net/ssh.py`` when the command broke off."""
+    texts = (label(lang, prefix, why) for prefix in ("wset_reason", "wprog_reason", "ssh_status"))
+    return next((text for text in texts if text != why), why)
+
+
 def _ssh_gap_text(lang: Lang, code: str) -> str:
     """``SshGap.reason`` after a login: "<command>: <error>", or a code of its own."""
     command, stopped, error = code.partition(": ")
@@ -1961,7 +2326,9 @@ def verdict_reason_text(lang: Lang, reason: Reason, names: Mapping[str, str] | N
         return f"{text}: {'; '.join(label(lang, 'ssh_status', e) for e in reason.examples)}"
     if reason.key in ("ssh_incomplete", "ssh_not_matched"):
         return f"{text}: {'; '.join(_ssh_gap_text(lang, e) for e in reason.examples)}"
-    examples = [(names or {}).get(e, e) for e in reason.examples]
+    # The gap of the installed programs has the id of the check for outdated ones, which reads
+    # as if one had been found.
+    examples = [(names or {}).get(e, label(lang, "untold", e)) for e in reason.examples]
     return f"{text} ({'; '.join(examples)})" if examples else text
 
 

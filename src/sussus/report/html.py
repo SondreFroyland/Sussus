@@ -35,6 +35,10 @@ from sussus.matching.distro import (
 )
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
+from sussus.matching.program_findings import EOL_PLUGIN_ID as PROGRAM_EOL_PLUGIN_ID
+from sussus.matching.program_findings import NO_UPDATE_PLUGIN_ID as PROGRAM_NO_UPDATE_PLUGIN_ID
+from sussus.matching.program_findings import OUTDATED_PLUGIN_ID as PROGRAM_PLUGIN_ID
+from sussus.matching.program_findings import PLUGIN_IDS as PROGRAM_PLUGIN_IDS
 from sussus.matching.windows import EOL_PLUGIN_ID as WINDOWS_EOL_PLUGIN_ID
 from sussus.matching.windows import KEV_OTHER_PLUGIN_ID as WINDOWS_KEV_OTHER_PLUGIN_ID
 from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV_PLUGIN_ID
@@ -57,6 +61,7 @@ from sussus.report.i18n import (
     t,
     verdict_reason_text,
 )
+from sussus.report.installed import program_blocks, program_gap_texts, program_notes
 from sussus.report.model import Lang, ReportData, ReportFinding, kev_known, with_product
 from sussus.report.packages import keeps_article, package_summaries
 from sussus.report.programs import place, program_rows
@@ -113,6 +118,9 @@ _KIND_LABEL = {
     WINDOWS_EOL_PLUGIN_ID: "label_windows_eol",
     UPDATE_PLUGIN_ID: "label_windows_updates",
     DOTNET_PLUGIN_ID: "label_windows_updates",
+    PROGRAM_PLUGIN_ID: "label_windows_program",
+    PROGRAM_NO_UPDATE_PLUGIN_ID: "label_windows_program_no_update",
+    PROGRAM_EOL_PLUGIN_ID: "label_windows_program_eol",
     OPENSSH_PLUGIN_ID: "label_windows_openssh",
     **dict.fromkeys(SETTINGS_PLUGIN_IDS, "label_windows_settings"),
 }
@@ -196,6 +204,7 @@ def render_html(report: ReportData) -> str:
         "findings": [_finding(report, f) for f in report.findings],
         **_package_views(report),
         **_program_views(report),
+        **_installed_views(report),
         "suppressed": [_finding(report, f) for f in report.suppressed],
         "suppressed_count": len(report.suppressed),
         "suppressed_intro": t(lang, "suppressed_intro"),
@@ -211,6 +220,8 @@ def render_html(report: ReportData) -> str:
         "ssh_config_text": any(r["config"] and not r["windows"] for r in ssh_rows),
         "ssh_sudo_text": any(r["sudo"] and not r["windows"] for r in ssh_rows),
         "ssh_windows": any(r["windows_read"] for r in ssh_rows),
+        # A scan from before Sussus read the list of installed programs says so.
+        "ssh_windows_list": any("programs" in r for r in report.ssh_hosts),
         "ssh_windows_settings": any(map(settings_read, report.ssh_hosts)),
         "ssh_windows_compared": any(r["windows_compared"] for r in ssh_rows),
         "ssh_windows_eol": any(r["windows_read"] and r["judged"] for r in ssh_rows),
@@ -491,6 +502,7 @@ def _gaps(report: ReportData) -> dict[str, Any]:
         {"address": a, "reason": t(lang, "gaps_windows_settings")}
         for a in unread_settings_hosts(report)
     ]
+    ssh += [{"address": a, "reason": why} for a, why in program_gap_texts(report).items()]
     off = report.info.get("checks_enabled") is False
     checks = [
         {"address": g.hosts[0], "reason": stage_status_text(lang, g.reason)}
@@ -756,6 +768,8 @@ def _verdicts(report: ReportData) -> list[dict[str, Any]]:
 
 def _folded_label(lang: Lang, items: list[ReportFinding]) -> str:
     f = items[0].finding
+    if f.plugin_id == PROGRAM_PLUGIN_ID:
+        return t(lang, "wprog_folded", n=len(items), host=f.host)
     if f.matched is None:
         return t(lang, "pkg_folded", n=len(items), host=f.host)
     name = f"{f.matched.name} {f.matched.version}"
@@ -811,6 +825,28 @@ def _program_views(report: ReportData) -> dict[str, Any]:
     }
 
 
+def _installed_views(report: ReportData) -> dict[str, Any]:
+    """The installed programs of each Windows host, and the line under the summary tiles."""
+    lang, blocks = report.lang, program_blocks(report)
+    for block in blocks:
+        for row in block["rows"]:
+            severity = row["severity"]
+            row["severity"] = "" if severity is None else severity_label(lang, severity)
+            row["css"] = "" if severity is None else _SEVERITY_CSS[severity]
+        sums = {key: format_count(lang, block[key]) for key in ("outdated", "ended")}
+        key = "_open" if block["problems"] else "" if block["compared"] else "_none"
+        block["cell"] = t(lang, f"wprog_cell{key}", n=format_count(lang, block["compared"]), **sums)
+    hosts = [f.finding.host for f in report.findings if f.finding.plugin_id in PROGRAM_PLUGIN_IDS]
+    return {
+        "installed": blocks,
+        "installed_by_host": {block["host"]: block for block in blocks},
+        "installed_notes": program_notes(report),
+        "installed_count_note": t(lang, "wprog_count_note", n=len(hosts), m=len(set(hosts)))
+        if hosts
+        else "",
+    }
+
+
 def _package_views(report: ReportData) -> dict[str, Any]:
     """The per-host package summaries and the findings section's open and folded
     articles (docs/report-package-summary.md)."""
@@ -822,7 +858,9 @@ def _package_views(report: ReportData) -> dict[str, Any]:
     folded: dict[tuple[Any, ...], list[ReportFinding]] = {}
     for item in report.findings:
         where: tuple[Any, ...] | None = place(item.finding)
-        if where is None and item.finding.host in folding:
+        if item.finding.plugin_id == PROGRAM_PLUGIN_ID:
+            where = (item.finding.host, PROGRAM_PLUGIN_ID)
+        elif where is None and item.finding.host in folding:
             where = (item.finding.host,)
         if where is None or keeps_article(item, top_ids):
             open_items.append(_finding(report, item))
@@ -1161,6 +1199,8 @@ def _host_finding(lang: Lang, item: ReportFinding) -> dict[str, str]:
 def _detail(lang: Lang, entry: DiffEntry) -> str:
     if entry.reason == "updates_not_judged":
         return label(lang, "win_reason", entry.detail)
+    if entry.reason == "programs_not_judged":
+        return label(lang, "diff_program", entry.detail)
     if entry.detail.startswith(NOT_DECIDED):
         return t(lang, "not_decided", names=entry.detail.removeprefix(NOT_DECIDED))
     return entry.detail

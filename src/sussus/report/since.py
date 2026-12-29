@@ -53,7 +53,8 @@ class SinceScan:
 def counted(scanned: Iterable[Finding], later: Iterable[Finding]) -> list[Finding]:
     """The scan's findings with what is known now. A package has one finding, which can be a
     confirmed one of the scan and a possible one afterwards: then both count. The updates a
-    Windows host lacks are one finding too, which can have got another id since."""
+    Windows host lacks are one finding too, as are the flaws of an installed program, and it can
+    have got another id since."""
     now = {thing(f): f for f in later}
     kept = [
         f
@@ -67,8 +68,8 @@ def counted(scanned: Iterable[Finding], later: Iterable[Finding]) -> list[Findin
 def as_counted(one: Found) -> Finding | None:
     """How a finding made after the scan counts; None: it does not.
 
-    A machine that installs its updates itself has probably done so by now: its finding
-    counts only when it is exploited, and then as possible. A Windows host says nothing of
+    A machine or a program that installs its updates itself has probably done so by now: its
+    finding counts only when it is exploited, and then as possible. A Windows host says nothing of
     that, so an update that came out after the login always counts as possible. All the
     updates a host lacks are one finding, though: when it is serious or exploited without
     those, it counts as what it is then. What a newer scan did not see is never more than

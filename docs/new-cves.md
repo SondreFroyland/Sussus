@@ -86,6 +86,9 @@ What a thing is, for each kind of data the store holds:
 | Packages read over SSH, no update yet | a CVE in KEV that the distribution lists as open for an installed package; again when the update is out |
 | The updates of a Windows host, read over SSH ([`ssh-windows.md`](ssh-windows.md)) | a flaw that an update fixes and the host lacked; again when it enters KEV. An update that came out after the login is *listed* only: Windows may have installed it by itself since, and Sussus cannot see that |
 | An OpenSSH server for Windows without its updates | a flaw of that server |
+| A program in Windows' list of installed programs, read over SSH ([`ssh-windows-programs.md`](ssh-windows-programs.md)) | a flaw that the installed version has, and again when it enters KEV. A program that updates itself is *listed* only, unless the flaw is exploited. So is a flaw that is only possible. When the program also has flaws that are sure, those that are only possible are counted in the finding, and `watch` names the exploited ones |
+| The newest release of an installed program | only a flaw in KEV: nothing can be installed yet. When a release fixes it the line says so, without a new notice |
+| The version line of an installed program | the day its security updates end |
 | A Windows version | a KEV entry for that release that no login to the host has answered, one line for all the Windows machines. *Listed* only: Sussus cannot see whether this month's update is installed. A Windows 11 24H2 machine would have had 7 in six months, most of them on the day the update came out. For a release that no longer gets updates it is *exploited*, but only what entered KEV after the updates ended |
 | An operating system or program with an end-of-life date | the date has passed |
 
@@ -100,7 +103,7 @@ back what is found in that package later. The three findings on what a Windows h
 `windows-dotnet-missing`, `windows-openssh-outdated`) are different: a decision on one, also a false positive, holds
 until another of its flaws is exploited, or a scan reads another build or version. That makes a new finding. It tells
 the exploited flaw and what the decision had held back, and must be decided again
-([`ssh-windows.md`](ssh-windows.md), question 3).
+([`ssh-windows.md`](ssh-windows.md), question 3). The findings on the flaws of an installed program work the same way.
 
 ## 4. How false news is kept out
 
@@ -120,6 +123,17 @@ A tool that calls every day must be right, or it is switched off.
   longer has the program, because it comes from nginx.org now for example.
 - **Machines that update themselves.** The package list is from the day of the scan. If it has `unattended-upgrades`,
   `dnf-automatic` or `yum-cron`, a new update is listed with "probably done by now", unless it is exploited.
+- **Installed programs that update themselves.** Chrome, Firefox, Thunderbird, Acrobat, TeamViewer, AnyDesk and Plex
+  install updates within days (`updates_itself` in `matching/windows_programs.py`). A new flaw in one is listed with "it
+  installs updates by itself", and counts in the host's mark only when it is exploited, as `possible`.
+- **An installed program that may not have the flaw.** The sources can disagree about the version, or name the
+  flaw for another system. Jenkins updates itself through its own web page and leaves the old version in the list, and an
+  open port can show another version than the list does. Such a flaw is listed with "it is not certain that the installed
+  version has it", unless it is exploited. When only the release that fixes a flaw is unknown, the flaw itself is sure, and
+  is told by its rating.
+- **An installed program has one finding for all its flaws**, and its id names the exploited ones. What was told is
+  remembered by host, program and version line, so a new id tells nothing twice. Another version line, Tomcat 10.1 after
+  9.0 for example, is another thing.
 - **A Windows host that was logged in to.** The build and the list of updates from the day of the login decide
   (`matching/windows_missing.py`), as they do in a scan. Nothing in them tells whether the host installs updates by
   itself, so an update that came out on the day of the login or later is listed with "Windows may have installed the
@@ -144,9 +158,10 @@ A tool that calls every day must be right, or it is switched off.
   KEV. It is not sorted by when the CVE was published: the 20 CVEs that got their first version ranges in one day were
   all older than the last run, half of them by more than 19 days. One exception (2026-12-29): when a newer Sussus has
   read the records of a source again in full, "yesterday's data" lacks what it reads now. Once, on the comparison
-  after that, a version match gets the same heading when no source has changed what it says of the CVE since the last
-  comparison. The database keeps that day since then. A program with both kinds has a line of each. Until `db sync` has
-  read such a source again, the output says "TO BE READ AGAIN", and the versions are compared the old way.
+  after that, a version match, or a flaw in an installed program, gets the same heading when no source has changed what it
+  says of the CVE since the last comparison. The database keeps that day since then. A program with both kinds has a
+  line of each. Until `db sync` has read such a source again, the output says "TO BE READ AGAIN", and the versions are
+  compared the old way.
 - **A program that was updated or removed.** Every scan of the last 90 days counts, not only the newest, because a
   quick scan of a few ports says nothing about the rest. An older scan's match is dropped as soon as a newer scan
   closes it, with the rules of `diff` (`report/diff.py`): the port is closed, another version was read, the package
@@ -205,7 +220,8 @@ added first, and the weekly real-world check now looks for the next such move
 
 **A scheduled scan** ([`scheduled-scans.md`](scheduled-scans.md)) uses the same rule for news: a known finding whose CVE
 enters KEV is told, a package that gets a second, exploited CVE is told, and what `watch` has told is not told again,
-except at a name of the host where it was not then.
+except at a name of the host where it was not then. An installed program that updates itself is in its notice only when a
+flaw is exploited.
 The schedule's own `min_severity` still holds for the rest. What a run holds back, because its login told less than an
 earlier one, is in no notice of the schedule until a login can judge it ([`scheduled-scans.md`](scheduled-scans.md),
 section 3). `watch` does not bring back a guess that a login had answered either. It does tell what follows from the
@@ -376,6 +392,8 @@ see:
 - whether an update that came out after the login is installed. A desktop notice never comes of one, also when it is
   against an exploited flaw. The next scan with a login tells it, with the rating it has;
 - whether the host has restarted, moved to another release or got another edition since;
+- whether an installed program has been updated or removed since. Of the programs that Sussus did not know at the login
+  it kept only the number, so a program that a later version of Sussus knows takes a new scan;
 - whether the host gets Extended Security Updates, when support ended after the login: the end of support is told, and
   the line does not say which hosts have them.
 

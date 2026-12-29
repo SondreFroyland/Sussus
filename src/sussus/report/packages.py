@@ -21,6 +21,7 @@ from sussus.matching.distro import (
     UPSTREAM_PLUGIN_ID,
     finding_package,
 )
+from sussus.matching.program_findings import OUTDATED_PLUGIN_ID
 from sussus.report.model import ReportData, ReportFinding
 
 EPSS_OPEN = 0.1  # a package finding with at least this EPSS keeps its article open
@@ -121,9 +122,10 @@ def package_summaries(report: ReportData) -> list[PackageSummary]:
 
 def keeps_article(item: ReportFinding, top_ids: set[str]) -> bool:
     """Whether a finding keeps its open article in the HTML findings section:
-    everything but a package finding or a version match that is not in KEV, has an
-    EPSS below EPSS_OPEN and is not in the report's top list."""
+    everything but a package finding, an outdated program on a Windows host or a version
+    match that is not in KEV, has an EPSS below EPSS_OPEN and is not in the report's top
+    list."""
     f = item.finding
-    if f.plugin_id != PACKAGE_PLUGIN_ID and f.matched is None:
+    if f.plugin_id not in (PACKAGE_PLUGIN_ID, OUTDATED_PLUGIN_ID) and f.matched is None:
         return True
     return f.kev or (f.epss or 0) >= EPSS_OPEN or f.id in top_ids

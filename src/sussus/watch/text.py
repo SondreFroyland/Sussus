@@ -13,6 +13,8 @@ from sussus.discovery.nmap_xml import sanitize_text
 from sussus.findings.models import Finding
 from sussus.matching.distro import NO_UPDATE_PLUGIN_ID, finding_package
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
+from sussus.matching.program_findings import NO_UPDATE_PLUGIN_ID as PROGRAM_NO_UPDATE_PLUGIN_ID
+from sussus.matching.program_findings import program_of
 from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV_PLUGIN_ID
 from sussus.matching.windows_missing import DOTNET_PLUGIN_ID, UPDATE_PLUGIN_ID
 from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
@@ -40,6 +42,8 @@ _WINDOWS_NAMES = {
 _KB = re.compile(r"\bKB[0-9]{6,8}\b")
 # "OpenSSH server for Windows without updates (version 8.1)"
 _OPENSSH_VERSION = re.compile(r"\(version ([0-9.]+)\)$")
+# "PuTTY 0.78: 5 known flaws (update to 0.84)": matching/program_findings.py
+_PROGRAM_FIX = re.compile(r"\((update to|look for a version later than) ([^()]+)\)$")
 
 type Lang = Literal["nb", "en"]
 
@@ -164,6 +168,8 @@ def _name(f: Finding) -> str:
         return package
     if f.plugin_id in _WINDOWS_NAMES:
         return _WINDOWS_NAMES[f.plugin_id]
+    if program_of(f) is not None:  # "PuTTY 0.78: 5 known flaws", "MySQL 5.7 is out of support"
+        return f.title.partition(": ")[0].partition(" is out of support")[0]
     # "Grafana 9 is end-of-life since ...", "Grafana runs here": the subject says enough.
     return f.title.partition(" is ")[0].partition(" runs ")[0]
 
@@ -197,6 +203,10 @@ def _fix(f: Finding) -> tuple[str, str]:
         return "windows_restart" if waits else "windows_current", ""
     if f.plugin_id == OPENSSH_PLUGIN_ID:
         return "openssh_windows", ""
+    if program_of(f) is not None and (fix := _PROGRAM_FIX.search(f.title)) is not None:
+        return "at_least" if fix[1] == "update to" else "later_than", fix[2]
+    if f.plugin_id == PROGRAM_NO_UPDATE_PLUGIN_ID:
+        return "not_released", ""
     if f.plugin_id in END_OF_LIFE:
         return "supported", ""
     if f.plugin_id == NO_UPDATE_PLUGIN_ID:

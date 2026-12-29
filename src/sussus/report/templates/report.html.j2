@@ -117,6 +117,7 @@ article.finding {
 .finding-head { break-inside: avoid; break-after: avoid; }
 .pkgsum { border-left: 3px solid var(--muted); padding: .1rem 0 .1rem .8rem; margin: .8rem 0; }
 .pkgsum p { margin: .25rem 0; }
+table.installed .flag { margin-left: 0; }
 details.folded { margin: 1rem 0; }
 details.folded > summary { cursor: pointer; font-weight: 600; padding: .4rem 0; }
 .finding .kind { margin: 0 0 .2rem; font-size: .82em; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
@@ -165,6 +166,12 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
   .meta .wide { grid-column: 2; }
   .meta dt.row { grid-column: 1; }
   dl.facts { grid-template-columns: 1fr; }
+  /* The hosts' table is wider than a phone: it scrolls by itself, not the whole page. */
+  #ssh > table { display: block; overflow-x: auto; }
+  /* Four columns are too narrow here: each program's cells go below one another. */
+  table.installed thead { display: none; }
+  table.installed tr { display: block; padding: .4rem 0; border-bottom: 1px solid var(--line); }
+  table.installed td { display: block; padding: .1rem 0; border: 0; }
 }
 </style>
 </head>
@@ -227,6 +234,7 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
   {% endif %}
   </div>
   {% if program_count_note %}<p class="small muted">{{ program_count_note }} <a href="#programs">{{ t('prog_heading') }}</a></p>{% endif %}
+  {% if installed_count_note %}<p class="small muted">{{ installed_count_note }} <a href="#installed">{{ t('wprog_heading') }}</a></p>{% endif %}
   {% if package_count_note %}<p class="small muted">{{ package_count_note }} <a href="#packages">{{ t('pkg_heading') }}</a></p>{% endif %}
 
   <h3>{{ t('risk_heading') }}</h3>
@@ -614,7 +622,7 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
         <td>{{ s.os }}</td>
         <td class="mono small">{{ s.kernel }}{% if s.kernel_package %}<br><span class="muted">{{ s.kernel_package }}</span>{% endif %}</td>
         <td class="num">{% if s.logged_in %}{% if not s.windows %}{{ s.packages }}{% endif %}{% if not s.complete %} <span class="flag">{{ t('ssh_incomplete') }}</span>{% endif %}{% endif %}</td>
-        <td class="small">{% if s.windows %}{% for line in s.windows_updates %}<span class="{{ 'flag' if line.flag else 'muted' }}">{{ line.text }}</span>{% if not loop.last %}<br>{% endif %}{% endfor %}{% elif s.advisory_data %}{{ s.missing }} {{ t('ssh_missing') }}<br><span class="muted">{{ s.no_fix }} {{ t('ssh_no_fix') }} ({{ s.release }})</span>{% if s.upstream is not none %}<br><span class="muted">{{ s.upstream }} {{ t('ssh_upstream') }}</span>{% endif %}{% elif s.logged_in %}<span class="flag">{{ s.unmatched }}</span>{% endif %}</td>
+        <td class="small">{% if s.windows %}{% for line in s.windows_updates %}<span class="{{ 'flag' if line.flag else 'muted' }}">{{ line.text }}</span>{% if not loop.last %}<br>{% endif %}{% endfor %}{% if s.host in installed_by_host %}<br><a class="{{ 'flag' if installed_by_host[s.host].problems else '' }}" href="#installed-{{ s.host }}">{{ installed_by_host[s.host].cell }}</a>{% endif %}{% elif s.advisory_data %}{{ s.missing }} {{ t('ssh_missing') }}<br><span class="muted">{{ s.no_fix }} {{ t('ssh_no_fix') }} ({{ s.release }})</span>{% if s.upstream is not none %}<br><span class="muted">{{ s.upstream }} {{ t('ssh_upstream') }}</span>{% endif %}{% elif s.logged_in %}<span class="flag">{{ s.unmatched }}</span>{% endif %}</td>
         {% if ssh_config %}<td class="small">{% if s.settings %}{% for line in s.settings %}<span class="{{ 'flag' if line.flag else 'muted' }}">{{ line.text }}</span>{% if not loop.last %}<br>{% endif %}{% endfor %}{% elif s.config %}{% if s.sshd_checked %}{{ t('ssh_sshd_checked') }}{% else %}<span class="flag">sshd_config: {{ t('ssh_not_checked') }}</span> <span class="muted">({{ s.sshd_reason }})</span>{% endif %}<br>{% if s.ww_checked %}{% if s.ww_at_least %}&ge; {% endif %}{{ s.ww_count }} {{ t('ssh_ww_paths') }}{% if s.ww_partial %} <span class="flag">{{ t('ssh_partial') }}</span>{% endif %}{% else %}<span class="flag">find: {{ t('ssh_not_checked') }}</span> <span class="muted">({{ s.ww_reason }})</span>{% endif %}{% if s.sudo %}<br>{% if s.sudo_checked %}{{ t('ssh_sudo_used') }}{% else %}<span class="flag">sudo: {{ t('ssh_not_checked') }}</span> <span class="muted">({{ s.sudo_reason }})</span>{% endif %}{% endif %}{% endif %}</td>{% endif %}
         <td class="mono small">{{ s.commands }}</td>
       </tr>
@@ -623,11 +631,39 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
     </tbody>
   </table>
   {% if ssh_matching %}<p class="muted small">{{ t('ssh_matching') }}</p>{% endif %}
-  {% if ssh_windows %}<p class="muted small">{{ t('ssh_windows_text') }} {{ t('ssh_windows_compared' if ssh_windows_compared else 'ssh_windows_not_compared') }}{% if ssh_windows_eol %} {{ t('ssh_windows_eol') }}{% endif %}</p>{% endif %}
+  {% if ssh_windows %}<p class="muted small">{{ t('ssh_windows_text') }}{% if not ssh_windows_list %} {{ t('ssh_windows_other_programs') }}{% endif %} {{ t('ssh_windows_compared' if ssh_windows_compared else 'ssh_windows_not_compared') }}{% if ssh_windows_eol %} {{ t('ssh_windows_eol') }}{% endif %}</p>{% endif %}
   {% if ssh_windows_settings %}<p class="muted small">{{ t('ssh_windows_settings_text') }}</p>{% endif %}
   {% if ssh_config_text %}<p class="muted small">{{ t('ssh_config_text') }}</p>{% endif %}
   {% if ssh_sudo_text %}<p class="muted small">{{ t('ssh_sudo_text') }}</p>{% endif %}
   <p class="muted small">{{ t('ssh_traces') }}</p>
+  {% if installed %}
+  <h3 id="installed">{{ t('wprog_heading') }}</h3>
+  <p>{{ t('wprog_intro') }} {{ t('wprog_reading') }}</p>
+  {% for note in installed_notes %}
+  <p class="note">{{ note }}</p>
+  {% endfor %}
+  {% for b in installed %}
+  <div class="host" id="installed-{{ b.host }}">
+    <h4 class="mono">{{ b.host }}</h4>
+    {% for problem in b.problems %}
+    <p><span class="flag">{{ problem }}</span></p>
+    {% endfor %}
+    {% if b.rows %}
+    <table class="installed">
+      <thead><tr><th>{{ t('col_severity') }}</th><th>{{ t('prog_col_program') }}</th><th>{{ t('wprog_col_says') }}</th><th>{{ t('wprog_col_to_do') }}</th></tr></thead>
+      <tbody>
+      {% for r in b.rows %}
+        <tr><td>{% if r.severity %}<span class="badge {{ r.css }}">{{ r.severity }}</span>{% if r.kev %} <span class="badge sev-critical">KEV</span>{% endif %}{% endif %}</td><td>{{ r.name }}</td><td class="small">{% for line in r.lines %}{% if line.anchor %}<a class="{{ 'flag' if line.flag else '' }}" href="#{{ line.anchor }}">{{ line.text }}</a>{% else %}<span class="{{ 'flag' if line.flag else '' }}">{{ line.text }}</span>{% endif %}{% if line.suppressed %} <span class="muted">({{ t('triage_suppressed_badge') }})</span>{% endif %}{% if not loop.last %}<br>{% endif %}{% endfor %}</td><td class="small">{{ r.to_do }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+    {% for note in b.notes %}
+    <p class="small">{{ note }}</p>
+    {% endfor %}
+  </div>
+  {% endfor %}
+  {% endif %}
 </section>
 {% endif %}
 

@@ -7,6 +7,7 @@ import importlib.util
 import json
 import sys
 from collections.abc import AsyncIterator, Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -15,12 +16,16 @@ import asyncssh
 import pytest
 
 from sussus.discovery.models import Host, Service
+from sussus.matching.program_findings import ProgramsData, program_match
 from sussus.net.backend import LiveBackend
 from sussus.net.guarded import GuardedNet
 from sussus.net.ssh import COMMANDS, GuardedSsh, SshAuth
+from sussus.ssh.inventory import SshHostResult
 from sussus.ssh.stage import SshStage
+from sussus.ssh.windows_programs import PROGRAM_COMMANDS
 from sussus.ssh.windows_settings import CHECKS, judge, settings_of
 from tests.helpers import fast_limiter, make_guard
+from tests.installed import programs_db
 
 ROOT = Path(__file__).parents[2]
 SSHAUTH = ROOT / "lab" / "sshauth"
@@ -52,6 +57,7 @@ def test_committed_answers_are_the_recording() -> None:
     assert differ == [
         "win-ubr", "win-packages",
         "win-smb1-driver", "win-smb1", "win-nla", "win-nla-policy", "win-lsa-protection",
+        *PROGRAM_COMMANDS,
     ]  # fmt: skip
 
 
@@ -139,6 +145,49 @@ async def test_a_scan_logs_in_once_and_reads_the_state(
             "windows-nla-off": ("not_weak", "nla_on"),
             "windows-lsa-protection-off": ("not_set", ""),
         }
+
+
+async def test_the_programs_of_each_state_and_nothing_of_the_others(
+    home: Path, port: int, tmp_path: Path
+) -> None:
+    """What the lab test expects of .188's list, here without the lab: an old 7-Zip and an old
+    WinSCP (32-bit list only), a PostgreSQL out of support, and no word from the host."""
+    key = asyncssh.read_private_key(KEYS / "scan_ed25519")
+    now = datetime(2026, 12, 29, tzinfo=UTC)
+    found, told = {}, {}
+    with programs_db(tmp_path / "v.sqlite") as db:
+        data = ProgramsData(db, now.date().isoformat())
+        for state in winssh.STATES:
+            (home / "state").write_text(state, encoding="ascii")
+            record = await scan(port, key)
+            match = program_match(data, SshHostResult.load(record), now)
+            assert match is not None and match.record["checked"] and not match.record["unread"]
+            assert match.record["not_compared"] == {"VLC media player": "not_read"}
+            assert match.record["resembling"] == ["PaperCut"]
+            assert [record["programs"][v]["entries"] for v in ("64", "32")] == [5, 1]
+            assert record["programs"]["64"]["unknown"] == 1
+            found[state] = {(f.plugin_id, f.component): f for f in match.findings}
+            told[state] = json.dumps(
+                [record, match.record, [f.model_dump(mode="json") for f in match.findings]]
+            )
+    assert found["updated"] == {}
+    behind = {key: (f.title, f.kev) for key, f in found["behind"].items()}
+    assert behind == {
+        ("windows-program-outdated", "installed:7-zip/"): (
+            "7-Zip 22.01: 2 known flaws, 1 of them exploited (update to 26.01)", True,
+        ),
+        ("windows-program-eol", "installed:postgresql/14"): (
+            "PostgreSQL 14.25 is out of support", False,
+        ),
+        ("windows-program-outdated", "installed:winscp/"): (
+            "WinSCP 6.1.1: 2 known flaws (update to 6.3.3)", False,
+        ),
+    }  # fmt: skip
+    # The marker stands in each made-up entry, also in its key, and in none of what is kept.
+    sent = json.dumps(winssh.load(WINSSH / "answers.json"))
+    for word in (make.MADE_UP, "Blood Sugar", "<script", "\\u001b", "Edge Update"):
+        assert word in sent
+        assert not [state for state, text in told.items() if word in text], word
 
 
 async def test_another_key_is_refused(

@@ -319,7 +319,7 @@ async def test_windows_hosts_are_results(tmp_path: Path) -> None:
     assert h.store.findings(h.scan_id) == []
     assert len(h.backend.ssh_logins) == 2
     # No database was there to judge the updates, which the assessment says.
-    unjudged = ("windows-update-missing", "windows-dotnet-missing")
+    unjudged = ("windows-update-missing", "windows-dotnet-missing", "windows-program-outdated")
     assert h.assessment() == {
         "10.20.0.2": ("somewhat_vulnerable", [("check_gaps", unjudged)]),
         "10.20.0.3": ("somewhat_vulnerable", [("ssh_no_login", ("account_refused",))]),

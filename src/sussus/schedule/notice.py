@@ -19,7 +19,7 @@ from sussus.discovery.models import Host
 from sussus.findings.models import Finding, Severity
 from sussus.schedule.model import WARN_BEFORE_EXPIRY
 from sussus.store.db import TriageRecord, decision_on
-from sussus.watch.steps import Step, thing, told_step
+from sussus.watch.steps import PROGRAM_FLAWS, Step, thing, told_step, updates_itself
 
 _RANK = {
     Severity.CRITICAL: 5,
@@ -44,7 +44,7 @@ class Urgency:
     kept: Set[str] = frozenset()  # findings of which it is known what was told
     # By finding id: the host's names where a finding is new that was told at others.
     new_at: Mapping[str, str] = field(default_factory=dict)
-    # Finding ids: new only because Sussus itself compares in a new way.
+    # Finding ids: new, or more urgent, only because Sussus itself compares in a new way.
     compared_anew: Set[str] = frozenset()
 
     def worse(self, what: str) -> dict[str, Step]:
@@ -187,7 +187,8 @@ def changes(
             worse = {c: s for c, s in worse.items() if s is Step.EXPLOITED}
             if decision.state != "accepted_risk" or not worse:
                 continue
-        where = finding.location or f"{finding.host}:{finding.port}{finding.only_at}"
+        place = finding.host if finding.port is None else f"{finding.host}:{finding.port}"
+        where = finding.location or f"{place}{finding.only_at}"
         name = urgency.new_at.get(finding.id) or names.get(finding.id)
         row = {
             "id": finding.id,
@@ -195,22 +196,33 @@ def changes(
             "title": finding.title,
             "where": f"{where} ({name})" if name and not where.endswith(f"({name})") else where,
         }
+        exploited = [cve for cve, step in worse.items() if step is Step.EXPLOITED]
+        # A program's finding does not name these when it also has flaws that are sure.
+        maybe = [cve for cve in exploited if cve not in finding.cve]
+        if maybe and finding.plugin_id in PROGRAM_FLAWS:
+            row["title"] += f"; possible, and used in attacks: {', '.join(maybe)}"
+        urgent = bool(exploited) or (
+            at_least(finding.severity, floor) and not updates_itself(finding)
+        )
         if new and decision is None:
-            told = what in urgency.compared and not worse
-            urgent = Step.EXPLOITED in worse.values() or at_least(finding.severity, floor)
+            # The id of a program finding names its exploited flaws: an update that removes one
+            # of them makes a new finding of flaws that were told.
+            again = finding.plugin_id in PROGRAM_FLAWS and bool(urgency.before.get(what))
+            told = not worse and (what in urgency.compared or again)
             if urgent and not told:
                 # One that was told since and is more urgent now has its name: here is the
                 # only place that says so.
                 anew = finding.id in urgency.compared_anew and what not in urgency.compared
-                if anew and not finding.kev:
+                if anew and not (finding.kev or exploited):
                     notice.compared_anew += 1
                 else:
                     notice.new_findings.append(row)
-        elif worse and what in urgency.kept:
-            exploited = [cve for cve, step in worse.items() if step is Step.EXPLOITED]
-            if exploited or at_least(finding.severity, floor):
-                cves = exploited or [cve for cve in worse if cve]
-                notice.worse_findings.append(row | {"exploited": bool(exploited), "cves": cves})
+        elif worse and what in urgency.kept and urgent:
+            if finding.id in urgency.compared_anew and not exploited:
+                notice.compared_anew += 1
+                continue
+            cves = exploited or [cve for cve in worse if cve]
+            notice.worse_findings.append(row | {"exploited": bool(exploited), "cves": cves})
     before = {h.address: {(s.proto, s.port) for s in h.services} for h in old_hosts}
     for host in new_hosts:
         if host.address not in before:

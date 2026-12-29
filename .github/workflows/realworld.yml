@@ -4,7 +4,8 @@ name: Real-world check
 # hand (Actions -> Real-world check -> Run workflow).
 #   vm        authenticated SSH scans of booted distribution cloud images, compared with
 #             the host's own package manager: the distributions' advisory data changes
-#   windows   the same on GitHub's Windows machines, compared with Microsoft's update agent
+#   windows   the same on GitHub's Windows machines, compared with Microsoft's update agent,
+#             an administrator's view of the settings and the programs' own versions
 #   programs  the newest image of each program web-product knows, compared with the
 #             version the program gives itself, and the weakness it is started with:
 #             programs move their versions and change their answers
@@ -199,6 +200,10 @@ jobs:
             uv run sussus db sync --source "$src" --db work/vulndb.sqlite
             echo "$src: $(( $(date +%s) - start )) s"
           done
+      # On its own: without NVD only the comparison of the programs fails, and says why.
+      - name: Sync NVD, for the installed programs
+        continue-on-error: true
+        run: uv run sussus db sync --source nvd --db work/vulndb.sqlite
       # Before the account: the OpenSSH server comes at its first version, and Windows Update
       # then offers the month's update again.
       - name: Microsoft's update agent's answer
@@ -219,6 +224,16 @@ jobs:
         run: |
           uv run python lab/realworld/windows_compare.py work/agent.json work/vulndb.sqlite \
             --report work/report.json --label "${{ matrix.os }}" --summary "$GITHUB_STEP_SUMMARY"
+      # The positive control is what GitHub installs itself: Python 3.11.9 and 3.12.10, the last
+      # of their lines with an installer for Windows. They have known flaws and get no more.
+      - name: Compare the installed programs
+        if: ${{ !cancelled() && steps.scan.outcome == 'success' }}
+        run: |
+          # Without PowerShell 7's module path, as for the settings below.
+          env -u PSModulePath powershell -NoProfile -ExecutionPolicy Bypass \
+            -File lab/realworld/windows_programs.ps1 -Out "$PWD/work/programs.json"
+          uv run python lab/realworld/windows_programs.py work/programs.json work/report.json \
+            --expect-outdated python --label "${{ matrix.os }}" --summary "$GITHUB_STEP_SUMMARY"
       # First as the machine is, then with weak values: the second scan must find them.
       - name: Compare the settings
         if: ${{ !cancelled() && steps.scan.outcome == 'success' }}
@@ -264,6 +279,7 @@ jobs:
           path: |
             work/report*.json
             work/settings*.json
+            work/programs.json
             work/agent.json
             work/engagement.yaml
             work/images/
@@ -315,7 +331,7 @@ jobs:
   names:
     if: ${{ !inputs.part || inputs.part == 'all' || inputs.part == 'names' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 50  # about 5, and 20 of waiting for GitHub (db_sync.py)
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.1
@@ -328,7 +344,7 @@ jobs:
           uv run python lab/realworld/names.py work/vulndb.sqlite --summary "$GITHUB_STEP_SUMMARY"
       - name: CVE List and endoflife.date
         if: ${{ !cancelled() }}
-        run: uv run sussus db sync --source cvelist --source eol --db work/vulndb.sqlite
+        run: uv run python lab/realworld/db_sync.py work/vulndb.sqlite cvelist eol
       - name: Versions that match
         if: ${{ !cancelled() }}
         run: |

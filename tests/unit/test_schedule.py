@@ -243,13 +243,14 @@ def test_every_must_start_inside_the_hours(tmp_path: Path) -> None:
         add_schedule(setup, "n", identity=IDENTITY, prompt=answers())
 
 
+@pytest.mark.parametrize("level", ["inventory", "config"])
 def test_a_schedule_with_a_login_is_confirmed_with_what_the_login_runs(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, level: str
 ) -> None:
     file = write_engagement(tmp_path)
     data = yaml.safe_load(file.read_text(encoding="utf-8"))
     target = {"hosts": ["127.0.0.1"], "user": "scan", "credential": "k", "host_keys": [HOST_KEY]}
-    data["ssh"] = {"level": "config", "targets": [target]}
+    data["ssh"] = {"level": level, "targets": [target]}
     file.write_text(yaml.safe_dump(data), encoding="utf-8")
     key, credentials = tmp_path / "k.pem", tmp_path / "credentials.yaml"
     key.write_bytes(asyncssh.generate_private_key("ssh-ed25519").export_private_key())
@@ -261,7 +262,8 @@ def test_a_schedule_with_a_login_is_confirmed_with_what_the_login_runs(
     path, schedule = add_schedule(setup, "nightly", identity=IDENTITY, prompt=prompt)
     plan = ssh_plan(load_engagement(file), schedule_service._profile(setup.profiles_dir, "basic"))
     lines = ssh_confirmation_lines(plan)
-    assert any("ten" in line or "10 more" in line for line in lines)
+    assert any("10 more" in line for line in lines) is (level == "config")
+    assert any("list of installed programs" in line for line in lines)
     assert all(line in prompt.asked[0] for line in lines)
     assert schedule.confirmed.login_list == model.LOGIN_LIST
 
@@ -269,13 +271,22 @@ def test_a_schedule_with_a_login_is_confirmed_with_what_the_login_runs(
     monkeypatch.setattr(schedule_service, "_scan", lambda *a, **k: scans.append(a))
     result = run_schedule(path, identity=IDENTITY, notify=lambda *_: True)
     assert result.refused is None and len(scans) == 1
-    # Confirmed before Sussus read settings on Windows: nobody was shown those commands.
+    # Confirmed before Sussus read the list of installed programs: nobody was shown those
+    # commands, and this host is no Windows host as far as the engagement tells.
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    del data["confirmed"]["login_list"]
+    data["confirmed"]["login_list"] = 1
     path.write_text(yaml.safe_dump(data), encoding="utf-8")
     result = run_schedule(path, identity=IDENTITY, notify=lambda *_: True)
-    assert result.refused is not None and "reads settings on Windows hosts" in result.refused
-    assert len(scans) == 1
+    assert result.refused is not None and "list of installed programs" in result.refused
+    assert "sussus schedule add" in result.refused and len(scans) == 1
+    assert result.notice.kind == "problem" and result.refused in " ".join(result.notice.problems)
+    # The way out that the text names.
+    remove_schedule(path, IDENTITY)
+    again, _ = add_schedule(
+        setup, "nightly", identity=IDENTITY, prompt=answers(ENGAGEMENT_ID, "schedule")
+    )
+    assert run_schedule(again, identity=IDENTITY, notify=lambda *_: True).refused is None
+    assert len(scans) == 2
 
 
 def test_password_credentials_are_not_schedulable(tmp_path: Path) -> None:
@@ -596,6 +607,20 @@ def test_an_expired_or_outside_hours_run_is_refused(tmp_path: Path) -> None:
     )
     assert reason is not None and "or with a new version of Sussus" in reason
     assert reason.endswith("confirm it again: sussus schedule remove, then sussus schedule add")
+    # That a login reads more now says more than that the profile has another text.
+    confirmed = schedule.confirmed.model_copy(update={"login_list": 1})
+    before = schedule.model_copy(update={"confirmed": confirmed})
+    reason = model.refusal(
+        before,
+        now=datetime.now(UTC),
+        engagement_sha256=schedule.engagement_sha256,
+        profile_hash="another",
+        window_state="open",
+        previous_run=None,
+        login_level="inventory",
+    )
+    assert reason is not None and "or with a new version of Sussus" not in reason
+    assert "login" in reason
 
 
 def test_remove_is_audited(tmp_path: Path) -> None:

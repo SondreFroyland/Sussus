@@ -242,16 +242,17 @@ _EN: dict[str, str] = {
     "ssh_section": "SSH login (optional)",
     "ssh_section_help": (
         "Log in to the listed hosts with an account set up for scanning, and read the OS, "
-        "the packages and (level config) the SSH configuration or, on Windows, ten security "
-        "settings. Read-only commands only. "
+        "the packages (on Windows the list of installed programs) and, at level config, the SSH "
+        "configuration or, on Windows, ten security settings. Read-only commands only. "
         "Setting up the account, the key and the credentials file: docs/ssh-scan-account.md "
         "(on Windows: docs/ssh-scan-account-windows.md). "
         "With an agreement, the logins must be covered by it."
     ),
     "ssh_level_off": "off",
     "ssh_level_inventory": (
-        "inventory (OS, kernel, packages; on Windows the version, the edition and the names of "
-        "installed updates)"
+        "inventory (OS, kernel, packages; on Windows the version, the edition, the names of "
+        "installed updates and the list of installed programs, of which Sussus keeps those it "
+        "knows)"
     ),
     "ssh_level_config": (
         "config (on Linux also the SSH configuration and world-writable paths; on Windows also "

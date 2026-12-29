@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from datetime import UTC, datetime
 from pathlib import Path
@@ -12,13 +13,22 @@ import pytest
 from markupsafe import escape
 
 from sussus.discovery.models import Host, Service
-from sussus.findings.models import CheckRun
+from sussus.findings.models import CheckRun, Finding
 from sussus.matching.distro import HostMatch
+from sussus.matching.program_findings import (
+    EOL_PLUGIN_ID,
+    MAX_WORST,
+    NO_UPDATE_PLUGIN_ID,
+    OUTDATED_PLUGIN_ID,
+    ProgramsData,
+    on_ports,
+    program_match,
+)
 from sussus.matching.windows_host import host_name
 from sussus.net.ssh import REASONS
-from sussus.report.exports import report_to_dict
+from sussus.report.exports import report_to_dict, to_csv
 from sussus.report.html import render_html
-from sussus.report.i18n import CATALOGUES, label, t
+from sussus.report.i18n import CATALOGUES, label, t, why_unread
 from sussus.report.model import Lang, SshNotRun, build_report
 from sussus.report.windows import update_lines
 from sussus.scan.profiles import BUILTIN_PROFILES
@@ -26,8 +36,10 @@ from sussus.service.scan import ssh_plan
 from sussus.ssh.inventory import LOGGED_IN, NOT_LOGGED_IN, CommandRun, SshHostResult
 from sussus.ssh.parse import Kernel, OsRelease, Package
 from sussus.ssh.windows import WindowsInfo
-from sussus.store.db import EngagementStore, VerdictRecord
+from sussus.ssh.windows_programs import ListAnswer, ProgramList, not_run, read_lists
+from sussus.store.db import EngagementStore, TriageRecord, VerdictRecord
 from tests.helpers import MATCHED, load, match_packages
+from tests.installed import program_answers, program_list, programs_db
 
 NOW = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)
 
@@ -748,3 +760,434 @@ def test_nothing_is_claimed_when_the_scan_did_not_store_it(tmp_path: Path, missi
     store.update_scan_info(scan, **{missing: None})
     data = report_to_dict(build_report(store, scan, lang="en", plugins={}, now=NOW))
     assert data["scan"]["ssh_not_run"] is None
+
+
+# -- the installed programs of a Windows host ---------------------------------------------
+
+INSTALLED = [
+    ("WinRAR 7.12 (64-bit)", "7.12.0"),
+    ("WinRAR 7.10 (64-bit)", "7.10.0"),
+    ("7-Zip 26.06 (x64)", "26.06"),
+    ("PostgreSQL 13 ", "13.4-1"),
+    ("PuTTY release 0.78 (64-bit)", "0.78.0.0"),
+    ("Wireshark 4.7.0rc1 x64", "4.7.0rc1"),
+    ("PaperCut NG", "22.0"),
+    ("Union Member Register", "3.1"),
+]
+
+
+def _programs_store(
+    tmp_path: Path,
+    programs: ProgramList | None,
+    *,
+    matching: dict[str, Any] | None = None,
+    without: tuple[str, ...] | None = (),
+    port: str = "",
+) -> tuple[EngagementStore, str]:
+    """A scan of one Windows host with everything else in order. ``without``: the sources that
+    were never synced; None: nothing was compared. ``matching``: what the comparison wrote, in
+    place of comparing. ``port``: the version of PostgreSQL on port 5432."""
+    store, scan = _coverage_store(tmp_path, DONE)
+    cpe = f"cpe:2.3:a:postgresql:postgresql:{port}:*:*:*:*:*:*:*"
+    database = Service(port=5432, name="postgresql", version=port, cpe23=(cpe,))
+    host = Host(address=DONE, services=(database,) if port else ())
+    store.save_host(scan, host)
+    info = WindowsInfo(20348, 6019, "Server", "ServerStandard", ("Package_for_RollupFix~~1",))
+    result = SshHostResult(DONE, "ok", platform="windows", windows=info, programs=programs)
+    others = HostMatch("windows:server-2022", True, eol_checked=True, updates=UP_TO_DATE,
+                       dotnet=DOTNET).record()  # fmt: skip
+    if matching is None and without is not None:
+        with programs_db(tmp_path / "v.sqlite", without=without) as db:
+            match = program_match(ProgramsData(db, "2026-12-29"), result, NOW, NOW,
+                                  on_ports(host, ()))  # fmt: skip
+        assert match is not None
+        matching = match.record
+        store.save_findings(scan, match.findings)
+    if matching is not None:
+        others["programs"] = matching
+    if without is None:
+        store.update_scan_info(scan, vulndb=None)
+    store.save_ssh_host(scan, DONE, result.record() | {"matching": others})
+    return store, scan
+
+
+def _item(**more: Any) -> dict[str, Any]:
+    """What the comparison writes of a program that is in order."""
+    return {
+        "program": "postgresql", "line": "14", "name": "PostgreSQL", "versions": ["14.25"],
+        "shown": ["14.25"], "views": ["64"], "newest": True, "support": "supported",
+        "affected": 0, "possible": 0, "exploited": 0, "not_settled": 0,
+        "not_settled_exploited": [], "outdated": False, "ports": {}, "advice": None,
+    } | more  # fmt: skip
+
+
+def _compared(*items: dict[str, Any], **more: Any) -> dict[str, Any]:
+    return {
+        "checked": True, "reason": "", "unread": {}, "cvelist": True, "eol": True,
+        "exploited": 0, "judged": list(items), "not_compared": {}, "resembling": [],
+    } | more  # fmt: skip
+
+
+def _page(store: EngagementStore, scan: str, lang: Lang) -> str:
+    return render_html(build_report(store, scan, lang=lang, plugins={}, now=NOW))
+
+
+def _programs(page: str) -> str:
+    """What stands under the host about its programs."""
+    return _part(page, f'<div class="host" id="installed-{DONE}">', "</section>")
+
+
+def _coverage_gaps(page: str, lang: Lang) -> str:
+    return _part(page, f"<h3>{t(lang, 'gaps_heading')}</h3>", t(lang, "vulndb_heading"))
+
+
+def _said(lang: Lang, key: str, **values: object) -> str:
+    return str(escape(t(lang, key, **values)))
+
+
+@pytest.mark.parametrize(
+    ("lang", "both"), [("en", "WinRAR 7.10 and 7.12"), ("nb", "WinRAR 7.10 og 7.12")]
+)
+def test_what_the_report_says_of_the_installed_programs(
+    tmp_path: Path, lang: Lang, both: str
+) -> None:
+    store, scan = _programs_store(tmp_path, program_list(INSTALLED), port="13.2")
+    page = _page(store, scan, lang)
+    under, findings = _programs(page), store.findings(scan)
+    by_program = {f.component.split("/")[0]: f for f in findings if f.plugin_id != EOL_PLUGIN_ID}
+
+    winrar = _part(under, both, "</tr>")
+    used = t(lang, "win_exploited", n=1)
+    link = f'<a class="" href="#f-{by_program["installed:winrar"].id}">'
+    assert link + _said(lang, "wprog_flaws", n=2, kev=used) in winrar
+    assert _said(lang, "wprog_update", version="7.23") in winrar
+    postgres = _part(under, "PostgreSQL 13.4", "</tr>")
+    assert _said(lang, "wprog_ended") in postgres
+    assert _said(lang, "wprog_port", port=5432, version="13.2") in postgres
+
+    # Nothing to say of it: counted, and the count never stands alone.
+    assert "7-Zip 26.06" not in under
+    assert _said(lang, "wprog_fine", n=1) in under
+    # Not compared, by the table's names and with the reason.
+    names = f"Wireshark ({t(lang, 'wprog_why_test_version')})"
+    assert _said(lang, "wprog_not_compared", names=names) in under
+    assert _said(lang, "wprog_resembling", names="PaperCut") in under
+    assert _said(lang, "wprog_entries", n=8) in under and _said(lang, "wprog_unseen") in under
+    assert _said(lang, "wprog_known_some", n=5, compared=4) in under
+    # Text from the host never reaches the report, in any form.
+    report = build_report(store, scan, lang=lang, plugins={}, now=NOW)
+    for text in (page, json.dumps(report_to_dict(report)), to_csv(report)):
+        assert "Union Member" not in text and "PaperCut NG" not in text
+
+    # The cell in the table of hosts, and no gap: everything was read.
+    cell = _said(lang, "wprog_cell", n=4, outdated=3, ended=1)
+    assert f'href="#installed-{DONE}">{cell}</a>' in page
+    assert t(lang, "gaps_none") in _coverage_gaps(page, lang)
+    assert _said(lang, "ssh_windows_other_programs") not in page
+
+
+@pytest.mark.parametrize("lang", ["en", "nb"])
+@pytest.mark.parametrize(
+    ("item", "said", "not_said"),
+    [
+        ({"affected": 6}, [("wprog_newest_line", {}), ("wprog_no_fix", {"n": 6, "kev": ""})],
+         ["wprog_newest_known", "wprog_newest"]),
+        ({"affected": 6, "line": ""}, [("wprog_newest", {})], ["wprog_newest_line"]),
+        ({"affected": 3, "later": {"version": "18.7", "without": 2}},
+         [("wprog_newest_line", {}), ("wprog_no_fix_line", {"n": 3, "kev": ""}),
+          ("wprog_later", {"version": "18.7", "n": 2})], ["wprog_newest"]),
+        ({"possible": 2, "newest": False},
+         [("wprog_newest_known_line", {}), ("wprog_no_fix_maybe", {"n": 2, "kev": ""})],
+         ["wprog_newest_line"]),
+        # A later release is known: this one is never called the newest.
+        ({"possible": 2, "newest": False,
+          "advice": {"version": "14.30", "later_than": False, "left": 0, "exploited": 0}},
+         [("wprog_later_same_maybe", {"version": "14.30"})],
+         ["wprog_newest_known_line", "wprog_newest_line"]),
+        ({"affected": 1, "possible": 1, "possible_exploited": ["CVE-2026-1"],
+          "later": {"version": "18.7", "without": 1, "exploited": 1}},
+         [("wprog_maybe_exploited", {"names": "CVE-2026-1"}),
+          ("wprog_move_line", {"version": "18.7"})], ["wprog_ask_vendor"]),
+        ({"affected": 5, "possible": 1, "outdated": True,
+          "advice": {"version": "14.30", "later_than": False, "left": 3}},
+         [("wprog_flaws", {"n": 5, "kev": ""}), ("wprog_also_maybe", {"n": 1}),
+          ("wprog_update", {"version": "14.30"}), ("wprog_left", {"n": 3})],
+         ["wprog_newest"]),
+        ({"possible": 4, "outdated": True,
+          "advice": {"version": "14.26", "later_than": True, "left": 0}},
+         [("wprog_flaws_maybe", {"n": 4, "kev": ""}), ("wprog_later_than", {"version": "14.26"})],
+         []),
+        ({"support": "ended"}, [("wprog_ended", {}), ("wprog_move_on", {})], ["wprog_paid"]),
+        ({"support": "paid"}, [("wprog_paid", {}), ("wprog_move_on", {})], []),
+        ({"not_settled": 13}, [("wprog_not_settled", {"n": 13})], ["wprog_ask_if"]),
+        ({"not_settled": 2, "not_settled_exploited": ["CVE-2026-1"]},
+         [("wprog_not_settled", {"n": 2}), ("wprog_ask_if", {}),
+          ("wprog_not_settled_exploited", {"names": "CVE-2026-1"})], []),
+        ({"ports": {"5432": {"version": "14.1", "listed": False}}},
+         [("wprog_port", {"port": 5432, "version": "14.1"})], []),
+        ({"not_settled": 1, "ports": {"5432": {"version": "14.25", "listed": True}}},
+         [("wprog_port_same", {"port": 5432, "version": "14.25"})], []),
+        ({"support": "unknown"}, [("wprog_only_fine", {"n": 1}),
+                                  ("wprog_support_unknown", {"names": "PostgreSQL"})], []),
+        ({"ports": {"5432": {"version": "14.25", "listed": True}}},
+         [("wprog_only_fine", {"n": 1})], []),
+    ],
+)  # fmt: skip
+def test_what_is_said_of_one_program(
+    tmp_path: Path, lang: Lang, item: dict[str, Any], said: list[Any], not_said: list[str]
+) -> None:
+    programs = program_list([("PostgreSQL 14 ", "14.25-1")])
+    store, scan = _programs_store(tmp_path, programs, matching=_compared(_item(**item)))
+    under = _programs(_page(store, scan, lang))
+    for key, values in said:
+        assert _said(lang, key, **values) in under, key
+    for key in not_said:
+        # The one can be the beginning of the other.
+        assert f">{_said(lang, key)}<" not in under, key
+    fine = any(key == "wprog_only_fine" for key, _ in said)
+    assert ("PostgreSQL 14.25" in under) is not fine
+
+
+@pytest.mark.parametrize("lang", ["en", "nb"])
+def test_no_host_reads_as_free_of_vulnerable_programs(tmp_path: Path, lang: Lang) -> None:
+    store, scan = _programs_store(tmp_path, program_list([("Union Member Register", "3.1")]))
+    page = _page(store, scan, lang)
+    assert _said(lang, "wprog_known_none") in _programs(page)
+    assert _said(lang, "wprog_unseen") in _programs(page)
+    assert _said(lang, "wprog_cell_none") in page and "Union Member" not in page
+
+
+def _cut(command: str) -> ProgramList:
+    answers = program_answers([("7-Zip 26.06 (x64)", "26.06")], [("PuTTY release 0.84", "0.84")])
+    answers[command] = ListAnswer(answers[command].text, 0, True)
+    return read_lists(answers)
+
+
+OPEN = _item(not_settled=1, not_settled_exploited=["CVE-2026-9"])
+ONE = program_list([("PostgreSQL 14 ", "14.25-1")])
+
+
+@pytest.mark.parametrize("lang", ["en", "nb"])
+@pytest.mark.parametrize(
+    ("programs", "more", "said"),
+    [
+        (_cut("win-versions-32"), {}, [("wprog_unread", {"bits": "32", "reason": "cut"})]),
+        (ONE, {"without": None}, [("wprog_not_matched", {"reason": "no_database"})]),
+        (ONE, {"without": None, "info": {"vulndb": []}},
+         [("wprog_not_matched", {"reason": "matching_not_run"})]),
+        (ONE, {"without": ("nvd",)}, [("wprog_not_matched", {"reason": "no_data"})]),
+        (ONE, {"matching": {"checked": False, "reason": "old_data"}},
+         [("wprog_not_matched", {"reason": "old_data"})]),
+        (ONE, {"matching": _compared(OPEN)},
+         [("wprog_open", {"name": "PostgreSQL 14.25", "names": "CVE-2026-9"})]),
+    ],
+)  # fmt: skip
+def test_programs_that_were_not_judged_are_a_gap(
+    tmp_path: Path, lang: Lang, programs: ProgramList, more: dict[str, Any], said: list[Any]
+) -> None:
+    more = dict(more)
+    info = more.pop("info", {})
+    store, scan = _programs_store(tmp_path, programs, **more)
+    store.update_scan_info(scan, **info)
+    page = _page(store, scan, lang)
+    texts = []
+    for key, values in said:
+        if key == "wprog_unread":
+            values = values | {"reason": why_unread(lang, values["reason"])}
+        elif key == "wprog_not_matched":
+            values = {"reason": t(lang, f"wprog_reason_{values['reason']}")}
+        texts.append(t(lang, key, **values))
+    gap = str(escape(t(lang, "gaps_windows_programs", what="; ".join(texts))))
+    assert f'<td class="mono">{DONE}</td><td>{gap}</td>' in _coverage_gaps(page, lang)
+    # In the assessment too: in words, because the check's id reads as if one had been found.
+    row = _part(_part(page, 'id="verdicts"', t(lang, "top_heading")), DONE, "</tr>")
+    assert t(lang, "level_somewhat_vulnerable") in row
+    assert t(lang, "untold_windows-program-outdated") in row and OUTDATED_PLUGIN_ID not in row
+    if said[0][0] != "wprog_open":  # there the program's own row says it
+        assert str(escape(texts[0][1:])) in _programs(page)
+        assert _said(lang, "wprog_cell_open") in page
+
+
+def test_programs_compared_after_the_scan_are_no_longer_compared_with_nothing(
+    tmp_path: Path,
+) -> None:
+    """A scan without a vulnerability database, whose hosts were compared later."""
+    key = "wprog_not_matched"
+    text = _said("en", key, reason=t("en", "wprog_reason_no_database"))
+    for name, programs in (("whole", ONE), ("part", _cut("win-versions-32"))):
+        (tmp_path / name).mkdir()
+        store, scan = _programs_store(tmp_path / name, programs, without=None)
+        assert text in _coverage_gaps(_page(store, scan, "en"), "en")
+        store.save_findings(scan, [_program_finding(EOL_PLUGIN_ID, "14", 0)])
+        gaps = _coverage_gaps(_page(store, scan, "en"), "en")
+        assert text not in gaps and (t("en", "gaps_none") in gaps) == (name == "whole")
+
+
+@pytest.mark.parametrize("lang", ["en", "nb"])
+def test_a_login_that_ended_before_the_list_has_one_gap(tmp_path: Path, lang: Lang) -> None:
+    store, scan = _programs_store(tmp_path, not_run(), without=())
+    record = store.ssh_hosts(scan)[0]
+    record["commands"] = [CommandRun("win-programs-64", error="timeout").record()]
+    store.save_ssh_host(scan, DONE, record)
+    page = _page(store, scan, lang)
+    gaps = _coverage_gaps(page, lang)
+    assert gaps.count(f">{DONE}</td>") == 1 and "win-programs-64" in gaps
+    assert t(lang, "wprog_not_run")[1:] in _programs(page)
+    assert _said(lang, "wprog_unseen") not in _programs(page)  # there is no list to tell of
+
+
+def test_a_list_that_broke_off_hides_no_other_gap(tmp_path: Path) -> None:
+    store, scan = _programs_store(tmp_path, not_run(), without=())
+    record = store.ssh_hosts(scan)[0]
+    record["commands"] = [CommandRun("win-programs-64", error="timeout").record()]
+    record["matching"]["updates"] = {"checked": False, "reason": "no_msrc", "undecided": []}
+    store.save_ssh_host(scan, DONE, record)
+    gaps = _coverage_gaps(_page(store, scan, "en"), "en")
+    assert "win-programs-64" in gaps and _said("en", "gaps_windows") in gaps
+    # A command before it that broke off says that too.
+    record["commands"] = [CommandRun("win-packages", error="timeout").record()]
+    store.save_ssh_host(scan, DONE, record)
+    gaps = _coverage_gaps(_page(store, scan, "en"), "en")
+    assert "win-packages" in gaps and _said("en", "gaps_windows") not in gaps
+
+
+@pytest.mark.parametrize("lang", ["en", "nb"])
+def test_a_host_that_an_older_sussus_logged_in_to_is_named(tmp_path: Path, lang: Lang) -> None:
+    store, scan = _programs_store(tmp_path, program_list(INSTALLED))
+    older = store.ssh_hosts(scan)[0] | {"host": FAILED}
+    del older["programs"]
+    store.save_host(scan, Host(address=FAILED))
+    store.save_ssh_host(scan, FAILED, older)
+    assert _said(lang, "wprog_older_login", hosts=FAILED) in _page(store, scan, lang)
+    # A Linux host has no such list.
+    del older["windows"]
+    store.save_ssh_host(scan, FAILED, older)
+    assert _said(lang, "wprog_older_login", hosts=FAILED) not in _page(store, scan, lang)
+
+
+@pytest.mark.parametrize("lang", ["en", "nb"])
+def test_a_scan_from_before_the_list_was_read_is_no_gap(tmp_path: Path, lang: Lang) -> None:
+    store, scan = _programs_store(tmp_path, None, without=None)
+    assert "programs" not in store.ssh_hosts(scan)[0]
+    page = _page(store, scan, lang)
+    assert 'id="installed' not in page and t(lang, "gaps_none") in _coverage_gaps(page, lang)
+    assert _said(lang, "ssh_windows_other_programs") in page
+    assert t(lang, "level_likely_not_vulnerable") in page
+
+
+@pytest.mark.parametrize("lang", ["en", "nb"])
+@pytest.mark.parametrize(
+    ("source", "note"),
+    [("cvelist", "wprog_no_cvelist"), ("kev", "wprog_no_kev"), ("eol", "wprog_no_eol")],
+)
+def test_what_the_database_lacked_is_said_once(
+    tmp_path: Path, lang: Lang, source: str, note: str
+) -> None:
+    store, scan = _programs_store(tmp_path, program_list(INSTALLED), without=(source,))
+    page = _page(store, scan, lang)
+    notes = ("wprog_no_cvelist", "wprog_no_kev", "wprog_no_eol")
+    assert [key for key in notes if _said(lang, key) in page] == [note]
+    assert page.count(_said(lang, note)) == 1
+    # The findings stand: nothing of the host was left unread.
+    assert store.findings(scan) and t(lang, "gaps_none") in _coverage_gaps(page, lang)
+    if source == "eol":  # not a list of programs that nobody has data on
+        names = _said(lang, "wprog_support_unknown", names="").split(":")[0]
+        assert names not in page
+    if source == "kev":  # not known is not "none"
+        assert t(lang, "win_exploited", n=0) not in _programs(page)
+
+
+@pytest.mark.parametrize("lang", ["en", "nb"])
+def test_every_reason_for_an_unread_list_has_a_text(lang: Lang) -> None:
+    for why in ("not_run", "cut", "no_answer", "count", *REASONS):
+        assert why_unread(lang, why) != why, why
+    for why in ("no_database", "matching_not_run", "no_data", "old_data"):
+        assert f"wprog_reason_{why}" in CATALOGUES[lang]
+    for why in ("test_version", "not_read", "other_generation", "too_many", "too_high"):
+        assert f"wprog_why_{why}" in CATALOGUES[lang]
+
+
+def _program_finding(plugin_id: str, line: str, cves: int = 1, **more: Any) -> Finding:
+    component = f"installed:postgresql/{line}"
+    return Finding(
+        id=Finding.new_id(DONE, "tcp", None, plugin_id, component),
+        host=DONE, port=None, plugin_id=plugin_id, via="ssh:win-programs", component=component,
+        title=f"PostgreSQL {line}: {plugin_id}", severity="medium", severity_source="nvd",
+        cve=tuple(f"CVE-2026-{line}{n:03d}" for n in range(cves)), confidence="probable",
+        evidence={"summary": "x"}, first_seen=NOW, last_seen=NOW, **more,
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize("lang", ["en", "nb"])
+def test_a_long_cve_list_is_cut_in_html_only(tmp_path: Path, lang: Lang) -> None:
+    """The exploited ones first, then the worst ten, then a count."""
+    matching = _compared(_item(line="14", affected=300, exploited=3, outdated=True), exploited=3)
+    store, scan = _programs_store(tmp_path, ONE, matching=matching)
+    finding = _program_finding(OUTDATED_PLUGIN_ID, "14", 300, kev=True, epss=0.4)
+    store.save_findings(scan, [finding])
+    report = build_report(store, scan, lang=lang, plugins={}, now=NOW)
+    article = _part(render_html(report), f'id="f-{finding.id}"', "</article>")
+    shown = 3 + MAX_WORST
+    more = t(lang, "and_more", n=300 - shown)
+    assert f"{', '.join(finding.cve[:shown])} {more}" in article
+    assert finding.cve[shown] not in article
+    assert report_to_dict(report)["findings"][0]["cve"] == list(finding.cve)
+    assert finding.cve[-1] in to_csv(report)
+
+
+@pytest.mark.parametrize("lang", ["en", "nb"])
+def test_outdated_programs_that_can_wait_are_folded(tmp_path: Path, lang: Lang) -> None:
+    lines = [str(n) for n in range(20, 30)]
+    plain = [_program_finding(OUTDATED_PLUGIN_ID, line, epss=0.01) for line in lines]
+    exploited = _program_finding(OUTDATED_PLUGIN_ID, "30", epss=0.01, kev=True)
+    no_fix = _program_finding(NO_UPDATE_PLUGIN_ID, "31", epss=0.01, kev=True)
+    ended = _program_finding(EOL_PLUGIN_ID, "32", 0)
+    store, scan = _programs_store(tmp_path, ONE, matching=_compared())
+    store.save_findings(scan, [*plain, exploited, no_fix, ended])
+    page = _page(store, scan, lang)
+    top = {f.finding.id for f in
+           build_report(store, scan, lang=lang, plugins={}, now=NOW).findings[:5]}  # fmt: skip
+    start = page.index('<details class="folded">')
+    inside = page[start : page.index("</details>", start)]
+    folded = [f for f in plain if f.id not in top]
+    assert t(lang, "wprog_folded", host=DONE, n=len(folded)) in inside
+    assert all((f'id="f-{f.id}"' in inside) == (f in folded) for f in plain)
+    for f in (exploited, no_fix, ended):
+        assert page.index(f'id="f-{f.id}"') < start
+    # Each kind says what it is in the report's own language.
+    for f, kind in ((exploited, ""), (no_fix, "_no_update"), (ended, "_eol")):
+        article = page[page.index(f'id="f-{f.id}"') :]
+        assert t(lang, f"label_windows_program{kind}") in _part(article, "id=", "</article>")
+
+
+def test_an_accepted_program_keeps_its_place_and_says_so(tmp_path: Path) -> None:
+    store, scan = _programs_store(tmp_path, program_list(INSTALLED))
+    accepted = next(f for f in store.findings(scan) if f.component.startswith("installed:putty"))
+    store.set_triage(TriageRecord(accepted.id, "accepted_risk", "r", None, "o", NOW.isoformat()))
+    row = _part(_programs(_page(store, scan, "en")), "PuTTY 0.78", "</tr>")
+    assert f"#f-{accepted.id}" in row and t("en", "triage_suppressed_badge") in row
+
+
+def test_the_port_links_to_what_the_network_scan_found_there(tmp_path: Path) -> None:
+    store, scan = _programs_store(tmp_path, program_list(INSTALLED), port="13.4")
+    there = Finding(
+        id="a" * 20, host=DONE, port=5432, plugin_id="cve-version-match", title="CVE-2021-23214",
+        severity="high", severity_source="nvd", confidence="possible", evidence={"summary": "x"},
+        first_seen=NOW, last_seen=NOW,
+    )  # fmt: skip
+    store.save_findings(scan, [there])
+    row = _part(_programs(_page(store, scan, "en")), "PostgreSQL 13.4", "</tr>")
+    text = t("en", "wprog_port_same", port=5432, version="13.4")
+    assert f'<a class="" href="#f-{there.id}">{text}</a>' in row
+
+
+def test_json_carries_the_programs(tmp_path: Path) -> None:
+    store, scan = _programs_store(tmp_path, program_list(INSTALLED))
+    data = report_to_dict(build_report(store, scan, lang="nb", plugins={}, now=NOW))
+    host = data["ssh_hosts"][0]
+    assert host["programs"]["64"]["entries"] == 8 and host["programs"]["64"]["unknown"] >= 1
+    judged = {(o["program"], o["line"]) for o in host["matching"]["programs"]["judged"]}
+    found = {f["component"] for f in data["findings"]}
+    assert found and found <= {f"installed:{program}/{line}" for program, line in judged}
+    # The texts exist in English only, as for the Windows updates, and the report says so.
+    assert not any(f["report_text"]["translated"] for f in data["findings"])

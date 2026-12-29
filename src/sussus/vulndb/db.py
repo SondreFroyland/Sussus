@@ -659,13 +659,29 @@ class VulnDb:
         Rows with an empty vendor (free-text CNA names) match any vendor. They come in the
         order of the record: some vendors write one range as two rows after each other.
         """
+        return self._affected("product = ? AND (vendor = ? OR vendor = '')", product, vendor)
+
+    def affected_for_cve(self, cve_id: str) -> list[Affected]:
+        """Every applicability statement of one CVE, from every source."""
+        return [row for _, row in self._affected("cve_id = ?", cve_id)]
+
+    def affected_by_name(self, names: Iterable[str]) -> dict[str, list[Affected]]:
+        """The statements about any of these "vendor:product" names, by CVE. A row without a
+        vendor is only found by a name without one (":postgresql")."""
+        found: dict[str, list[Affected]] = {}
+        for name in names:
+            vendor, _, product = name.partition(":")
+            for cve_id, row in self._affected("product = ? AND vendor = ?", product, vendor):
+                found.setdefault(cve_id, []).append(row)
+        return found
+
+    def _affected(self, where: str, *values: str) -> list[tuple[str, Affected]]:
         rows = self._db.execute(
             "SELECT cve_id, source, vendor, product, cpe, version, start_incl, start_excl, "  # noqa: S608
             "end_incl, end_excl, version_type, status, conditional, raw_product, "
-            f"{self._platforms} "
-            "FROM affected WHERE product = ? AND (vendor = ? OR vendor = '') ORDER BY rowid",
-            (product, vendor),
-        ).fetchall()
+            f"{self._platforms} FROM affected WHERE {where} ORDER BY rowid",
+            values,
+        )
         return [
             (
                 r[0],
@@ -689,35 +705,6 @@ class VulnDb:
             for r in rows
         ]
 
-    def affected_for_cve(self, cve_id: str) -> list[Affected]:
-        """Every applicability statement of one CVE, from every source."""
-        rows = self._db.execute(
-            "SELECT source, vendor, product, cpe, version, start_incl, start_excl, "  # noqa: S608
-            "end_incl, end_excl, version_type, status, conditional, raw_product, "
-            f"{self._platforms} "
-            "FROM affected WHERE cve_id = ? ORDER BY rowid",
-            (cve_id,),
-        ).fetchall()
-        return [
-            Affected(
-                source=r[0],
-                vendor=r[1],
-                product=r[2],
-                cpe=r[3],
-                version=r[4],
-                start_incl=r[5],
-                start_excl=r[6],
-                end_incl=r[7],
-                end_excl=r[8],
-                version_type=r[9],
-                status=r[10],
-                conditional=bool(r[11]),
-                raw_product=r[12],
-                platforms=r[13],
-            )
-            for r in rows
-        ]
-
     def kev_ids(self, vendor_project: str) -> list[str]:
         """CVE ids in the KEV catalogue for one vendor (as KEV spells it, case ignored)."""
         rows = self._db.execute(
@@ -725,6 +712,30 @@ class VulnDb:
             (vendor_project,),
         ).fetchall()
         return [str(r[0]) for r in rows]
+
+    def cve_texts(self, cve_ids: Iterable[str]) -> dict[str, CveRecord]:
+        """The CVEs' own rows, without scores, weaknesses and references: for many at once."""
+        ids = list(cve_ids)
+        found: dict[str, CveRecord] = {}
+        for first in range(0, len(ids), 500):
+            some = ids[first : first + 500]
+            for row in self._db.execute(
+                "SELECT cve_id, state, published, modified, title, description, assigner, tags, "  # noqa: S608
+                f"nvd_status FROM cve WHERE cve_id IN ({', '.join('?' * len(some))})",
+                some,
+            ):
+                found[row[0]] = CveRecord(
+                    cve_id=row[0],
+                    state=row[1],
+                    published=row[2],
+                    modified=row[3],
+                    title=row[4],
+                    description=row[5],
+                    assigner=row[6],
+                    tags=tuple(row[7].split()),
+                    nvd_status=row[8],
+                )
+        return found
 
     def cve(self, cve_id: str) -> CveRecord | None:
         row = self._db.execute(

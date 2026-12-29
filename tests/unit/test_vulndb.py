@@ -283,6 +283,35 @@ def test_kev_epss_and_eol_lookups(db: VulnDb, tmp_path: Path) -> None:
         assert reader.kev(CVE) is not None
 
 
+def test_the_rows_and_texts_of_many_names_at_once(db: VulnDb) -> None:
+    def record(cve: str, *rows: tuple[str, str]) -> CveRecord:
+        affected = tuple(
+            Affected("cna:x", vendor, product, version="1") for vendor, product in rows
+        )
+        return CveRecord(cve, description=f"About {cve}.", tags=("disputed",), affected=affected)
+
+    many = [record(f"CVE-2026-{n}", ("acme", "tool")) for n in range(1000, 1700)]
+    with db.transaction():
+        db.upsert_cves("cvelist", many)
+        db.upsert_cves(
+            "cvelist",
+            [
+                record("CVE-2026-2000", ("acme", "tool"), ("acme", "tool_for_windows")),
+                record("CVE-2026-2001", ("", "tool")),
+                record("CVE-2026-2002", ("other", "tool")),
+            ],
+        )
+    found = db.affected_by_name(("acme:tool", "acme:tool_for_windows"))
+    assert len(found) == 701  # neither another vendor's, nor one whose vendor is not named
+    assert [row.product for row in found["CVE-2026-2000"]] == ["tool", "tool_for_windows"]
+    assert list(db.affected_by_name((":tool",))) == ["CVE-2026-2001"]
+    assert db.affected_by_name(()) == {}
+    texts = db.cve_texts([*found, "CVE-1999-1"])
+    assert len(texts) == 701  # more than fit in one question to SQLite, and one that is unknown
+    assert texts["CVE-2026-1699"].description == "About CVE-2026-1699."
+    assert texts["CVE-2026-1699"].tags == ("disputed",)
+
+
 def test_normalize_name() -> None:
     assert normalize_name("Apache HTTP Server") == "apache_http_server"
     assert normalize_name("  OpenSSH (portable) ") == "openssh_portable"

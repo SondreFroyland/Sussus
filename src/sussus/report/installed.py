@@ -159,7 +159,7 @@ def _said(
         if not advice:
             newest = "wprog_newest" if one.get("newest") else "wprog_newest_known"
             say(f"{newest}_line" if one.get("line") else newest)
-        no_fix = f"wprog_no_fix{'_line' if without else ''}{kind}"
+        no_fix = f"wprog_no_fix{'_line' if later else ''}{kind}"
         say(no_fix, NO_UPDATE_PLUGIN_ID, n=flaws, kev=used)
         if advice:  # a later release that does not have fewer of them
             say(f"wprog_later_same{kind}", version=advice.get("version"))
@@ -204,12 +204,13 @@ def _to_do(lang: Lang, one: dict[str, Any]) -> str:
         text = t(lang, "wprog_update", version=advice.get("version"))
         left = int(advice.get("left") or 0)
         return f"{text} {t(lang, 'wprog_left', n=format_count(lang, left))}" if left else text
+    used = int(one.get("exploited") or 0) or len(one.get("possible_exploited") or [])
+    for there, key in ((advice, "wprog_update"), (_dict(one.get("later")), "wprog_move_line")):
+        if used and there.get("exploited") == used:
+            return t(lang, key, version=there.get("version"))
     if one.get("support") in ("ended", "paid"):
         return t(lang, "wprog_move_on")
-    if used := int(one.get("exploited") or 0) or len(one.get("possible_exploited") or []):
-        for there, key in ((advice, "wprog_update"), (_dict(one.get("later")), "wprog_move_line")):
-            if there.get("exploited") == used:
-                return t(lang, key, version=there.get("version"))
+    if used:
         return t(lang, "wprog_ask_vendor")
     return t(lang, "wprog_ask_if") if one.get("not_settled_exploited") else ""
 

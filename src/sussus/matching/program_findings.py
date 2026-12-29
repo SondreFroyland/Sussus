@@ -183,15 +183,18 @@ class ProgramsData:
         newest = advisor.is_newest(installed)
         some = [*found.affected, *found.possible]
         every = [flaw.cve_id for flaw, _ in (*some, *found.not_settled)]
+        exploited = frozenset(cve for cve in every if self.db.kev(cve) is not None)
+        used = exploited.intersection(flaw.cve_id for flaw, _ in found.affected)
+        used = used or exploited.intersection(flaw.cve_id for flaw, _ in found.possible)
         return Judgement(
             affected=self._ranked(flaw.cve_id for flaw, _ in found.affected),
             possible=self._ranked(flaw.cve_id for flaw, _ in found.possible),
             not_settled=self._ranked(flaw.cve_id for flaw, _ in found.not_settled),
             why={flaw.cve_id: v.why for flaw, v in found.possible if v.why is not None},
-            exploited=frozenset(cve for cve in every if self.db.kev(cve) is not None),
+            exploited=exploited,
             newest=newest,
             advice=advisor.advise(installed) if some else None,
-            later=advisor.fixed_later(installed) if some else None,
+            later=advisor.fixed_later(installed, used) if some else None,
             changed=max((flaw.record.modified[:10] for flaw, _ in some), default=""),
         )
 

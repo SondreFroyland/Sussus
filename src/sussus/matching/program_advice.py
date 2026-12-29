@@ -66,11 +66,14 @@ class Advisor:
             return False
         return compare(installed.version, latest) in (0, 1)
 
-    def fixed_later(self, installed: Installed) -> tuple[str, frozenset[str]] | None:
+    def fixed_later(
+        self, installed: Installed, used: frozenset[str] = frozenset()
+    ) -> tuple[str, frozenset[str]] | None:
         """For a release that no later one of its line helps: the newest release of the later
         line that has the fewest of its flaws, and those that it does not have, the possible
         ones too. One that the later release may have, or where nobody says, is not among them.
-        None when there are none."""
+        None when there are none. ``used``: the flaws that count most, because they are
+        exploited."""
         own = self._score(installed)
         counted = own.affected or own.possible
         pool = self._newer(installed)
@@ -79,9 +82,12 @@ class Advisor:
             own_version = installed.version
             above = [one for one in pool if compare(pool[one][-1].version, own_version) == 1]
         lines = [pool[line][-1] for line in above]
-        best = min(
-            lines, key=lambda one: len(counted & self._score(one).not_ruled_out), default=None
-        )
+
+        def left(release: Installed) -> tuple[int, int]:
+            stays = self._score(release).not_ruled_out
+            return len(used & stays), len(counted & stays)
+
+        best = min(lines, key=left, default=None)
         if best is None:
             return None
         gone = (own.affected | own.possible) - self._score(best).not_ruled_out

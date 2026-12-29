@@ -27,6 +27,8 @@ from sussus.matching.program_findings import (
 )
 from sussus.matching.stored import derive
 from sussus.matching.windows_gaps import judged_more, program_gaps
+from sussus.report.i18n import t
+from sussus.report.installed import _to_do
 from sussus.ssh.inventory import CommandRun, SshHostResult
 from sussus.ssh.windows import WindowsInfo
 from sussus.ssh.windows_programs import ListAnswer, ProgramList, read_lists
@@ -456,3 +458,20 @@ def test_a_later_line_that_may_have_the_flaw_is_no_way_out(tmp_path: Path) -> No
         matched = match(db, entry)
     assert matched.record["judged"][0]["later"] is None
     assert "PostgreSQL 18" not in only(matched, NO_UPDATE_PLUGIN_ID).remediation
+
+
+def test_the_later_line_is_the_one_without_the_exploited_flaw(tmp_path: Path) -> None:
+    name = "postgresql:postgresql"
+    other, used = (
+        flaw(name, start_incl="17.0", end_incl="17.99"),
+        flaw(name, start_incl="17.0", end_incl="18.99"),
+    )
+    other["rows"] += [nvd(name, start_incl="19.0", end_incl="19.99")]
+    with made(tmp_path / "v.sqlite", other, used, kev=(1,), eol="postgresql") as db:
+        matched = match(db, [("PostgreSQL 17", f"{NEWEST}-1")])
+        ended = match(db, [("PostgreSQL 14", "14.25-1")])
+    finding, (one,) = only(matched, NO_UPDATE_PLUGIN_ID), matched.record["judged"]
+    assert "PostgreSQL 19" in finding.remediation and "in its version line" in finding.title
+    assert one["later"]["version"].startswith("19.") and one["later"]["exploited"] == 1
+    assert "19." in _to_do("en", one)
+    assert _to_do("en", ended.record["judged"][0]) == t("en", "wprog_move_on")

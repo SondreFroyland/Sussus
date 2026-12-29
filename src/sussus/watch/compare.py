@@ -18,7 +18,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
 
 from sussus.discovery.models import Host, Service
-from sussus.findings.models import CheckRun, Finding, Severity
+from sussus.findings.models import CheckRun, Confidence, Finding, Severity
 from sussus.matching.distro import OS_EOL_PLUGIN_ID, REBOOT_PLUGIN_ID
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
@@ -65,6 +65,7 @@ from sussus.vulndb.sync import DISTRIBUTIONS, stale_sources
 from sussus.watch.steps import (
     END_OF_LIFE,
     FROM_PACKAGES,
+    PROGRAM_FLAWS,
     WINDOWS_UPDATES,
     Doubt,
     HostFacts,
@@ -550,11 +551,18 @@ def _known(
         stored={thing(f): Stored(f.cve, f.kev, f.severity, f.epss) for f in snapshot.findings},
     )
     every = _seen(store, snapshot.scan.id, snapshot.findings).values()
-    known.conditional = {thing(f) for f in every if f.condition}
+    known.conditional = {thing(f) for f in every if _may_not_hold(f)}
     things = _things(every)
     for row in store.steps(snapshot.scan.id):
         known.rows.setdefault(things.get(row.finding_id, row.finding_id), []).append(row)
     return known
+
+
+def _may_not_hold(finding: Finding) -> bool:
+    """Whether the data itself leaves the vulnerability open: it holds on a condition, or may be
+    in the installed version of a program."""
+    possible = finding.plugin_id in PROGRAM_FLAWS and finding.confidence is Confidence.POSSIBLE
+    return bool(finding.condition) or possible
 
 
 def _seen(store: EngagementStore, scan_id: str, findings: Iterable[Finding]) -> dict[str, Finding]:
@@ -780,9 +788,9 @@ class _Before:
         """Whether the data of then had this already: what is new comes from Sussus itself,
         which compares in a new way or reads more of a record.
 
-        When the data is newer too, only a version match can be told apart, one that nobody has
-        told, or that was told with a condition which is gone: no source has changed what it
-        says of the CVE since. Otherwise a host with an old server would get years of
+        When the data is newer too, only a comparison of versions can be told apart, one that
+        nobody has told, or that was told with a condition which is gone: no source has changed
+        what it says of the CVE since. Otherwise a host with an old server would get years of
         vulnerabilities as today's news.
         """
         if self.sources == out.sources:
@@ -790,7 +798,8 @@ class _Before:
         was = {s for s in CVE_SOURCES if self.sources.get(s)}
         now = {s for s in CVE_SOURCES if out.sources.get(s)}
         moved = {s for s in now if self.sources.get(s) != out.sources[s]}
-        if finding.plugin_id != MATCH_PLUGIN_ID or not now <= was or not self._other_way(out):
+        by_version = finding.plugin_id in {MATCH_PLUGIN_ID, *PROGRAM_FLAWS}
+        if not by_version or not now <= was or not self._other_way(out):
             return False
         if not moved.isdisjoint(out.outdated):
             return False  # one that has not said yet when it changed the record
@@ -882,7 +891,7 @@ def _tell(
     later_updates = set()
     # It was told as one that holds on a condition ("only on Windows"), and the data does not
     # say so any more. That can be news, or a source that was read again.
-    lifted = not finding.condition and any(
+    lifted = not _may_not_hold(finding) and any(
         name in known[scan].conditional for scan, name in held.seen_in
     )
     for item in items:

@@ -21,9 +21,11 @@ from typing import Any, NamedTuple
 from sussus.audit.log import AuditError, AuditLog
 from sussus.engagement.models import EngagementError, LoadedEngagement, load_engagement
 from sussus.findings.models import REST, Finding, Severity
+from sussus.matching.program_findings import program_of
 from sussus.matching.stored import MATCHED_PLUGIN_IDS
 from sussus.matching.windows_gaps import read_another
 from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
+from sussus.matching.windows_programs import PROGRAMS
 from sussus.plugins.programs import PRODUCT_CHECK
 from sussus.report.diff import (
     Change,
@@ -65,11 +67,12 @@ from sussus.service.scan import (
 from sussus.ssh.credentials import CredentialsFileError, load_credentials, read_credentials_file
 from sussus.ssh.inventory import LOGGED_IN, SshGap
 from sussus.ssh.windows import NEEDED
+from sussus.ssh.windows_programs import list_of
 from sussus.store.db import EngagementStore
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.sync import outdated_text, stale_sources
 from sussus.watch.compare import decided_by, told_before, told_by
-from sussus.watch.steps import Step, thing
+from sussus.watch.steps import PROGRAM_FLAWS, Step, thing
 
 Prompt = Callable[[str], str]
 # Sends the counts-only headline to the desktop; True when it was shown. Given by the
@@ -336,6 +339,8 @@ def _login_problems(store: EngagementStore, scan: ScanSnapshot) -> dict[str, str
             unread = ["win-dotnet"]
         if unread:
             problems[host] = f"no answer from {', '.join(unread)}"
+        elif (programs := list_of(record)) is not None and not programs.read:
+            problems[host] = "the list of installed programs was not read to its end"
     return problems
 
 
@@ -481,6 +486,7 @@ def _urgency(
     steps, by_watch = history.told_since(last)
     before, compared, kept = dict(steps), set(by_watch), {thing(f) for f in news}
     new_at: dict[str, str] = {}
+    anew = {finding_id for finding_id, judged in judged_by.items() if judged.compared_anew}
 
     def count_from(run: str, what: str, *names: str) -> dict[str, Step]:
         """What was told of ``what`` since ``run``, also under other ``names``."""
@@ -495,7 +501,10 @@ def _urgency(
     for finding in news:
         what = thing(finding)
         judged = judged_by.get(finding.id, Judged(first, False, ()))
-        if judged.run != last:
+        if finding.plugin_id in PROGRAM_FLAWS:
+            # Its id says nothing of what was told: an update or a poor night changes it.
+            before[what] = count_from(history.same_since(finding), what)
+        elif judged.run != last:
             before[what] = count_from(judged.run, what)
         # What was told of it at one name says nothing about another.
         told_at = history.told_since(judged.run)[1].get(what, set())
@@ -525,7 +534,10 @@ def _urgency(
         unnamed = bool(finding.cve) and told.keys() == {""}
         if what != finding.id and (unnamed or notice.Urgency(before, now).worse(what)):
             before[what] = count_from(history.same_since(finding), what)
-    anew = {finding_id for finding_id, judged in judged_by.items() if judged.compared_anew}
+        # A program has one finding for all its flaws: a new way of comparing adds some to it.
+        more = finding.plugin_id in PROGRAM_FLAWS and notice.Urgency(before, now).worse(what)
+        if more and compared_anew(finding, ScanSnapshot.from_store(store, run), new):
+            anew.add(finding.id)
     decided = decided_by(store, new.scan.id)
     return notice.Urgency(before, now, compared, decided, kept, new_at, anew)
 
@@ -543,6 +555,7 @@ class _History:
         self._untold = {i: one[HELD_BACK] for i, one in self._infos.items() if HELD_BACK in one}
         self._told: dict[str, tuple[dict[str, dict[str, Step]], dict[str, set[str]]]] = {}
         self._had: dict[str, dict[str, set[str]]] = {}
+        self._programs: dict[str, dict[str, dict[str, Any]]] = {}
 
     def told_since(self, run: str) -> tuple[dict[str, dict[str, Step]], dict[str, set[str]]]:
         if run not in self._told:
@@ -571,11 +584,7 @@ class _History:
             held = self._untold.get(scan_id, ())
             if held is None or not self.kept_steps(scan_id):
                 continue
-            if scan_id not in self._had:
-                had = self._had[scan_id] = {}
-                for f in self._store.findings(scan_id):
-                    had.setdefault(thing(f), set()).add(f.id)
-            ids = {one for name in names for one in self._had[scan_id].get(name, ())}
+            ids = {one for name in names for one in self._things_of(scan_id).get(name, ())}
             if ids and not ids <= set(held):
                 return scan_id, True
             if not ids:
@@ -590,22 +599,65 @@ class _History:
                     break
         return without, False
 
+    def _things_of(self, scan_id: str) -> dict[str, set[str]]:
+        """The ids of a scan's findings, by ``thing``."""
+        if scan_id not in self._had:
+            had = self._had[scan_id] = {}
+            for f in self._store.findings(scan_id):
+                had.setdefault(thing(f), set()).add(f.id)
+        return self._had[scan_id]
+
     def same_since(self, finding: Finding) -> str:
         """The first scan after the last one that showed another build of the Windows host,
-        another .NET Framework or another OpenSSH server. What was told before that is of
-        something else: a flaw that comes back is news."""
+        another .NET Framework, another OpenSSH server, or an installed program that was gone or
+        repaired. What was told before that is of something else: a flaw that comes back is
+        news."""
         record = self._new.ssh_hosts.get(finding.host) or {}
         first = self._new.scan.id
         for scan_id in reversed(self.scans):
             if finding.plugin_id == OPENSSH_PLUGIN_ID:
                 then = ScanSnapshot.from_store(self._store, scan_id)
                 other = shown_gone(finding, self._new, then)
+            elif finding.plugin_id in PROGRAM_FLAWS:
+                other = self._program_was_other(finding, scan_id)
             else:
                 other = read_another(finding, record, _login_of(self._store, scan_id, finding.host))
             if other:
                 break
             first = scan_id
         return first
+
+    def _program_was_other(self, finding: Finding, scan_id: str) -> bool:
+        """Whether a scan showed that the host did not have the installed program then, or had
+        another version of it without a known flaw. A list that was not read whole says nothing,
+        nor does a name in it that Sussus could not read as the program."""
+        program, then = program_of(finding), self._programs_of(scan_id).get(finding.host)
+        if program is None or then is None or thing(finding) in self._things_of(scan_id):
+            return False
+        names = tuple(p.name for p in PROGRAMS if p.key == program[0])
+        if any(one.startswith(names) for one in (*then["not_compared"], *then["resembling"])):
+            return False
+        now = self._programs_of(self._new.scan.id).get(finding.host) or {"judged": []}
+        had, has = (
+            [o["versions"] for o in one["judged"] if (o["program"], o["line"]) == program]
+            for one in (then, now)
+        )
+        return had != has
+
+    def _programs_of(self, scan_id: str) -> dict[str, dict[str, Any]]:
+        """What a scan judged of the installed programs, by host: where the list was read whole
+        and compared."""
+        if scan_id not in self._programs:
+            judged = {
+                str(one.get("host")): (one.get("matching") or {}).get("programs") or {}
+                for one in self._store.ssh_hosts(scan_id)
+            }
+            self._programs[scan_id] = {
+                host: one
+                for host, one in judged.items()
+                if one.get("checked") and not one["unread"]
+            }
+        return self._programs[scan_id]
 
 
 def _login_of(store: EngagementStore, scan_id: str, host: str) -> dict[str, Any]:

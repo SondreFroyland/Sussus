@@ -16,6 +16,7 @@ import pytest
 
 from sussus.discovery.models import Host, Service
 from sussus.findings.models import ComponentSeen, Confidence, Finding, Severity
+from sussus.matching.program_findings import program_of
 from sussus.matching.windows import KEV_PLUGIN_ID
 from sussus.matching.windows_host import has_esu
 from sussus.matching.windows_missing import (
@@ -32,19 +33,31 @@ from sussus.report.model import build_report
 from sussus.report.since import SinceScan, counted, since_scan
 from sussus.report.verdict import host_verdicts
 from sussus.scan.runner import ScanSummary
+from sussus.schedule import notice
+from sussus.service import scan as scan_service
+from sussus.service import schedule as schedule_service
 from sussus.service.scan import finalize_findings
-from sussus.service.schedule import HELD_BACK, _History
+from sussus.service.schedule import HELD_BACK, _History, _login_problems
 from sussus.ssh.inventory import CommandRun, SshHostResult
+from sussus.ssh.windows_programs import ProgramView, not_run
 from sussus.store.db import EngagementStore
 from sussus.vulndb.db import VulnDb
-from sussus.vulndb.models import CveRecord, EolRelease, KevEntry, WindowsFix
+from sussus.vulndb.models import (
+    Affected,
+    CveRecord,
+    EolProduct,
+    EolRelease,
+    KevEntry,
+    WindowsFix,
+)
 from sussus.vulndb.sources.kev import parse_catalog
 from sussus.vulndb.sources.msrc import parse_document
 from sussus.watch.compare import Comparison
-from sussus.watch.steps import Doubt, Judge, Step
-from sussus.watch.text import Lang, headline, lines, render, table
-from tests.unit.test_matcher import nvd
-from tests.unit.test_watch import World, computed, day, noticed
+from sussus.watch.steps import Doubt, Judge, Step, thing
+from sussus.watch.text import Lang, headline, lines, render, table, tally
+from tests.installed import program_list
+from tests.unit.test_matcher import cna, nvd
+from tests.unit.test_watch import World, computed, day, notice_of, noticed
 from tests.unit.test_windows_missing import (
     ADDRESS,
     DOTNET,
@@ -870,10 +883,16 @@ def test_the_names_of_updates_are_translated(world: World) -> None:
 # -- the notice of a scheduled scan --------------------------------------------------------
 
 
-def night(world: World, when: float, result: SshHostResult, version: str = "10.0.20348") -> str:
+def night(
+    world: World,
+    when: float,
+    result: SshHostResult,
+    version: str = "10.0.20348",
+    with_data: bool = True,
+) -> str:
     """A run of the schedule, on a host that says its version to the network too."""
-    seen = SEEN.model_copy(update={"version": version})
-    return world.scan(when, HOST, components=(seen,), ssh=(result,), info={"schedule": "nightly"})
+    seen, info = SEEN.model_copy(update={"version": version}), {"schedule": "nightly"}
+    return world.scan(when, HOST, components=(seen,), ssh=(result,), with_data=with_data, info=info)
 
 
 def packages_unread(build: int, revision: int) -> SshHostResult:
@@ -1257,3 +1276,586 @@ def test_a_decision_holds_for_the_flaws_it_was_made_about(world: World, state: s
     new = night(world, 2, login(revision=5761))
     now = finding_of(world, new)
     assert now is not None and noticed(world, old, new) == ([now.id], [])
+
+
+# -- installed programs (docs/ssh-windows-programs.md section 7) ---------------------------
+
+PUTTY = ("PuTTY release 0.78 (64-bit)", "0.78.0.0")
+PUTTY_LATER = ("PuTTY release 0.79 (64-bit)", "0.79.0.0")
+PUTTY_UNKNOWN = ("PuTTY development snapshot 2026-12-01", "2026.12")
+PUTTY_FIXED = ("PuTTY release 0.80 (64-bit)", "0.80.0.0")
+CHROME = ("Google Chrome", "143.0.7499.40")
+TOMCAT = ("Apache Tomcat 9.0 Tomcat9 (remove only)", "9.0.113")
+VLC = ("VLC media player", "3.0.20")
+IN_PUTTY = nvd("putty", "putty", end_excl="0.80")
+FIXED_AT_ONCE = nvd("putty", "putty", end_excl="0.79")
+VENDOR_ROW = cna("putty", "putty", "putty", start_incl="0", end_excl="0.80")
+CHROMES_OWN_ROW = cna("chrome", "google", "chrome", start_incl="0", end_excl="143.0.7499.110")
+MAYBE_IN_PUTTY = replace(IN_PUTTY, conditional=True, platforms="apple:macos")
+IN_CHROME = nvd("google", "chrome", end_excl="143.0.7499.110")
+ONE, TWO, THREE = "CVE-2026-1001", "CVE-2026-1002", "CVE-2026-1003"
+
+
+def with_programs(*entries: tuple[str, str]) -> SshHostResult:
+    """A host with every update of Windows, and these programs in the 64-bit list."""
+    return replace(login(), programs=program_list(entries))
+
+
+def flaws(result: Comparison) -> list[tuple[str, Step, str, Doubt | None]]:
+    """What is news of the installed programs."""
+    return sorted(
+        (one.item.cve, one.item.step, one.why, one.item.doubt)
+        for found in result.news
+        if program_of(found.finding) is not None
+        for one in found.new
+    )
+
+
+def program_finding(world: World, scan: str) -> Finding:
+    store = world.store()
+    try:
+        (found,) = [f for f in store.findings(scan) if program_of(f) is not None]
+    finally:
+        store.close()
+    return found
+
+
+def lines_of(world: World, name: str, *releases: EolRelease) -> None:
+    with world.db.transaction():
+        world.db.replace_eol([EolProduct(name, releases=releases)])
+    world.synced("eol")
+
+
+def test_a_flaw_of_an_installed_program_is_told_once_whatever_the_id(world: World) -> None:
+    world.cve(ONE, IN_PUTTY, score=5.0)
+    scan = world.scan(1, HOST, ssh=(with_programs(PUTTY),))
+    first = program_finding(world, scan)
+    assert flaws(world.look(2)) == []  # the scan told of it
+    world.cve(TWO, IN_PUTTY, score=9.8)
+    assert flaws(world.look(3)) == [(TWO, Step.SERIOUS, "new", None)]
+    assert flaws(world.look(4)) == []
+    # The id names the exploited flaws: a new one repeats nothing.
+    exploited(world, ONE)
+    result = world.look(5)
+    assert flaws(result) == [(ONE, Step.EXPLOITED, "exploited", None)]
+    (found,) = result.found
+    assert found.finding.id != first.id
+    assert [one.finding.id for one in since(world, scan).found] == [found.finding.id]
+    assert flaws(world.look(6)) == []
+    assert len(counted([first], since(world, scan).later())) == 1
+
+
+def test_a_program_that_updates_itself_is_only_listed_until_it_is_exploited(world: World) -> None:
+    scan = world.scan(1, HOST, ssh=(with_programs(CHROME),))
+    world.cve(ONE, IN_CHROME, score=9.8)
+    result = world.look(2)
+    assert flaws(result) == [(ONE, Step.LISTED, "new", Doubt.SELF_UPDATING)]
+    assert headline([result]) == ""
+    assert since(world, scan).later() == []  # probably gone by now: it does not count
+    exploited(world, ONE)
+    result = world.look(3)
+    assert flaws(result) == [(ONE, Step.EXPLOITED, "exploited", Doubt.SELF_UPDATING)]
+    assert "1 exploited" in headline([result])
+    assert [f.confidence for f in since(world, scan).later()] == [Confidence.POSSIBLE]
+    assert flaws(world.look(4)) == []
+
+
+SEVEN_ZIP = ("7-Zip 25.00 (x64)", "25.00")
+IN_SEVEN_ZIP = nvd("7-zip", "7-zip", end_incl="25.00")
+FIXED_BY_THE_VENDOR = cna("7-zip", "7-zip", "7-zip", start_incl="0", end_excl="25.00")
+JENKINS = ("Jenkins 2.580", "2.580")
+IN_JENKINS = nvd("jenkins", "jenkins", end_excl="2.588")
+POSTGRESQL = ("PostgreSQL 16 ", "16.2-1")
+IN_POSTGRESQL = nvd("postgresql", "postgresql", start_incl="16.0", end_excl="16.4")
+SHOWS_16_1 = Service(
+    port=5432, name="postgresql", cpe23=("cpe:2.3:a:postgresql:postgresql:16.1:*:*:*:*:*:*:*",)
+)
+UP_TO_IT = nvd("putty", "putty", end_incl="0.78")
+NOT_SURE = (Step.LISTED, Doubt.NOT_SURE)
+
+
+@pytest.mark.parametrize(
+    ("entry", "row", "vendor", "port", "expected"),
+    [
+        pytest.param(SEVEN_ZIP, IN_SEVEN_ZIP, FIXED_BY_THE_VENDOR, None, NOT_SURE, id="possible"),
+        pytest.param(JENKINS, IN_JENKINS, None, None, NOT_SURE, id="the entry can be an old one"),
+        pytest.param(
+            POSTGRESQL, IN_POSTGRESQL, None, SHOWS_16_1, NOT_SURE, id="a port shows another"
+        ),
+        # The flaw is sure. Only whether there is a release without it is not.
+        pytest.param(PUTTY, UP_TO_IT, None, None, (Step.SERIOUS, None), id="no fix is named"),
+    ],
+)
+def test_a_flaw_that_may_not_be_there_is_only_listed_until_it_is_exploited(
+    world: World,
+    entry: tuple[str, str],
+    row: Affected,
+    vendor: Affected | None,
+    port: Service | None,
+    expected: tuple[Step, Doubt | None],
+) -> None:
+    host = HOST if port is None else HOST.model_copy(update={"services": (*HOST.services, port)})
+    world.synced("cvelist")
+    world.scan(1, host, ssh=(with_programs(entry),))
+    world.now = day(2)
+    if vendor is not None:
+        with world.db.transaction():
+            world.db.upsert_cves("cvelist", [CveRecord(ONE, affected=(vendor,))])
+        world.synced("cvelist")
+    world.cve(ONE, row, score=9.8)
+    result = world.look(2)
+    assert flaws(result) == [(ONE, expected[0], "new", expected[1])]
+    assert (Doubt.NOT_SURE in {d for one in lines(result.found) for d in one.doubts}) == (
+        "not certain that the installed version has it" in render(result, everything=True)
+    )
+    exploited(world, ONE)
+    assert flaws(world.look(3)) == [(ONE, Step.EXPLOITED, "exploited", expected[1])]
+
+
+def test_the_newest_release_is_told_of_only_when_a_flaw_is_exploited(world: World) -> None:
+    lines_of(world, "tomcat", EolRelease("9.0", latest="9.0.113"))
+    scan = world.scan(1, HOST, ssh=(with_programs(TOMCAT),))
+    world.cve(ONE, nvd("apache", "tomcat", start_incl="9.0.0", end_incl="9.0.113"), score=9.8)
+    assert flaws(world.look(2)) == []  # no finding until there is something to do
+    exploited(world, ONE)
+    result = world.look(3)
+    assert flaws(result) == [(ONE, Step.EXPLOITED, "new", None)]
+    (line,) = lines(result.found)
+    assert (line.name, line.fix) == ("Apache Tomcat 9.0.113", ("not_released", ""))
+    assert flaws(world.look(4)) == []
+    # Told of this program and line: the release that fixes it changes the advice, silently.
+    world.cve(ONE, nvd("apache", "tomcat", start_incl="9.0.0", end_excl="9.0.114"), score=9.8)
+    lines_of(world, "tomcat", EolRelease("9.0", latest="9.0.114"))
+    result = world.look(5)
+    assert flaws(result) == []
+    (line,) = lines(result.found)
+    assert line.fix == ("at_least", "9.0.114")
+    assert len(since(world, scan).found) == 1
+
+
+def test_a_version_line_is_news_the_day_its_support_ends(world: World) -> None:
+    lines_of(world, "tomcat", EolRelease("9.0", latest="9.0.113", eol_from="2026-12-10"))
+    scan = world.scan(1, HOST, ssh=(with_programs(TOMCAT),))
+    assert flaws(world.look(8)) == []
+    result = world.look(9)
+    assert flaws(result) == [("", Step.SERIOUS, "end_of_life", None)]
+    (line,) = lines(result.found)
+    assert (line.name, line.fix) == ("Apache Tomcat 9.0.113", ("supported", ""))
+    assert "no longer gets security updates" in render(result)
+    assert flaws(world.look(10)) == []
+    # A program counts once for its end of life and its flaws.
+    world.cve(ONE, nvd("apache", "tomcat", start_incl="9.0.0", end_incl="9.0.113"), score=9.8)
+    result = world.look(11)
+    assert [one[0] for one in flaws(result)] == [ONE]
+    assert len(since(world, scan).found) == 2
+    assert tally(result.found) == (1, 0)
+
+
+def test_a_login_from_before_the_list_was_read_says_nothing_of_programs(world: World) -> None:
+    world.cve(ONE, IN_PUTTY, score=9.8)
+    scan = world.scan(1, HOST, ssh=(login(),))
+    store = world.store()
+    (record,) = store.ssh_hosts(scan)
+    store.close()
+    assert "programs" not in record and "programs" not in record["matching"]
+    assert world.look(2).found == []
+
+
+@pytest.mark.parametrize("missing", ["kev", "nvd", "cvelist"])
+def test_a_source_that_is_gone_makes_no_news_of_a_program(world: World, missing: str) -> None:
+    """The night it is gone, and the night after."""
+    world.synced("cvelist")
+    world.cve(ONE, IN_PUTTY, score=9.8)
+    exploited(world, ONE)
+    scan = world.scan(1, HOST, ssh=(with_programs(PUTTY),))
+    world.now = day(2)
+    with world.db.transaction():
+        world.db.upsert_cves("cvelist", [CveRecord(TWO, affected=(VENDOR_ROW,))])
+    world.synced("cvelist")
+    assert [one[0] for one in flaws(world.look(2))] == [TWO]
+    whole = world.db
+    world.db = VulnDb(world.path.parent / "poor.sqlite")
+    if missing != "nvd":
+        world.cve(ONE, IN_PUTTY, score=9.8)
+    if missing != "cvelist":
+        with world.db.transaction():
+            world.db.upsert_cves("cvelist", [CveRecord(TWO, affected=(VENDOR_ROW,))])
+        world.synced("cvelist")
+    if missing != "kev":
+        with world.db.transaction():
+            world.db.replace_kev(world.kev or [KevEntry(ONE, "2026-12-01")])
+        world.synced("kev")
+    result = world.look(3)
+    assert missing in result.missing and flaws(result) == []
+    assert [one.item.cve for found in since(world, scan).found for one in found.told] == [TWO]
+    world.db.close()
+    world.db = whole
+    assert flaws(world.look(4)) == []
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_program_in_words(world: World, language: Lang) -> None:
+    lines_of(world, "tomcat", EolRelease("9.0", latest="9.0.113"))
+    world.scan(1, HOST, ssh=(with_programs(PUTTY, CHROME, TOMCAT, VLC),))
+    up_to_it = nvd("videolan", "vlc_media_player", end_incl="3.0.20")
+    world.cve(ONE, IN_PUTTY, IN_CHROME, up_to_it, score=9.8)
+    world.cve(TWO, nvd("apache", "tomcat", start_incl="9.0.0", end_incl="9.0.113"), score=9.8)
+    exploited(world, TWO)
+    said = {row["name"]: (row["fix"], row["notes"]) for row in table(world.look(2).found, language)}
+    english = language == "en"
+    assert said == {
+        "PuTTY 0.78": (
+            "update to 0.80 or later" if english else "oppdater til 0.80 eller nyere",
+            [],
+        ),
+        "VLC media player 3.0.20": (
+            "update to a release later than 3.0.20"
+            if english
+            else "oppdater til en utgave nyere enn 3.0.20",
+            [],
+        ),
+        "Google Chrome 143.0.7499.40": (
+            "update to 143.0.7499.110 or later"
+            if english
+            else "oppdater til 143.0.7499.110 eller nyere",
+            [
+                "it installs updates by itself: probably done by now"
+                if english
+                else "oppdateringer installeres automatisk: trolig gjort nå"
+            ],
+        ),
+        "Apache Tomcat 9.0.113": (
+            "no release fixes it yet: limit who and what can reach the program, or remove it"
+            if english
+            else "ingen utgave retter det ennå: begrens hvem og hva som når programmet,"
+            " eller fjern det",
+            [],
+        ),
+    }
+
+
+OLD_FLAW = "2020-05-01"  # last changed long before the first scan
+
+
+def test_what_only_a_newer_sussus_reads_of_a_program_stays_apart(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first flaw may be on macOS only, as the older Sussus read it. The second it did not
+    read at all, and a source has changed the third since."""
+    monkeypatch.setattr(scan_service, "fingerprint", lambda: "older")
+    world.cve(ONE, MAYBE_IN_PUTTY, score=9.8, changed=OLD_FLAW)
+    first = world.scan(1, HOST, ssh=(with_programs(PUTTY),))
+    assert program_finding(world, first).confidence is Confidence.POSSIBLE
+    world.now = day(3)
+    world.cve(ONE, IN_PUTTY, score=9.8, changed=OLD_FLAW)
+    world.cve(TWO, IN_PUTTY, score=9.8, changed=OLD_FLAW)
+    world.cve(THREE, IN_PUTTY, score=9.8, changed=day(2).isoformat())
+    result = world.look(3)
+    assert {cve: why for cve, _, why, _ in flaws(result)} == {
+        ONE: "reads_more",
+        TWO: "reads_more",
+        THREE: "new",
+    }
+    assert flaws(world.look(4)) == []
+
+
+# -- installed programs in the notice of a scheduled scan ---------------------------------
+
+
+def program_night(world: World, when: float, *entries: tuple[str, str]) -> str:
+    return night(world, when, with_programs(*entries))
+
+
+def noted(world: World, old: str, new: str, *, floor: Severity = Severity.HIGH) -> list[str]:
+    """What the notice says of programs: the new findings, and the flaws of the known ones that
+    are more urgent."""
+    item, store = notice_of(world, old, new, floor), world.store()
+    mine = {f.id for f in store.findings(new) if program_of(f) is not None}
+    store.close()
+    return [f["title"] for f in item.new_findings if f["id"] in mine] + [
+        ", ".join(f["cves"]) for f in item.worse_findings if f["id"] in mine
+    ]
+
+
+def test_a_program_finding_under_another_id_is_told_once(world: World) -> None:
+    world.cve(ONE, IN_PUTTY, score=9.8)
+    world.cve(TWO, FIXED_AT_ONCE, score=9.8)
+    nights = [program_night(world, 0), program_night(world, 1, PUTTY)]
+    assert noted(world, *nights) == ["PuTTY 0.78: 2 known flaws (update to 0.80)"]
+    nights.append(program_night(world, 2, PUTTY))
+    assert noted(world, *nights[-2:]) == []
+    exploited(world, TWO)
+    nights.append(program_night(world, 3, PUTTY))
+    told_now = "PuTTY 0.78: 2 known flaws, 1 of them exploited (update to 0.80)"
+    assert noted(world, *nights[-2:], floor=Severity.CRITICAL) == [told_now]
+    nights.append(program_night(world, 4, PUTTY))
+    assert noted(world, *nights[-2:], floor=Severity.LOW) == []
+    # An update that takes the exploited flaw away leaves one that was told.
+    nights.append(program_night(world, 5, PUTTY_LATER))
+    ids = {program_finding(world, one).id for one in nights[1:]}
+    assert len(ids) == 2 and program_finding(world, nights[-1]).cve == (ONE,)
+    assert noted(world, *nights[-2:], floor=Severity.LOW) == []
+
+
+def test_one_more_flaw_in_a_known_program_is_told(world: World) -> None:
+    world.cve(ONE, IN_PUTTY, score=9.8)
+    first = program_night(world, 0, PUTTY)
+    world.cve(TWO, IN_PUTTY, score=7.5)
+    second = program_night(world, 1, PUTTY)
+    item = notice_of(world, first, second)
+    (row,) = item.worse_findings
+    assert (row["cves"], row["exploited"], row["where"]) == ([TWO], False, ADDRESS)
+    assert noted(world, second, program_night(world, 2, PUTTY)) == []
+
+
+def test_the_notice_is_silent_about_a_program_that_updates_itself(world: World) -> None:
+    """Until a flaw is exploited, whatever ``--min-severity`` says."""
+    first = program_night(world, 0, CHROME)
+    world.cve(ONE, IN_CHROME, score=9.8)
+    second = program_night(world, 1, CHROME)
+    assert noted(world, first, second, floor=Severity.LOW) == []
+    world.cve(TWO, IN_CHROME, score=9.8)
+    third = program_night(world, 2, CHROME)
+    assert noted(world, second, third, floor=Severity.LOW) == []
+    exploited(world, TWO)
+    fourth = program_night(world, 3, CHROME)
+    assert len(noted(world, third, fourth, floor=Severity.CRITICAL)) == 1
+    assert noted(world, fourth, program_night(world, 4, CHROME), floor=Severity.LOW) == []
+
+
+@pytest.mark.parametrize("watched", [True, False])
+def test_what_watch_told_of_a_program_is_not_in_the_notice(world: World, watched: bool) -> None:
+    world.cve(ONE, IN_PUTTY, score=9.8)
+    first = program_night(world, 0, PUTTY)
+    exploited(world, ONE)
+    if watched:
+        assert flaws(world.look(0.5)) == [(ONE, Step.EXPLOITED, "exploited", None)]
+    second = program_night(world, 1, PUTTY)
+    assert len(noted(world, first, second)) == (0 if watched else 1)
+
+
+def test_the_notice_tells_the_day_a_version_line_ends(world: World) -> None:
+    lines_of(world, "tomcat", EolRelease("9.0", latest="9.0.113", eol_from="2026-12-10"))
+    nights = [program_night(world, when, TOMCAT) for when in (8, 9, 10)]
+    assert noted(world, *nights[:2]) == ["Apache Tomcat 9.0.113 is out of support"]
+    assert noted(world, *nights[1:]) == []
+
+
+def list_cut(*entries: tuple[str, str]) -> SshHostResult:
+    """The 32-bit list was not read."""
+    result = with_programs(*entries)
+    assert result.programs is not None
+    result.programs.views["32"] = ProgramView("timeout")
+    return result
+
+
+@pytest.mark.parametrize("entry", [PUTTY, CHROME])
+@pytest.mark.parametrize(
+    "poor",
+    ["no list", "half a list", "no login", "no database", "no kev", "no cvelist", "no nvd"],
+)
+def test_the_night_after_a_poor_one_brings_no_false_news(
+    world: World, poor: str, entry: tuple[str, str]
+) -> None:
+    """One flaw is exploited, and one only the CVE List knows. When a third is exploited later,
+    that is told."""
+    row, vendor = (IN_PUTTY, VENDOR_ROW) if entry is PUTTY else (IN_CHROME, CHROMES_OWN_ROW)
+
+    def data(*without: str) -> None:
+        if "nvd" not in without:
+            for cve in (ONE, THREE):
+                world.cve(cve, row, score=9.8)
+        if "cvelist" not in without:
+            with world.db.transaction():
+                world.db.upsert_cves("cvelist", [CveRecord(TWO, affected=(vendor,))])
+            world.synced("cvelist")
+
+    data()
+    exploited(world, ONE)
+    first = program_night(world, 0, entry)
+    whole = world.db
+    if poor in ("no kev", "no cvelist", "no nvd"):
+        world.db = VulnDb(world.path.parent / "poor.sqlite")
+        data(poor.removeprefix("no "))
+        if poor != "no kev":
+            exploited(world, ONE)
+    read = {
+        "no list": replace(login(), programs=not_run()),
+        "half a list": list_cut(),
+        "no login": FAILED,
+    }
+    result = read.get(poor, with_programs(entry))
+    second = night(world, 1, result, with_data=poor != "no database")
+    assert noted(world, first, second, floor=Severity.LOW) == []
+    if world.db is not whole:
+        world.db.close()
+        world.db = whole
+    third = program_night(world, 2, entry)
+    assert noted(world, second, third, floor=Severity.LOW) == []
+    exploited(world, ONE, THREE)
+    assert len(noted(world, third, program_night(world, 3, entry), floor=Severity.CRITICAL)) == 1
+
+
+@pytest.mark.parametrize("poor", ["no list", "no login"])
+def test_a_flaw_that_is_exploited_on_a_poor_night_is_told_by_the_next(
+    world: World, poor: str
+) -> None:
+    world.cve(ONE, IN_CHROME, score=9.8)
+    first = program_night(world, 0, CHROME)
+    exploited(world, ONE)
+    result = FAILED if poor == "no login" else replace(login(), programs=not_run())
+    second = night(world, 1, result)
+    assert noted(world, first, second, floor=Severity.LOW) == []
+    third = program_night(world, 2, CHROME)
+    assert len(noted(world, second, third)) == 1
+    assert noted(world, third, program_night(world, 3, CHROME)) == []
+
+
+@pytest.mark.parametrize(
+    ("between", "news"),
+    [
+        ("gone", True),
+        ("repaired", True),
+        ("another name", False),  # it can be the program
+        ("half a list", False),
+        ("no login", False),
+        ("no kev", False),  # the finding had another id
+        ("no flaw", False),  # NVD took it back for a day: the version was the same
+    ],
+)
+def test_a_program_that_comes_back_with_its_flaw_is_news(
+    world: World, between: str, news: bool
+) -> None:
+    world.cve(ONE, IN_PUTTY, score=9.8)
+    exploited(world, ONE)
+    first = program_night(world, 0, PUTTY)
+    whole = world.db
+    if between in ("no kev", "no flaw"):
+        world.db = VulnDb(world.path.parent / "poor.sqlite")
+        world.cve(ONE, *([IN_PUTTY] if between == "no kev" else []), score=9.8)
+    results = {
+        "gone": with_programs(),
+        "repaired": with_programs(PUTTY_FIXED),
+        "another name": with_programs(PUTTY_UNKNOWN),
+        "half a list": list_cut(),
+        "no login": FAILED,
+    }
+    second = night(world, 1, results.get(between, with_programs(PUTTY)))
+    assert noted(world, first, second, floor=Severity.LOW) == []
+    if world.db is not whole:
+        world.db.close()
+        world.db = whole
+    third = program_night(world, 2, PUTTY)
+    assert len(noted(world, second, third)) == (1 if news else 0)
+    assert noted(world, third, program_night(world, 3, PUTTY)) == []
+
+
+def test_flaws_that_only_a_new_comparison_finds_in_a_program_are_a_number(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The rules themselves are ``diff``'s: that the older scan could tell, and rule V. Here
+    they hold for every finding."""
+    asked = []
+
+    def by_the_new_way(finding: Finding, *_: ScanSnapshot) -> bool:
+        asked.append(finding.title)
+        return True
+
+    monkeypatch.setattr(schedule_service, "compared_anew", by_the_new_way)
+    monkeypatch.setattr(schedule_service, "shown_gone", lambda *_: True)
+    first = program_night(world, 0, PUTTY, VLC)
+    world.cve(ONE, IN_PUTTY, score=9.8)
+    second = program_night(world, 1, PUTTY, VLC)
+    item = notice_of(world, first, second)
+    assert (item.new_findings, item.worse_findings, item.compared_anew) == ([], [], 1)
+    # One more in a finding that is known, and one in another program that is exploited.
+    world.cve(TWO, IN_PUTTY, score=9.8)
+    world.cve(THREE, nvd("videolan", "vlc_media_player", end_excl="3.0.21"), score=9.8)
+    exploited(world, THREE)
+    third = program_night(world, 2, PUTTY, VLC)
+    item = notice_of(world, second, third)
+    assert [f["title"] for f in item.new_findings] == [
+        "VLC media player 3.0.20: 1 known flaw, which is exploited (update to 3.0.21)"
+    ]
+    assert (item.worse_findings, item.compared_anew) == ([], 1)
+    asked.clear()
+    assert not notice_of(world, third, program_night(world, 3, PUTTY, VLC)).worth_telling
+    assert asked == []  # that comparison reads a whole scan
+
+
+def test_the_same_with_the_rules_of_the_diff(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(scan_service, "fingerprint", lambda: "one")
+    before, told = program_night(world, 1, PUTTY, VLC), []
+    for when, (way, cve, changed) in enumerate(
+        [("two", ONE, OLD_FLAW), ("three", TWO, OLD_FLAW), ("three", THREE, day(4).isoformat())], 2
+    ):
+        monkeypatch.setattr(scan_service, "fingerprint", lambda way=way: way)
+        world.cve(cve, IN_PUTTY, score=9.8, changed=changed)
+        after = program_night(world, when, PUTTY, VLC)
+        item = notice_of(world, before, after)
+        told.append((len(item.new_findings), len(item.worse_findings), item.compared_anew))
+        before = after
+    assert told == [(0, 0, 1), (0, 0, 1), (0, 1, 0)]
+
+
+def test_the_first_night_that_reads_the_list_tells_what_it_finds(world: World) -> None:
+    world.cve(ONE, IN_PUTTY, score=9.8)
+    world.cve(TWO, IN_CHROME, score=9.8)  # Chrome updates itself: told only when exploited
+    before = night(world, 1, login())
+    first = program_night(world, 2, PUTTY, CHROME)
+    assert noted(world, before, first) == ["PuTTY 0.78: 1 known flaw (update to 0.80)"]
+    assert noted(world, first, program_night(world, 3, PUTTY, CHROME)) == []
+
+
+def test_an_exploited_flaw_has_its_name_also_when_only_sussus_compares_anew(world: World) -> None:
+    world.cve(ONE, IN_PUTTY, score=9.8)
+    finding = program_finding(world, program_night(world, 0, PUTTY))
+    what = thing(finding)
+    counts = []
+    for step in (Step.SERIOUS, Step.EXPLOITED):
+        urgency = notice.Urgency(
+            before={what: {ONE: Step.SERIOUS}},
+            now={what: {ONE: Step.SERIOUS, TWO: step}},
+            kept={what},
+            compared_anew={finding.id},
+        )
+        item = notice.Notice(world.now, "E", "nightly")
+        notice.changes(item, [], [], [], {}, Severity.HIGH, urgency, [finding])
+        counts.append((item.compared_anew, [row["cves"] for row in item.worse_findings]))
+    assert counts == [(1, []), (0, [[TWO]])]
+
+
+@pytest.mark.parametrize("state", ["accepted_risk", "false_positive"])
+def test_a_decision_on_a_program_holds_until_another_flaw_is_exploited(
+    world: World, state: str
+) -> None:
+    world.cve(ONE, IN_PUTTY, score=9.8)
+    first = program_night(world, 0, PUTTY)
+    world.triage(program_finding(world, first).id, state)
+    world.cve(TWO, IN_PUTTY, score=9.8)
+    second = program_night(world, 1, PUTTY)
+    assert noted(world, first, second, floor=Severity.LOW) == [] and flaws(world.look(1.5)) == []
+    exploited(world, TWO)
+    assert len(noted(world, second, program_night(world, 2, PUTTY))) == 1
+
+
+def test_the_notice_says_that_the_list_was_not_read(world: World) -> None:
+    said = []
+    for when, result in enumerate((login(), with_programs(PUTTY), list_cut(PUTTY))):
+        scan = night(world, when, result)
+        store = world.store()
+        said.append(_login_problems(store, ScanSnapshot.from_store(store, scan)))
+        store.close()
+    # A scan that was not to read the list has no problem with it.
+    assert said == [{}, {}, {ADDRESS: "the list of installed programs was not read to its end"}]
+
+
+def test_a_program_that_was_updated_or_removed_is_no_longer_watched(world: World) -> None:
+    world.cve(ONE, IN_PUTTY, score=9.8)
+    world.scan(1, HOST, ssh=(with_programs(PUTTY),))
+    world.cve(TWO, IN_PUTTY, score=9.8)
+    assert [found[0] for found in flaws(world.look(2))] == [TWO]
+    world.scan(3, HOST, ssh=(replace(login(), programs=not_run()),))
+    assert len(world.look(4).found) == 1  # that scan did not read the list
+    world.scan(5, HOST, ssh=(with_programs(PUTTY_FIXED),))
+    assert world.look(6).found == []

@@ -13,7 +13,7 @@ from datetime import date, datetime, timedelta
 from enum import IntEnum, StrEnum
 
 from sussus.discovery.models import Host, Service
-from sussus.findings.models import ComponentSeen, Finding, Severity
+from sussus.findings.models import ComponentSeen, Confidence, Finding, Severity
 from sussus.matching.distro import (
     NO_UPDATE_PLUGIN_ID,
     OS_EOL_PLUGIN_ID,
@@ -27,12 +27,16 @@ from sussus.matching.distro import (
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.eol import packaged_by, versioned_cpes
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
+from sussus.matching.program_findings import EOL_PLUGIN_ID as PROGRAM_EOL_PLUGIN_ID
+from sussus.matching.program_findings import NO_UPDATE_PLUGIN_ID as PROGRAM_NO_UPDATE_PLUGIN_ID
+from sussus.matching.program_findings import OUTDATED_PLUGIN_ID, program_of
 from sussus.matching.stored import Derived, listed_versions
 from sussus.matching.windows import EOL_PLUGIN_ID as WINDOWS_EOL_PLUGIN_ID
 from sussus.matching.windows import KEV_OTHER_PLUGIN_ID
 from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV_PLUGIN_ID
 from sussus.matching.windows_missing import DOTNET_PLUGIN_ID, UPDATE_PLUGIN_ID
 from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
+from sussus.matching.windows_programs import PROGRAMS
 from sussus.ssh.inventory import SshHostResult
 from sussus.vulndb.db import VulnDb
 
@@ -55,16 +59,23 @@ class Doubt(StrEnum):
     REBUILD = "rebuild"  # Red Hat has the fix, the host's own distribution names none
     SELF_UPDATING = "self_updating"
     LATER_UPDATE = "later_update"  # Windows may have installed it by itself since the login
+    # The sources do not settle whether the installed version has it, or the program may have
+    # another version than the list says.
+    NOT_SURE = "not_sure"
     NOT_SEEN = "not_seen"  # a newer scan saw something else at the address
 
 
 SERIOUS_EPSS = 0.1
 # A CVE that entered KEV this long after it was published: a distribution had time to fix it.
 LONG_FIXED = timedelta(days=90)
-END_OF_LIFE = frozenset({EOL_PLUGIN_ID, OS_EOL_PLUGIN_ID, WINDOWS_EOL_PLUGIN_ID})
+END_OF_LIFE = frozenset(
+    {EOL_PLUGIN_ID, OS_EOL_PLUGIN_ID, WINDOWS_EOL_PLUGIN_ID, PROGRAM_EOL_PLUGIN_ID}
+)
 FROM_PACKAGES = frozenset({PACKAGE_PLUGIN_ID, UPSTREAM_PLUGIN_ID, NO_UPDATE_PLUGIN_ID})
 # What Windows Update installs, on a host that was logged in to.
 WINDOWS_UPDATES = frozenset({UPDATE_PLUGIN_ID, DOTNET_PLUGIN_ID})
+# The flaws of a program in Windows' list of installed programs: one of the two at a time.
+PROGRAM_FLAWS = frozenset({OUTDATED_PLUGIN_ID, PROGRAM_NO_UPDATE_PLUGIN_ID})
 # Findings that can be there without a CVE: then the finding itself is what is told.
 _WITHOUT_CVE = FROM_PACKAGES | {OPENSSH_PLUGIN_ID}
 # Their ids name the build or the version, and the exploited flaws: one more of those makes
@@ -117,10 +128,21 @@ _ENDED = re.compile(r"\bend-of-life since ([0-9]{4}-[0-9]{2}-[0-9]{2})\b")
 def thing(finding: Finding) -> str:
     """What a finding is about, as what was told is remembered: its id, and for those whose
     ids change with the data the place and the check. Otherwise the day one of the updates a
-    Windows host lacks starts to be exploited, all of them would be news."""
+    Windows host lacks starts to be exploited, all of them would be news. For an installed
+    program it is the program and its version line, whether a release fixes the flaws or not:
+    an update can leave one that no release fixes."""
+    if finding.plugin_id in PROGRAM_FLAWS and (program := program_of(finding)) is not None:
+        return "/".join((finding.host, "program", *program))
     if finding.plugin_id not in _RENAMED:
         return finding.id
     return f"{finding.host}/{finding.proto}/{finding.port}/{finding.plugin_id}"
+
+
+def updates_itself(finding: Finding) -> bool:
+    """Whether the finding is about the flaws of an installed program that updates itself, as
+    browsers do within days. Until one is exploited, its flaws are no news."""
+    program = program_of(finding) if finding.plugin_id in PROGRAM_FLAWS else None
+    return program is not None and any(p.updates_itself for p in PROGRAMS if p.key == program[0])
 
 
 def is_openssh_server(what: str) -> bool:
@@ -289,6 +311,21 @@ class HostFacts:
             p.name for p in self.login.packages
         )
 
+    def surely_has(self, finding: Finding) -> bool:
+        """Whether an installed program has the flaws that a finding names, by its entry in the
+        list. A finding names flaws that are only possible when none is sure, and a program can
+        have another version than its entry says. It is also only possible when no source names
+        a fix: the flaws are sure all the same."""
+        if finding.confidence is not Confidence.POSSIBLE:
+            return True
+        judged = (self.match.programs or {}).get("judged") if self.match is not None else None
+        for one in judged or ():
+            if (one["program"], one["line"]) == program_of(finding):
+                stays = any(p.entry_can_stay for p in PROGRAMS if p.key == one["program"])
+                same = all(port["listed"] for port in one["ports"].values())
+                return bool(one["affected"]) and same and not stays
+        return False
+
 
 def _stem(package: str) -> str:
     return _STEM.sub("", package)
@@ -409,6 +446,13 @@ class Judge:
         elif finding.plugin_id == UPSTREAM_PLUGIN_ID:
             doubt = Doubt.REBUILD
             limit = step if step is Step.EXPLOITED else Step.LISTED
+        elif finding.plugin_id in PROGRAM_FLAWS:
+            if updates_itself(finding):
+                doubt = Doubt.SELF_UPDATING
+            elif not facts.surely_has(finding):
+                doubt = Doubt.NOT_SURE
+            if doubt is not None and step is not Step.EXPLOITED:
+                limit = Step.LISTED
         return Item(cve, min(step, limit), doubt)
 
     def _long_fixed(self, cve: str) -> bool:

@@ -309,7 +309,10 @@ class SshStage:
                     answers[command_id] = ListAnswer(error=result.commands[-1].error)
                     raise
                 answers[command_id] = ListAnswer(
-                    output.stdout.decode("utf-8", "replace"), output.exit_status, output.truncated
+                    output.stdout.decode("utf-8", "replace"),
+                    output.exit_status,
+                    output.truncated,
+                    error_text=output.error_text,
                 )
         finally:
             result.programs = read_lists(answers)

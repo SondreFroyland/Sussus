@@ -20,7 +20,7 @@ table and the number of the rest (section 8 of the note).
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -46,6 +46,7 @@ class ListAnswer:
     exit_status: int | None = None
     truncated: bool = False
     error: str | None = None
+    error_text: int | None = 0  # ``CommandOutput.error_text``
 
 
 @dataclass(slots=True)
@@ -128,14 +129,18 @@ def not_run() -> ProgramList:
 
 
 def read_lists(answers: Mapping[str, ListAnswer]) -> ProgramList:
-    return ProgramList({name: _view(answers, *pair) for name, pair in VIEWS.items()})
+    # What the shell itself prints on the error stream stands in the whole answers too.
+    usual = {0, *(a.error_text for a in answers.values() if a.exit_status == 0)} - {None}
+    return ProgramList({name: _view(answers, usual, *pair) for name, pair in VIEWS.items()})
 
 
-def _view(answers: Mapping[str, ListAnswer], names: str, versions: str) -> ProgramView:
+def _view(
+    answers: Mapping[str, ListAnswer], usual: Collection[int | None], names: str, versions: str
+) -> ProgramView:
     read: list[dict[str, str]] = []
     for command, value in ((names, _NAME), (versions, _VERSION)):
         answer = answers.get(command)
-        reason = _unread(answer)
+        reason = _unread(answer, usual)
         values = None if answer is None or reason else read_values(answer.text, value)
         if values is None:
             return ProgramView(reason or "count")
@@ -145,14 +150,17 @@ def _view(answers: Mapping[str, ListAnswer], names: str, versions: str) -> Progr
     return ProgramView("", len(entries), known(entries))
 
 
-def _unread(answer: ListAnswer | None) -> str:
+def _unread(answer: ListAnswer | None, usual: Collection[int | None]) -> str:
     if answer is None:
         return "not_run"
     if answer.error is not None:
         return answer.error
     if answer.truncated:
         return "cut"
-    # 1: nothing was found, which the last line says too, or the command failed.
+    # 1: nothing was found, which the last line says too, or the command failed. Then it has an
+    # error text of its own, and the last line can be one that the shell prints before it.
+    if answer.exit_status == 1 and answer.error_text not in usual:
+        return "no_answer"
     return "" if answer.exit_status in (0, 1) and answer.text.strip() else "no_answer"
 
 
@@ -161,8 +169,8 @@ def read_values(text: str, value: str) -> dict[str, str] | None:
     lines = re.split(r"\r?\n", text.rstrip())
     last = lines.pop()
     counted = re.findall(r"[0-9]+", last)
-    if len(counted) != 1 or last.startswith((" ", "HKEY_")):
-        return None
+    if len(counted) != 1 or len(counted[0]) > 9 or last.startswith((" ", "HKEY_")):
+        return None  # int() raises on thousands of digits
     line_of_value = re.compile(
         rf" {{4}}{value} {{4}}(REG_[A-Z_0-9]+)(?: {{4}}(.*))?", re.IGNORECASE
     )

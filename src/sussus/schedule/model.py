@@ -315,17 +315,17 @@ def refusal(
         )
     if profile_hash is None:
         return f"profile {schedule.profile!r} no longer exists"
-    if profile_hash != schedule.profile_sha256:
-        return (
-            f"profile {schedule.profile!r} changed since the schedule was confirmed, in its file "
-            "or with a new version of Sussus (sussus profiles show): check it and confirm " + _AGAIN
-        )
     if login_level is not None and schedule.confirmed.login_list < LOGIN_LIST:
         return (
             f"since the schedule was confirmed, its SSH login {_reads_more(schedule, login_level)}."
             " The engagement does not say which hosts are Windows, so this holds for every "
             "schedule that logs in. Nothing was scanned: read what the login runs and confirm "
             + _AGAIN
+        )
+    if profile_hash != schedule.profile_sha256:
+        return (
+            f"profile {schedule.profile!r} changed since the schedule was confirmed, in its file "
+            "or with a new version of Sussus (sussus profiles show): check it and confirm " + _AGAIN
         )
     if window_state != "open":
         return f"the engagement's time window is '{window_state}'"

@@ -27,7 +27,7 @@ from typing import Any, Literal
 from sussus.engagement.ssh import SshPlatform
 from sussus.ssh.parse import Kernel, OsRelease, Package, PackageFormat
 from sussus.ssh.windows import INVENTORY, WindowsInfo
-from sussus.ssh.windows_programs import ProgramList, list_of
+from sussus.ssh.windows_programs import PROGRAM_COMMANDS, ProgramList, list_of
 
 LOGGED_IN = "ok"
 NOT_LOGGED_IN = frozenset(
@@ -313,16 +313,21 @@ def _gap(host: str, record: dict[str, Any], no_database: bool) -> SshGap | None:
     status = str(record.get("status") or "")
     if status != LOGGED_IN:
         return SshGap(host, "ssh_no_login", status)
+    last = None  # the list of programs broke off: it comes last, and hides nothing before it
     for run in record.get("commands") or []:
         if not isinstance(run, dict):
             continue
         if run.get("error"):
-            return SshGap(host, "ssh_incomplete", f"{run.get('id')}: {run['error']}")
+            last = SshGap(host, "ssh_incomplete", f"{run.get('id')}: {run['error']}")
+            if run.get("id") not in PROGRAM_COMMANDS:
+                return last
         if run.get("id") == "rpm-modules" and (run.get("exit_status") != 0 or run.get("truncated")):
             # Without the streams no module package is matched (``modules_known`` above).
             return SshGap(host, "ssh_incomplete", "module_streams")
     windows = record.get("platform") == "windows"
     if not record.get("inventory_complete"):
         return SshGap(host, "ssh_incomplete", "windows_inventory" if windows else "package_list")
+    if last is not None:
+        return last
     reason = None if windows else not_matched(record, no_database=no_database)
     return None if reason is None else SshGap(host, "ssh_not_matched", reason)

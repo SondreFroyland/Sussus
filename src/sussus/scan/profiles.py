@@ -209,11 +209,13 @@ BUILTIN_PROFILES: tuple[ScanProfile, ...] = (
         "inventory",
         "SSH inventory",
         "Host discovery and port 22, then the authenticated SSH stage only: OS, kernel and "
-        "installed packages of the hosts the engagement's ssh section names. Needs "
+        "installed packages, and on Windows the version, the updates and the list of installed "
+        "programs, of the hosts the engagement's ssh section names. Needs "
         "--ssh-credentials; give --ports for an SSH port other than 22.",
         "SSH-inventar",
         "Vertsoppdagelse og port 22, deretter bare det autentiserte SSH-steget: OS, kjerne og "
-        "installerte pakker på vertene som engasjementets ssh-del nevner. Krever "
+        "installerte pakker, og på Windows versjonen, oppdateringene og listen over installerte "
+        "programmer, på vertene som engasjementets ssh-del nevner. Krever "
         "--ssh-credentials; bruk --ports for en annen SSH-port enn 22.",
         ports="22",
         checks=CheckSelection(enabled=False),

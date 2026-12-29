@@ -607,6 +607,20 @@ def test_an_expired_or_outside_hours_run_is_refused(tmp_path: Path) -> None:
     )
     assert reason is not None and "or with a new version of Sussus" in reason
     assert reason.endswith("confirm it again: sussus schedule remove, then sussus schedule add")
+    # That a login reads more now says more than that the profile has another text.
+    confirmed = schedule.confirmed.model_copy(update={"login_list": 1})
+    before = schedule.model_copy(update={"confirmed": confirmed})
+    reason = model.refusal(
+        before,
+        now=datetime.now(UTC),
+        engagement_sha256=schedule.engagement_sha256,
+        profile_hash="another",
+        window_state="open",
+        previous_run=None,
+        login_level="inventory",
+    )
+    assert reason is not None and "or with a new version of Sussus" not in reason
+    assert "login" in reason
 
 
 def test_remove_is_audited(tmp_path: Path) -> None:

@@ -4,6 +4,7 @@ and 8): reading the answers, the login's place for it, and what of it is kept.""
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -136,6 +137,26 @@ def test_a_list_with_one_answer_missing_is_not_read(answer: ListAnswer, reason: 
     assert lists.views["32"].reason == "" and len(lists.whole().installed) == 1
 
 
+def test_a_refusal_behind_a_line_that_the_shell_prints_is_not_an_empty_list() -> None:
+    refused = ListAnswer("You have 0 new messages.\r\n", 1, error_text=7)
+    names = ("win-programs-32", "win-versions-32")
+    lists = read_lists(program_answers(WIDE) | dict.fromkeys(names, refused))
+    assert lists.views["32"].reason == "no_answer" and lists.views["64"].reason == ""
+    # What the shell prints before every answer says nothing of this one.
+    everywhere = {
+        command: replace(answer, error_text=7) for command, answer in program_answers(WIDE).items()
+    }
+    lists = read_lists(everywhere)
+    assert lists.read and lists.views["32"].entries == 0
+
+
+def test_a_number_that_no_list_has_is_no_count() -> None:
+    answers = program_answers(WIDE, NARROW)
+    text = answers["win-programs-32"].text.replace("2 m", "2" * 5000 + " m")
+    lists = read_lists(answers | {"win-programs-32": ListAnswer(text, 0)})
+    assert lists.views["32"].reason == "count" and lists.views["64"].reason == ""
+
+
 def test_a_list_whose_commands_never_ran_is_not_read() -> None:
     assert {view.reason for view in read_lists({}).views.values()} == {"not_run"}
     assert not_run().record() == read_lists({}).record()
@@ -195,6 +216,9 @@ async def test_a_list_that_breaks_off_leaves_the_rest_of_the_login() -> None:
     assert reasons == {"64": "timeout", "32": "not_run"}
     (gap,) = ssh_gaps([result.record()], [result.host])
     assert (gap.key, gap.reason) == ("ssh_incomplete", "win-versions-64: timeout")
+    # The list comes last: what is missing before it says more.
+    (gap,) = ssh_gaps([result.record() | {"inventory_complete": False}], [result.host])
+    assert (gap.key, gap.reason) != ("ssh_incomplete", "win-versions-64: timeout")
 
 
 async def test_a_login_that_ends_before_the_list_says_that_it_did_not_run() -> None:

@@ -33,7 +33,7 @@ a fixed table of read-only commands.
 | Level | Name in the engagement | What Sussus does on the host | Rule changes |
 |---|---|---|---|
 | 0 | `off` (default) | nothing | none |
-| 1 | `inventory` | log in; read OS release, kernel and the installed package list | rule 3 and section 5 amended (section 3) |
+| 1 | `inventory` | log in; read OS release, kernel and the installed package list; on Windows the version, the updates and the list of installed programs | rule 3 and section 5 amended (section 3) |
 | 2 | `config` | level 1, plus read world-readable configuration and a narrow permission scan (section 6.3) | as level 1 |
 | 2+ | `sudo: true` (separate switch, like `intrusive`) | `sudo -n` for a short fixed list that needs root (section 6.4) | as level 1, plus its own justification; **proposed for a later phase** |
 

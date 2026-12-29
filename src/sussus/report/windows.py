@@ -16,6 +16,7 @@ from sussus.matching.windows_settings import network_answer
 from sussus.report.i18n import format_count, label, month_label, t, why_unread
 from sussus.report.model import Lang, ReportData
 from sussus.ssh.inventory import LOGGED_IN
+from sussus.ssh.windows_programs import PROGRAM_COMMANDS
 from sussus.ssh.windows_settings import (
     LSA_PLUGIN_ID,
     NLA_PLUGIN_ID,
@@ -198,7 +199,10 @@ def unread_settings_hosts(report: ReportData) -> list[str]:
         for record in report.ssh_hosts
         if record.get("host") in hosts
         and record.get("status") == LOGGED_IN
-        and not any(_dict(run).get("error") for run in record.get("commands") or [])
+        and not any(
+            run.get("error") and run.get("id") not in PROGRAM_COMMANDS  # they come after
+            for run in map(_dict, record.get("commands") or [])
+        )
         and settings_of(record) != not_run()
         and settings_gaps(record)
     ]
@@ -232,9 +236,10 @@ def judged_program(record: dict[str, Any], program: str, line: str) -> dict[str,
 
 def open_windows_hosts(report: ReportData) -> list[str]:
     """Hosts whose updates were left open, wholly or in part, and whose login has no gap that
-    says so. The gap of a setting that broke off says nothing of the updates."""
+    says so. That of a setting, or of the list of programs, says nothing of the updates."""
     records = {str(r.get("host")): r for r in report.ssh_hosts}
-    named = {g.host for g in report.ssh_gaps if g.reason.partition(":")[0] not in SETTINGS}
+    later = {*SETTINGS, *PROGRAM_COMMANDS}
+    named = {g.host for g in report.ssh_gaps if g.reason.partition(":")[0] not in later}
     findings = [item.finding for item in report.all_findings()]
     return [
         host.address

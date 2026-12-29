@@ -1,16 +1,22 @@
 # Cases for installed programs on Windows
 
 Made by the trial for `docs/ssh-windows-programs.md` (2026-12-29). **Nothing uses them yet**: the build turns them
-into tests. The right answers were worked out by agents from each flaw's text and records. They are not Sussus's
-own output, and they are not the vendors' word either: where a case and a flaw's text disagree, the text wins.
+into tests. For the verdicts and the advice, agents worked out the right answers from each
+flaw's text and records. They are not Sussus's own output, and they are not the vendors' word either: where a case and a
+flaw's text disagree, the text wins.
+
+93 verdicts and 64 readings are for programs outside phase 1 (Grafana, GIMP, the programs that wait for a real entry,
+FileZilla, Adobe Reader 9 to 11, Java 6 and 7). They wait until the program is built. No verdict exists yet for Acrobat's
+classic track, Oracle's JDK, Jenkins, LibreOffice, MongoDB, OpenSSL, PuTTY, the ordinary Thunderbird, VLC and WinSCP: the
+build must add them.
 
 | File | What |
 |---|---|
 | `verdicts.json` | 309 cases: name and version from the list, a flaw, and the answers that are accepted. `hit` certain, `possible`, `undecided` = the data does not settle it, `no` |
-| `readings.json` | 369 cases: which program a name is, and which version is read from the entry. `none` = not in the table, `-` = not compared |
+| `readings.json` | 369 cases: which program a name is (`program`), and which version is read from the entry (`read`). `none` with `-` = the name is not in the table. `not compared` = a known program whose version is a test version or cannot be read |
 | `advice.json` | 29 cases: the version to update to, and the flaws left in it (certain, possible). They need all of the program's flaws, so they only hold on the data of 2026-12-28 |
 | `records.json` | the records behind the 145 flaws in `verdicts.json`: `nvd` = NVD's, `cna` = the vendors' and CISA's, as NVD's files repeat them |
-| `network.json` | the network scan today, for four server programs: per version the flaws that are right (`affected`), and those that Sussus reports today and that are wrong (`wrong_today`). `judged_by`: `text` = the flaw's text, `nvd` = only NVD's records, which is weaker |
+| `network.json` | the network scan today, for four server programs. A script judged the flaws. Per version: those that the flaw's text gives to it (`affected`), those where the text says nothing and only NVD's records do, which is weaker (`affected_by_nvd`), and those that Sussus reports today and that are wrong (`wrong_today`) or that neither settles (`unsettled_today`). The records are not here (1450 flaws), so the file can only be used with a synced database, and holds on the data of 2026-12-28 |
 
 ## Faults of the trial that the cases do not catch
 
@@ -25,7 +31,8 @@ Found by a second test with other flaws. Every one needs a case of its own in th
   CVE-2026-14672 on 15.18). A vendor's record over several version lines ("v9.6 to v14") beat NVD's exact fix in the
   installed one (CVE-2021-23214 and CVE-2021-23222 on 13.5 and later).
 - **A vendor who names other supported lines and not the installed one**: OpenVPN CVE-2025-12106 on 2.6.13,
-  Wireshark CVE-2026-0960 on 4.4, four MongoDB flaws of 2026. 17 flaws in 7 programs. "Possible", with that reason.
+  Wireshark CVE-2026-0960 on 4.4, four MongoDB flaws of 2026. 17 flaws in 7 programs. "Possible", with that reason. Not
+  for Mozilla: there it is "not settled" (rule 6 in the note).
 - **Another kind of processor**: OpenSSL flaws for ARM, PowerPC and MIPS, 7-Zip CVE-2026-48092 and ImageMagick
   flaws "on 32-bit builds" were certain on x64.
 - **A part that the Windows installer does not have**: systemd and Galera in MariaDB, Mbed TLS in OpenVPN.
@@ -35,6 +42,10 @@ Found by a second test with other flaws. Every one needs a case of its own in th
 - **Jenkins**: four flaws of 2022 were false hits on older weekly releases (two separate ranges read as one).
 - **Grafana** (not in phase 1): security builds, and the free edition when NVD names only Enterprise.
 - **Extended Stable**, the slower channel of Chrome and Edge: Chrome 156.0.8078.159 got 1117 hits.
+- **Plex** was not recognised by its real name, `Plex Media Server 1.43.6.11212 (x64)`. The cases have only two other forms
+  of the name.
+- **Python CVE-2025-12781**: NVD calls 3.13.19 and 3.14.2 fixed, the vendor's record does not. The answer was "no" without a
+  word. "Possible" (rule 3).
 
 **Network scan**
 
@@ -48,3 +59,19 @@ Found by a second test with other flaws. Every one needs a case of its own in th
 - **Tried on the network scan, and lost right hits or gave false ones**: dropping records without a version or an end,
   leaving out records for other systems, reading `X.*` as the end of an *affected* range, a general reader for texts
   in the version field, more vendor spellings without the other rules, and "own line" on NVD's own records.
+
+## Terms
+
+`records.json` holds texts and records from the CVE List (as NVD's files repeat them), from NVD, and from CISA's KEV
+catalogue, read on 2026-12-28. The CVE Program's terms, <https://www.cve.org/Legal/TermsOfUse>, allow
+copies that carry this notice:
+
+> Copyright © 1999-2026, The MITRE Corporation.
+>
+> CVE Usage: MITRE hereby grants you a perpetual, worldwide, non-exclusive, no-charge,
+> royalty-free, irrevocable copyright license to reproduce, prepare derivative works of,
+> publicly display, publicly perform, sublicense, and distribute Common Vulnerabilities and
+> Exposures (CVE™). Any copy you make for such purposes is authorized provided that you
+> reproduce MITRE's copyright designation and this license in any such copy.
+
+This data is not endorsed or certified by the NVD.

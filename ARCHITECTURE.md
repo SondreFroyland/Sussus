@@ -4595,5 +4595,7 @@ One report was refuted: a triage decision on the login's finding also keeps the 
 - **A triage decision would have hidden a flaw that is exploited later**, against what the owner chose for the Windows updates.
 - **A program whose name only resembles a known one vanished in a count.** It is named as not compared.
 - **The numbers for PostgreSQL were too high in one place**: 50 flaws are never found and 39 on some versions, not 89 and never.
+- **Two rules answered the same case differently** (found by a second check of the rewritten note, 30 reports). For old Firefox and Thunderbird lines the answer is "not settled", for other programs "possible".
+- **The rule for Extended Stable would have cleared old browsers**: Google gives Windows two builds of one release, and the records name the lower one. The rule now also asks how old the version is.
 
 **Not verified.** A complete run on a host, the CVE List itself (the trial read the vendors' rows from NVD's feeds), Windows 10, Server 2016 and 2019, a domain member, a Windows that is not English, any Exchange or SharePoint server, and what Microsoft Defender for Endpoint makes of the commands (section 10 of the note).

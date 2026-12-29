@@ -1262,9 +1262,9 @@ Office's installed build: `HKLM\SOFTWARE\Microsoft\Office\ClickToRun\Inventory\O
 `OfficePackageVersion`. Microsoft writes that `VersionToReport` can be ahead of what is on the disk:
 `https://learn.microsoft.com/en-us/microsoft-365-apps/updates/microsoft-guidance-on-office-build-install`. SQL Server's:
 `HKLM\SOFTWARE\Microsoft\Microsoft SQL Server\<instance id>\Setup`, value `PatchLevel`. An ordinary account could
-read both. The instance's name is part of the path, so a fixed command must search the whole key with `/s`. It gave 15
-and 17 rows, 8 of them without an instance (drivers, tools, LocalDB), and a key below the instance's `Setup` stayed at
-16.0.1000.6 after the update. Only the row that ends in `MSSQL<number>.<instance>\Setup` is the instance's build.
+read both. The instance's name is part of the path, so a fixed command must search the whole key with `/s`. It gave 15 and 17 rows. Only
+three in each belong to the instance. The others are SQL Server's shared parts (`160\...`, `SqlWriter`), drivers, tools and
+LocalDB. A key below the instance's `Setup` stayed at 16.0.1000.6 after the update. Only the row that ends in `MSSQL<number>.<instance>\Setup` is the instance's build.
 
 ## Windows editions and channel releases
 

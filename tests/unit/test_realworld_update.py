@@ -80,7 +80,7 @@ def test_the_list_asks_for_the_restart_alone(check: ModuleType) -> None:
 def test_what_must_not_be_left(check: ModuleType) -> None:
     missing = "Security updates missing: {} (installed 1, fixed in 2)"
     reboot = ("kernel-reboot-pending", "Reboot pending: kernel 2 installed, 1 running")
-    kernel = ("ssh-package-update", missing.format("linux-signed-amd64"))
+    kernel = ("ssh-package-update", missing.format("linux"))  # as Sussus names the source
     vim = ("ssh-package-update", missing.format("vim"))
     assert check.left(report(vim), LISTING) == []  # apt has nothing for it
     assert check.left(report(reboot), LISTING) == [reboot[1]]

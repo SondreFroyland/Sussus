@@ -62,10 +62,13 @@ def left(report: dict[str, Any], listing: str) -> list[str]:
     if host.get("status") != "ok" or not host.get("inventory_complete"):
         return ["the scan after the restart did not read the packages"]
     offered = all_updates("apt", listing)
+    kernel = (host.get("matching") or {}).get("kernel_source") or "linux"
     names = set(offered)
     for name, _version, _arch, source, _source_version in host.get("packages") or []:
         if name in offered:
             names.add(source or name)
+            if source.startswith(("linux-signed", "linux-meta")):  # as compare.py has it
+                names.add(kernel)
     problems = []
     for finding in report.get("findings") or []:
         if finding["plugin_id"] == "kernel-reboot-pending":

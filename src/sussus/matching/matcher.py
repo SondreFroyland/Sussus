@@ -300,10 +300,11 @@ def match_service(
     product would bury the report in guesses. ``rows`` (by product, see
     ``_clean_version``) and ``nvd_decides`` replace the lookups in ``db``.
 
-    NVD decides where it says that the version has the fix: a row of the CVE List counts then
-    only if it says both from where and to where ("< 8.6.3" is what a vendor writes who fixed
-    five lines). A database that an older Sussus filled cannot tell a range from 0 from one
-    without a start, so it is compared as before: without that, and without ``rows.py``.
+    NVD decides where it says that the version has the fix, or that another edition is meant:
+    a row of the CVE List counts then only if it says both from where and to where ("< 8.6.3"
+    is what a vendor writes who fixed five lines). A database that an older Sussus filled
+    cannot tell a range from 0 from one without a start, so it is compared as before: without
+    that, and without ``rows.py``.
     """
     found: dict[str, dict[str, _Listed]] = {}
     origin: dict[str, Cpe] = {}
@@ -396,7 +397,10 @@ def match_service(
 
     if nvd_decides:
         for cve_id in [cve_id for cve_id, out in left_out.items() if out and cve_id in found]:
-            fixed = has_fix(of_nvd[cve_id], _joined(origin[cve_id].version, origin[cve_id].update))
+            # Or NVD names other editions only: Metabase's flaws "prior to 1.54.22" are those
+            # of the paid edition, and the free one is at 0.66.
+            cpe, own = origin[cve_id], of_nvd[cve_id]
+            fixed = not own or has_fix(own, _joined(cpe.version, cpe.update))
             for source in [s for s in found[cve_id] if s.startswith(("cna:", "adp:"))]:
                 key = (cve_id, source)
                 if key not in firm and (fixed or key in lines):

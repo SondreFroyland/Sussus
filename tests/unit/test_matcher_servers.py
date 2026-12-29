@@ -381,6 +381,23 @@ class TestNvdDecides:
         )
         assert ids(db, widget("8.5")) == ["CVE-2026-1001"]
 
+    def test_the_edition_that_nvd_names_is_the_one_meant(self, db: VulnDb) -> None:
+        """Metabase, CVE-2026-33725: the vendor's text says that it is the paid edition."""
+        paid = Affected(
+            "nvd",
+            "metabase",
+            "metabase",
+            cpe="cpe:2.3:a:metabase:metabase:*:*:*:*:enterprise:*:*:*",
+            end_excl="1.54.22",
+        )
+        said = cna("github", "metabase", "metabase", version="< 1.54.22")
+        add(db, "CVE-2026-33725", paid, said)
+        found = {}
+        for version, edition in (("0.66.3", "-"), ("1.50.1", "enterprise"), ("1.50.2", "*")):
+            cpe = f"cpe:2.3:a:metabase:metabase:{version}:*:*:*:{edition}:*:*:*"
+            found[version] = ids(db, Service(port=3000, cpe23=(cpe,)))
+        assert found == {"0.66.3": [], "1.50.1": ["CVE-2026-33725"], "1.50.2": ["CVE-2026-33725"]}
+
     def test_nvd_without_versions_decides_nothing(self, db: VulnDb) -> None:
         add(db, "CVE-2026-1001", nvd("acme", "widget"), row(end_excl="9"))
         assert ids(db, widget("8.5")) == ["CVE-2026-1001"]

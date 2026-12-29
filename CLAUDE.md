@@ -430,7 +430,8 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   (`outdated_sources`). `diff` rule V (`compared_anew`, `data_changed`): what was known before goes by the day a source
   last changed the CVE (`cve.modified`, `Finding.changed`), never by the day it was published. A CVE whose sources name
   no version stays listed after an upgrade (`matches_without_version`). Weekly check of it: `lab/realworld/matches.py`,
-  in the job `names` (first run green 2026-12-29). Reviewed adversarially (34 findings).
+  in the job `names` (first run green 2026-12-29). Reviewed adversarially (34 findings), and the corrections once more
+  (11). Metabase's two editions have a rule of their own (`rows.of_edition`).
 - Web products, P1 (2026-12-26, branch `claude/blissful-sagan-gnr6uj`, PR #42; design
   `docs/web-products.md`, approved): `web-product` (57 checks) names the program behind a web
   port from `/` and its icon. Library `recognition/library.jsonl`, made by

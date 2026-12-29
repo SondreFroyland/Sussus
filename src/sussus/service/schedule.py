@@ -290,10 +290,15 @@ _GAP_REASONS = {
 
 def _login_problems(store: EngagementStore, scan: ScanSnapshot) -> dict[str, str]:
     """Hosts the scan was to log in to and did not read to the end, with the reason: those the
-    report names under Coverage gaps, and on Windows also what gave no answer."""
+    report names under Coverage gaps, and on Windows also what gave no answer. Not a host that
+    was read, and whose packages no source of advisories covers: that is the same every night."""
     records = list(scan.ssh_hosts.values())
     gaps = scan_ssh_gaps(records, store.tasks(scan.scan.id), scan.hosts, scan.info)
-    problems = {gap.host: _GAP_REASONS.get(gap.reason, gap.reason) for gap in gaps}
+    problems = {
+        gap.host: _GAP_REASONS.get(gap.reason, gap.reason)
+        for gap in gaps
+        if gap.key != "ssh_not_matched"
+    }
     for host, record in scan.ssh_hosts.items():
         if record.get("status") != LOGGED_IN or record.get("platform") != "windows":
             continue

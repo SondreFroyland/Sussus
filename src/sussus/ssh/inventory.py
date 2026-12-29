@@ -227,7 +227,7 @@ class SshHostResult:
 
 @dataclass(frozen=True, slots=True)
 class SshGap:
-    """Why a host the ``ssh`` section names was not read to the end.
+    """Why a host the ``ssh`` section names was not read to the end, or not judged.
 
     ``reason`` is, for ``ssh_no_login``, the login result (a status above) or
     ``not_in_scan`` for a listed host the scan has no result for; for
@@ -235,22 +235,55 @@ class SshGap:
     the run stopped at, ``package_list`` or ``module_streams`` when that list was not
     read or not to its end, ``windows_inventory`` when a Windows host did not say which
     Windows it is or which updates it has, or ``no_result`` when the host has no record
-    at all. What a whole login on Windows left open is in ``matching/windows_gaps.py``."""
+    at all; for ``ssh_not_matched``, why the packages of a Linux host that was read to the
+    end were compared with nothing (``not_matched``). What a whole login on Windows left
+    open is in ``matching/windows_gaps.py``."""
 
     host: str  # the address; for ``not_in_scan`` also a name, with or without an address
-    key: Literal["ssh_no_login", "ssh_incomplete"]
+    key: Literal["ssh_no_login", "ssh_incomplete", "ssh_not_matched"]
     reason: str
 
 
+def not_matched(record: dict[str, Any], *, no_database: bool) -> str | None:
+    """Why the packages of a logged-in Linux host were compared with nothing; None when
+    they were compared with the distribution's advisories.
+
+    ``record`` is the store's SSH host record. Its ``matching`` is what
+    ``service.scan.finalize_findings`` added after the scan, from the vulnerability
+    database; ``no_database`` says that the scan had none. The reasons:
+
+    * ``no_database``;
+    * ``matching_not_run``: the scan was killed before the matching, the matching
+      failed, or the scan is older than it;
+    * ``no_advisory_source``: no source covers this distribution or version;
+    * ``package_list``: the list was not read whole, so it was not compared;
+    * ``no_advisory_data``: a source covers the release, but the database has nothing
+      for it (an empty database, or that source was never synced)."""
+    matching = record.get("matching")
+    if not isinstance(matching, dict):
+        return "no_database" if no_database else "matching_not_run"
+    if matching.get("data") is True:
+        return None
+    if matching.get("release") is None:
+        return "no_advisory_source"
+    return "no_advisory_data" if record.get("inventory_complete") else "package_list"
+
+
 def ssh_gaps(
-    records: Iterable[dict[str, Any]], listed: Iterable[str], missing: Iterable[str] = ()
+    records: Iterable[dict[str, Any]],
+    listed: Iterable[str],
+    missing: Iterable[str] = (),
+    *,
+    no_database: bool = False,
 ) -> list[SshGap]:
-    """The hosts whose authenticated checks were not done, one gap each, by address.
+    """The hosts whose authenticated checks were not done, or whose packages were
+    compared with nothing, one gap each, by address.
 
     ``records`` are the store's SSH host records, ``listed`` the addresses the scan
     was to log in to. A listed host has no record when the scan ended before its turn,
     the time window closed or the host stopped answering during its run. ``missing``
     are the addresses and names listed for SSH that none of the scan's hosts has.
+    ``no_database``: the scan had no vulnerability database.
 
     A config command that ran but could not read its file (an ``sshd_config`` only
     root can read, a sudo refusal) is not a gap here: the run was done, and the
@@ -260,7 +293,7 @@ def ssh_gaps(
     for record in records:
         host = str(record.get("host") or "")
         recorded.add(host)
-        gap = _gap(host, record)
+        gap = _gap(host, record, no_database)
         if gap is not None:
             gaps[host] = gap
     for host in listed:
@@ -269,7 +302,7 @@ def ssh_gaps(
     return [gaps[host] for host in sorted(gaps)]
 
 
-def _gap(host: str, record: dict[str, Any]) -> SshGap | None:
+def _gap(host: str, record: dict[str, Any], no_database: bool) -> SshGap | None:
     status = str(record.get("status") or "")
     if status != LOGGED_IN:
         return SshGap(host, "ssh_no_login", status)
@@ -281,7 +314,8 @@ def _gap(host: str, record: dict[str, Any]) -> SshGap | None:
         if run.get("id") == "rpm-modules" and (run.get("exit_status") != 0 or run.get("truncated")):
             # Without the streams no module package is matched (``modules_known`` above).
             return SshGap(host, "ssh_incomplete", "module_streams")
+    windows = record.get("platform") == "windows"
     if not record.get("inventory_complete"):
-        windows = record.get("platform") == "windows"
         return SshGap(host, "ssh_incomplete", "windows_inventory" if windows else "package_list")
-    return None
+    reason = None if windows else not_matched(record, no_database=no_database)
+    return None if reason is None else SshGap(host, "ssh_not_matched", reason)

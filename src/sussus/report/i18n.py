@@ -106,6 +106,9 @@ _EN: dict[str, str] = {
     ),
     "verdict_reason_ssh_no_login": "Listed for SSH login, but Sussus did not log in",
     "verdict_reason_ssh_incomplete": "The authenticated SSH scan of the host did not finish",
+    "verdict_reason_ssh_not_matched": (
+        "The packages installed on the host were not compared with any security advisories"
+    ),
     "verdict_reason_none": (
         "Only low or informational findings, or none, on a host checked to the end"
     ),
@@ -222,8 +225,9 @@ _EN: dict[str, str] = {
     ),
     "gaps_ssh": (
         "The engagement lists the hosts below for SSH login, but the authenticated scan of them "
-        "did not happen, did not finish or left questions open. Missing security updates and other "
-        "weaknesses that only show from inside a host may have been missed there."
+        "did not happen, did not finish, had nothing to compare the installed packages with, or "
+        "left questions open. Missing security updates and other weaknesses that only show from "
+        "inside a host may have been missed there."
     ),
     "gaps_windows": (
         "Sussus logged in, but could not judge all of the host's updates (the row in the SSH "
@@ -531,7 +535,6 @@ _EN: dict[str, str] = {
     "prog_count_note": (
         "Of these findings, {n} are known vulnerabilities in {m} program(s), going by the version."
     ),
-    "ssh_no_data": "no advisory data for this release",
     "ssh_windows_text": (
         "On a Windows host Sussus read the build, the update revision, the installation type, the "
         "edition, the names of the update packages, the .NET Framework version, whether Windows' "
@@ -659,6 +662,10 @@ _EN: dict[str, str] = {
     "ssh_gap_module_streams": "module streams not read, so module packages were not checked",
     "ssh_gap_windows_inventory": "the Windows version or the list of updates not read in full",
     "ssh_gap_no_result": "no result recorded",
+    "ssh_gap_no_database": "no vulnerability database was used for this scan",
+    "ssh_gap_matching_not_run": "the comparison with the advisories did not run",
+    "ssh_gap_no_advisory_source": "no advisory source for this distribution or version",
+    "ssh_gap_no_advisory_data": "no advisory data for this release",
     "ssh_status_not_in_scan": "no host with this address or name among the scanned hosts",
     "sec_web": "Web applications",
     "web_intro": (
@@ -939,6 +946,9 @@ _NB: dict[str, str] = {
     ),
     "verdict_reason_ssh_no_login": "Oppført for SSH-innlogging, men Sussus logget ikke inn",
     "verdict_reason_ssh_incomplete": "Den autentiserte SSH-skanningen av verten ble ikke fullført",
+    "verdict_reason_ssh_not_matched": (
+        "Pakkene som er installert på verten, ble ikke sammenlignet med noen sikkerhetsvarsler"
+    ),
     "verdict_reason_none": (
         "Bare lave eller informative funn, eller ingen, på en vert som ble sjekket ferdig"
     ),
@@ -1056,9 +1066,10 @@ _NB: dict[str, str] = {
     ),
     "gaps_ssh": (
         "Vertene nedenfor er oppført for SSH-innlogging i oppdraget, men den autentiserte "
-        "skanningen av dem ble ikke gjort, ble ikke fullført eller ga ikke svar på alt. Manglende "
-        "sikkerhetsoppdateringer og andre svakheter som bare synes fra innsiden av en vert, kan ha "
-        "blitt oversett der."
+        "skanningen av dem ble ikke gjort, ble ikke fullført, hadde ingenting å sammenligne "
+        "de installerte pakkene med, eller ga ikke svar på alt. Manglende "
+        "sikkerhetsoppdateringer og andre svakheter som bare synes fra innsiden av en vert, "
+        "kan ha blitt oversett der."
     ),
     "gaps_windows": (
         "Sussus logget inn, men kunne ikke vurdere alle oppdateringene på verten (raden i "
@@ -1370,7 +1381,6 @@ _NB: dict[str, str] = {
     "prog_count_note": (
         "Av disse funnene er {n} kjente sårbarheter i {m} program(mer), ut fra versjonen."
     ),
-    "ssh_no_data": "ingen advisory-data for denne versjonen",
     "ssh_windows_text": (
         "På en Windows-maskin leste Sussus byggnummeret, oppdateringsrevisjonen, "
         "installasjonstypen, utgaven, navnene på oppdateringspakkene, .NET Framework-versjonen, "
@@ -1500,6 +1510,12 @@ _NB: dict[str, str] = {
     "ssh_gap_windows_inventory": "Windows-versjonen eller listen over oppdateringer ble ikke lest "
     "i sin helhet",
     "ssh_gap_no_result": "ikke noe resultat registrert",
+    "ssh_gap_no_database": "ingen sårbarhetsdatabase ble brukt i denne skanningen",
+    "ssh_gap_matching_not_run": "sammenligningen med sikkerhetsvarslene ble ikke kjørt",
+    "ssh_gap_no_advisory_source": (
+        "ingen kilde til sikkerhetsvarsler for denne distribusjonen eller versjonen"
+    ),
+    "ssh_gap_no_advisory_data": "ingen advisory-data for denne versjonen",
     "ssh_status_not_in_scan": "ingen av de skannede vertene har denne adressen eller dette navnet",
     "sec_web": "Webapplikasjoner",
     "web_intro": (
@@ -1738,7 +1754,7 @@ def _label(lang: Lang, prefix: str, value: str) -> str:
 
 
 def _ssh_gap_text(lang: Lang, code: str) -> str:
-    """``SshGap.reason`` of an unfinished run: "<command>: <error>", or a code of its own."""
+    """``SshGap.reason`` after a login: "<command>: <error>", or a code of its own."""
     command, stopped, error = code.partition(": ")
     if stopped:
         return f"{command}: {label(lang, 'ssh_status', error)}"
@@ -1764,7 +1780,7 @@ def verdict_reason_text(lang: Lang, reason: Reason, names: Mapping[str, str] | N
         return f"{text}: {'; '.join(stage_status_text(lang, e) for e in reason.examples)}"
     if reason.key == "ssh_no_login":
         return f"{text}: {'; '.join(label(lang, 'ssh_status', e) for e in reason.examples)}"
-    if reason.key == "ssh_incomplete":
+    if reason.key in ("ssh_incomplete", "ssh_not_matched"):
         return f"{text}: {'; '.join(_ssh_gap_text(lang, e) for e in reason.examples)}"
     examples = [(names or {}).get(e, e) for e in reason.examples]
     return f"{text} ({'; '.join(examples)})" if examples else text

@@ -24,7 +24,7 @@ from sussus.report.model import Lang, build_report
 from sussus.report.verdict import assess_hosts, host_verdicts
 from sussus.ssh.inventory import NOT_LOGGED_IN, CommandRun, SshGap, SshHostResult, ssh_gaps
 from sussus.store.db import EngagementStore, TriageRecord, VerdictRecord
-from tests.helpers import engagement_dict
+from tests.helpers import MATCHED, engagement_dict
 
 runner = CliRunner()
 WHEN = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)
@@ -204,6 +204,7 @@ class TestSuggestion:
         [
             SshGap(ADDRESS, "ssh_no_login", "auth_failed"),
             SshGap(ADDRESS, "ssh_incomplete", "dpkg: timeout"),
+            SshGap(ADDRESS, "ssh_not_matched", "no_database"),
         ],
     )
     def test_an_ssh_gap_is_never_likely_not_vulnerable(self, gap: SshGap) -> None:
@@ -281,7 +282,7 @@ def test_a_gap_of_a_check_that_only_notes_something_is_no_reason(tmp_path: Path)
 
 def ssh_record(status: str = "ok", *commands: CommandRun, **extra: object) -> dict[str, Any]:
     result = SshHostResult(ADDRESS, status, package_format="dpkg", commands=list(commands))
-    return result.record() | extra
+    return result.record() | {"matching": MATCHED} | extra
 
 
 OS_RELEASE, DPKG = CommandRun("os-release", 0, 200), CommandRun("dpkg", 0, 9000)
@@ -325,6 +326,34 @@ class TestSshGaps:
             config={"sshd": {"checked": False, "reason": "not readable as the scan account"}},
         )
         assert ssh_gaps([unreadable], [ADDRESS]) == []
+
+    @pytest.mark.parametrize(
+        ("matching", "reason"),
+        [
+            # A record from before the matching existed, or of a scan that was killed.
+            (None, "matching_not_run"),
+            (MATCHED | {"data": False}, "no_advisory_data"),
+            (MATCHED | {"data": False, "release": None}, "no_advisory_source"),
+            ({"release": "debian:12"}, "no_advisory_data"),  # only ``data: true`` counts
+        ],
+    )
+    def test_packages_compared_with_nothing(
+        self, matching: dict[str, object] | None, reason: str
+    ) -> None:
+        record = ssh_record("ok", OS_RELEASE, DPKG, matching=matching)
+        assert ssh_gaps([record], [ADDRESS]) == [SshGap(ADDRESS, "ssh_not_matched", reason)]
+        # Without a database only a host matched in an earlier run of the scan has a result.
+        without = "no_database" if matching is None else reason
+        assert ssh_gaps([record], [ADDRESS], no_database=True) == [
+            SshGap(ADDRESS, "ssh_not_matched", without)
+        ]
+        # A login that did not happen, or did not finish, says so itself.
+        failed = ssh_record("auth_failed", matching=matching)
+        cut = ssh_record("ok", OS_RELEASE, matching=matching)
+        assert [g.key for r in (failed, cut) for g in ssh_gaps([r], [ADDRESS])] == [
+            "ssh_no_login",
+            "ssh_incomplete",
+        ]
 
     def test_a_queued_host_without_a_record(self) -> None:
         assert ssh_gaps([ssh_record("ok", OS_RELEASE, DPKG)], ["10.20.0.6", ADDRESS]) == [

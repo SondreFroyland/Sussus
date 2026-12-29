@@ -1164,9 +1164,11 @@ def test_the_notice_names_the_hosts_of_the_reports_coverage_gaps(tmp_path: Path)
         gone: "no result",
         "db.lab.invalid": "not among the scanned hosts",
     }
-    # The same hosts as the report's, so that a quiet night means that it names none.
+    # The same hosts as the report's, so that a quiet night means that it names none. Only what
+    # has nothing to do with the night is left out: packages that were compared with nothing.
     gaps = scan_ssh_gaps(store.ssh_hosts(scan), store.tasks(scan), new.hosts, new.info)
-    assert {g.host for g in gaps} == set(_login_problems(store, new))
+    assert {g.host: g.key for g in gaps}[whole] == "ssh_not_matched"
+    assert {g.host for g in gaps} - {whole} == set(_login_problems(store, new))
     assert _not_to_the_end(store, new) == [gone]
     # Checks that a host stopped answering in, though its port scan was whole.
     store.mark_task(scan, cut, "checks", "", "skipped", "host stopped answering")

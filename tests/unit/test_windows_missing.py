@@ -6,6 +6,7 @@ December 2026 are constructed."""
 from __future__ import annotations
 
 import json
+import sqlite3
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -1032,6 +1033,32 @@ def test_a_server_without_a_product_whose_banner_was_read() -> None:
 
 
 # -- through the stage after a scan ------------------------------------------------------
+
+
+def test_the_findings_and_the_host_s_record_are_stored_together(
+    db: VulnDb, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A record that says "judged" without its finding would make the report call the host fine."""
+    path = tmp_path / "e.sqlite"
+    store = EngagementStore(path)
+    scan = store.create_scan(engagement_id="E", engagement_sha256="x", operator="o", engine="c")
+    store.save_host(scan, ssh_host())
+    store.save_ssh_host(scan, ADDRESS, login(revision=5870).record())
+    before = store.ssh_hosts(scan)
+    summary = ScanSummary(scan_id=scan, status="completed", engine="c", hosts=[ssh_host()])
+    for write in ("save_ssh_host", "delete_findings", "save_findings", "save_check_runs"):
+        with monkeypatch.context() as patched:
+
+            def full(*_: object) -> None:
+                raise sqlite3.OperationalError("database or disk is full")
+
+            patched.setattr(EngagementStore, write, full)
+            assert finalize_findings(summary, scan, path, db.path).error
+        assert store.ssh_hosts(scan) == before and store.findings(scan) == []
+        assert "matching" not in store.scan_info(scan)
+    outcome = finalize_findings(summary, scan, path, db.path)
+    assert outcome.error is None and UPDATE_PLUGIN_ID in {f.plugin_id for f in outcome.findings}
+    store.close()
 
 
 def test_a_scan_ends_with_the_login_and_the_network_agreeing(db: VulnDb, tmp_path: Path) -> None:

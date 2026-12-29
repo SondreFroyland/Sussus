@@ -1103,46 +1103,55 @@ def finalize_findings(
                         windows_month=str(info.get("windows_month") or ""),
                     )
                     steps, decided = steps_of(db, summary.hosts, derived, components)
-                store.update_scan_info(
-                    scan_id,
-                    tested_guesses=[list(guess) for guess in derived.tested],
-                    windows_month=derived.windows_month,
-                )
-                # The host record keeps what matching did, for the report and the diff: also
-                # which of the network's guesses a login answered, before they are removed.
-                for record in ssh_records:
-                    match = derived.ssh.get(record["host"])
-                    if match is not None:
-                        kept = record | {"matching": match.record()}
-                        store.save_ssh_host(scan_id, record["host"], kept)
-                store.delete_findings(scan_id, derived.dropped)
-                store.save_findings(scan_id, derived.findings)
-                # What this scan tells is not news to ``sussus watch`` later.
-                store.save_steps(scan_id, SCAN, now.isoformat(), steps)
-                store.save_steps(scan_id, DECIDED, now.isoformat(), decided)
-                # Matching ran on every service found: absent matches are "not affected".
-                store.save_check_runs(
-                    scan_id,
-                    [
-                        CheckRun(
-                            host=h.address, port=s.port, proto=s.proto, plugin_id=i, status="ran"
-                        )
-                        for h in summary.hosts
-                        for s in h.services
-                        for i in (MATCH_PLUGIN_ID, EOL_PLUGIN_ID)
-                    ]
-                    + [run for h in summary.hosts for run in openssh_runs(h)],
-                )
-                store.update_scan_info(
-                    scan_id,
-                    vulndb=[
-                        {"source": s.source, "last_success": s.last_success, "records": s.records}
-                        for s in states
-                    ],
-                    vulndb_stale=result.stale,
-                    matching=fingerprint(),
-                    matched_at=now.isoformat(),
-                )
+                with store.whole():  # a record that names a finding goes with the finding
+                    store.update_scan_info(
+                        scan_id,
+                        tested_guesses=[list(guess) for guess in derived.tested],
+                        windows_month=derived.windows_month,
+                    )
+                    # The host record keeps what matching did, for the report and the diff: also
+                    # which of the network's guesses a login answered, before they are removed.
+                    for record in ssh_records:
+                        match = derived.ssh.get(record["host"])
+                        if match is not None:
+                            kept = record | {"matching": match.record()}
+                            store.save_ssh_host(scan_id, record["host"], kept)
+                    store.delete_findings(scan_id, derived.dropped)
+                    store.save_findings(scan_id, derived.findings)
+                    # What this scan tells is not news to ``sussus watch`` later.
+                    store.save_steps(scan_id, SCAN, now.isoformat(), steps)
+                    store.save_steps(scan_id, DECIDED, now.isoformat(), decided)
+                    # Matching ran on every service found: absent matches are "not affected".
+                    store.save_check_runs(
+                        scan_id,
+                        [
+                            CheckRun(
+                                host=h.address,
+                                port=s.port,
+                                proto=s.proto,
+                                plugin_id=i,
+                                status="ran",
+                            )
+                            for h in summary.hosts
+                            for s in h.services
+                            for i in (MATCH_PLUGIN_ID, EOL_PLUGIN_ID)
+                        ]
+                        + [run for h in summary.hosts for run in openssh_runs(h)],
+                    )
+                    store.update_scan_info(
+                        scan_id,
+                        vulndb=[
+                            {
+                                "source": s.source,
+                                "last_success": s.last_success,
+                                "records": s.records,
+                            }
+                            for s in states
+                        ],
+                        vulndb_stale=result.stale,
+                        matching=fingerprint(),
+                        matched_at=now.isoformat(),
+                    )
             else:
                 store.update_scan_info(
                     scan_id, vulndb=None, vulndb_stale=[], matched_at=now.isoformat()

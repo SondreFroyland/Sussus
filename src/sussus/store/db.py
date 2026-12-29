@@ -457,7 +457,7 @@ class EngagementStore:
                 for f in findings
             ],
         )
-        self._db.commit()
+        self._commit()
 
     def delete_findings(self, scan_id: str, finding_ids: Iterable[str]) -> None:
         """Remove findings of one scan that a later step replaced (``windows.correlate``)."""
@@ -465,7 +465,7 @@ class EngagementStore:
             "DELETE FROM findings WHERE scan_id = ? AND id = ?",
             [(scan_id, key) for key in finding_ids],
         )
-        self._db.commit()
+        self._commit()
 
     def findings(self, scan_id: str) -> list[Finding]:
         rows = self._db.execute(
@@ -495,7 +495,7 @@ class EngagementStore:
             "INSERT OR REPLACE INTO scan_info(scan_id, data) VALUES (?, ?)",
             (scan_id, json.dumps(info, sort_keys=True)),
         )
-        self._db.commit()
+        self._commit()
 
     def scan_info(self, scan_id: str) -> dict[str, Any]:
         """The scan's info object; empty for a scan made before schema 2."""
@@ -514,7 +514,7 @@ class EngagementStore:
                 for r in runs
             ],
         )
-        self._db.commit()
+        self._commit()
 
     def check_runs(self, scan_id: str) -> list[CheckRun]:
         rows = self._db.execute(
@@ -683,7 +683,8 @@ class EngagementStore:
 
     @contextlib.contextmanager
     def whole(self) -> Iterator[None]:
-        """What a comparison keeps, all of it or nothing, while no other process writes."""
+        """What matching or a comparison keeps, all of it or nothing: a host's record says what
+        its findings say. No other process writes meanwhile."""
         self._db.execute("BEGIN IMMEDIATE")
         self._in_whole = True
         try:
@@ -899,11 +900,11 @@ class EngagementStore:
 
     def save_ssh_host(self, scan_id: str, host: str, data: dict[str, object]) -> None:
         """Store what the SSH stage learned about one host, replacing an earlier run."""
-        with self._db:
-            self._db.execute(
-                "INSERT OR REPLACE INTO ssh_hosts(scan_id, host, data) VALUES (?, ?, ?)",
-                (scan_id, host, json.dumps(data, sort_keys=True)),
-            )
+        self._db.execute(
+            "INSERT OR REPLACE INTO ssh_hosts(scan_id, host, data) VALUES (?, ?, ?)",
+            (scan_id, host, json.dumps(data, sort_keys=True)),
+        )
+        self._commit()
 
     def ssh_hosts(self, scan_id: str) -> list[dict[str, Any]]:
         """The SSH stage's host records; empty for a scan or store before schema 5."""

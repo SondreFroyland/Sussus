@@ -26,7 +26,14 @@ MAX_NAME_CHARS = 256
 MAX_VERSIONS = 50
 
 type Reader = Callable[[str, str], str]
-type NotRead = Literal["test_version", "not_read", "other_generation", "too_many"]
+type NotRead = Literal[
+    "test_version",
+    "not_read",
+    "other_generation",
+    "too_many",
+    "elsewhere",  # the list shows it, and its version is read by a command of its own
+    "no_builds",  # the vendor does not name the builds that have its fixes
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,6 +93,23 @@ class Program:
     # NVD's "sw_edition" of a sister product with versions of its own.
     other_editions: frozenset[str] = frozenset()
     unseen_part: re.Pattern[str] | None = None
+    # -- Microsoft's own programs, which are judged by Microsoft's rows (matching/microsoft) --
+    microsoft: tuple[str, ...] = ()  # the programs of ``vulndb/sources/msrc_programs.py``
+    # The entry's key, for one whose name is in the host's language.
+    by_key: re.Pattern[str] | None = None
+    # The list's number is not the version: a command of its own reads it. The year that a
+    # version belongs to, by which an entry of the list finds it.
+    year: Callable[[str], str] | None = None
+    build: Callable[[str], str] | None = None  # what an update is called, when not as ``show``
+    # Whether one can go from a line to another one. None: upwards, to any.
+    leads: Callable[[str, str], bool] | None = None
+    # Its long-term lines are another channel, and no update of the ordinary ones, which each
+    # end when the next one comes.
+    channels: bool = False
+    # Microsoft's release notes have flaws that its documents do not name for the program.
+    has_more: bool = False
+    # The parts that are installed one by one and run at their newest version: the entry's part.
+    part: Callable[[str], str] = lambda _: ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,6 +118,11 @@ class Entry:
 
     name: str
     version: str = ""
+    key: str = ""
+
+
+MAIN_PART = "runtime"
+PARTS = {MAIN_PART: ".NET Runtime", "aspnetcore": "ASP.NET Core", "desktop": "Desktop Runtime"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,14 +131,54 @@ class Installed:
     version: str  # as versions.compare reads it
     line: str
     esr: bool = False  # Mozilla's slower edition
+    part: str = ""  # which part of the program the entry is: "runtime x64"
+    # The version of each part, for a program whose parts are installed one by one.
+    parts: tuple[tuple[str, str], ...] = ()
+    # The kind of processor that ``version`` is for, when the same part is newer for another.
+    processor: str = ""
+    # And the lowest version for each kind of processor: ("x64", "8.0.34"), ("x86", "8.0.20").
+    processors: tuple[tuple[str, str], ...] = ()
+    # Its main part was not seen, and a list was not read: it can be there, in any version.
+    main_unread: bool = False
 
     @property
     def name(self) -> str:
         return f"{self.program.name} ESR" if self.esr else self.program.name
 
     @property
+    def each_shown(self) -> tuple[str, ...]:
+        """The version, or with parts that differ each of them: "8.0.20 (ASP.NET Core)" and
+        "8.0.34 (.NET Runtime)". And "8.0.20 (x86)", when the one for x64 is newer."""
+        parts = dict(self.parts)
+        versions = sorted(set(parts.values()), key=numbers)
+        having: dict[str, list[str]] = {}
+        if len(versions) > 1:
+            for v in versions:
+                having[v] = [name for part, name in PARTS.items() if parts.get(part) == v]
+        else:
+            having[self.version] = []
+        if self.processor:
+            having[self.version].append(self.processor)
+        return tuple(
+            self.program.show(v) + (f" ({', '.join(names)})" if names else "")
+            for v, names in having.items()
+        )
+
+    @property
     def shown(self) -> str:
-        return self.program.show(self.version)
+        return " and ".join(self.each_shown)
+
+    def of(self, part: str) -> str:
+        """The version of a part, "" when it is not installed. ``part`` "": the main one."""
+        if not self.parts:
+            return self.version
+        unknown = "" if part or self.main_unread else self.version
+        return dict(self.parts).get(part or MAIN_PART, unknown)
+
+    @property
+    def update(self) -> str:
+        """The release as the one to update to."""
+        return (self.program.build or self.program.show)(self.version)
 
 
 @dataclass(slots=True)
@@ -239,6 +308,103 @@ def _teamviewer_line(version: str) -> str:
     return "15.64" if numbers(version)[:2] == (15, 64) else _line(1)(version)
 
 
+# SQL Server's service packs and branches, by the third number of the build
+# (https://sqlserverbuilds.blogspot.com, and Microsoft's own rows). The highest that is not
+# above it counts.
+_SQL_PACKS: dict[str, tuple[tuple[int, str], ...]] = {
+    "2008": ((0, ""), (2531, " SP1"), (4000, " SP2"), (5500, " SP3"), (6000, " SP4")),
+    "2008 R2": ((0, ""), (2500, " SP1"), (4000, " SP2"), (6000, " SP3")),
+    "2012": ((0, ""), (3000, " SP1"), (5058, " SP2"), (6020, " SP3"), (7001, " SP4")),
+    "2014": ((0, ""), (4100, " SP1"), (5000, " SP2"), (6024, " SP3")),
+    "2016": (
+        (0, " GDR"),
+        (2000, " CU"),
+        (4000, " SP1 GDR"),
+        (4400, " SP1 CU"),
+        (5000, " SP2 GDR"),
+        (5149, " SP2 CU"),
+        (6300, " SP3 GDR"),
+        (7000, " SP3 Azure Connect"),
+    ),
+    "2017": ((0, " GDR"), (3000, " CU")),
+    "2019": ((0, " GDR"), (4000, " CU")),
+    "2022": ((0, " GDR"), (4000, " CU")),
+    "2025": ((0, " GDR"), (4000, " CU")),
+}
+SQL_YEARS = {
+    11: "2012", 12: "2014", 13: "2016", 14: "2017", 15: "2019", 16: "2022", 17: "2025",
+}  # fmt: skip
+# The build of each year's first release. What is lower is a test version.
+SQL_FIRST = {
+    13: (13, 0, 1601, 5),
+    14: (14, 0, 1000, 169),
+    15: (15, 0, 2000, 5),
+    16: (16, 0, 1000, 6),
+    17: (17, 0, 1000, 7),
+}
+
+
+def sql_year(version: str) -> str:
+    have = (*numbers(version), 0, 0)
+    if have[0] == 10:
+        return "2008 R2" if have[1] >= 50 else "2008"
+    return SQL_YEARS.get(have[0], "")
+
+
+def without_branch(line: str) -> str:
+    """ "2016 SP3" of "2016 SP3 GDR": support ends for both branches on the same day."""
+    return re.sub(r" (GDR|CU|Azure Connect)$", "", line)
+
+
+def sql_line(version: str) -> str:
+    """The year, the service pack and the branch: "2022 CU", "2016 SP3 GDR", "2014 SP3"."""
+    year, have = sql_year(version), numbers(version)
+    if len(have) < 3 or not year:
+        return ""
+    packs = _SQL_PACKS[year]
+    return year + max(pack for pack in packs if pack[0] <= have[2])[1]
+
+
+def sql_number(version: str) -> str:
+    """13.3.6300.2 and 13.0.6300.2 are the same build: Microsoft writes the service pack as
+    the second number too."""
+    have = numbers(version)
+    if len(have) != 4:
+        return ""
+    second = 50 if have[0] == 10 and have[1] >= 50 else 0
+    return ".".join(map(str, (have[0], second, *have[2:])))
+
+
+def _sql_leads(own: str, other: str) -> bool:
+    """To the same year's Service Pack 3. A server on the security updates alone is never
+    sent to the cumulative ones: there is no way back."""
+    return own.startswith("2016 ") and "SP3" not in own and other == "2016 SP3 GDR"
+
+
+def office_line(version: str) -> str:
+    """The year of an Office LTSC, by the thousands of the build's third number."""
+    have = (*numbers(version), 0, 0, 0)
+    return {14: "2021", 17: "2024"}.get(have[2] // 1000, "")
+
+
+def _never(own: str, other: str) -> bool:
+    return False
+
+
+def _dotnet_part(name: str) -> str:
+    """Which runtime, and for which processor: each is installed by itself."""
+    kind = "desktop" if "Windows Desktop" in name else MAIN_PART
+    kind = "aspnetcore" if "ASP.NET" in name else kind
+    found = re.search(r"\((x64|x86|arm64)\)$", name.lower())
+    return f"{kind} {found[1] if found else ''}".strip()
+
+
+def _studio(name: str, version: str) -> str:
+    """17.14.46. The number with four parts is the installation's (17.14.38010.16)."""
+    have = numbers(version)
+    return version if len(have) == 3 and have[2] < 1000 else ""
+
+
 # -- reading the data's texts ---------------------------------------------------------------
 
 
@@ -310,7 +476,122 @@ def _pattern(text: str) -> re.Pattern[str]:
     return re.compile(text, re.IGNORECASE)
 
 
+# "8.0.34", and "8.0.0 Release Candidate 2 Build rc.2.23480.2" of a test version
+_DOTNET = (
+    r"[0-9]+\.[0-9]+\.[0-9]+"
+    r"(?: (?:RC|Release Candidate|Preview|Alpha|Beta)\b[^()]{0,60}?)?"
+)
+_ON = r" \((?:x64|x86|arm64)\)"
+_CLICK_TO_RUN = r" - [a-z]{2,3}(?:-[a-z0-9]{2,8}){0,2}"  # behind the product in an entry's key
+
 PROGRAMS: tuple[Program, ...] = (
+    # Microsoft's own (section 9). WebView2 before Edge: its name can be in another language.
+    Program(
+        "webview2",
+        "Microsoft Edge WebView2 Runtime",
+        _pattern(r"Microsoft Edge WebView2(?: Runtime|-Laufzeit)"),
+        ("google:chrome",),
+        _pattern(r"Microsoft Edge WebView2\b"),
+        by_key=_pattern(r"Microsoft EdgeWebView"),
+        parts=4,
+        ends_with_next=True,
+        updates_itself=True,
+        microsoft=("edge", "?edge"),
+    ),
+    Program(
+        "edge",
+        "Microsoft Edge",
+        _pattern(r"Microsoft Edge"),
+        ("google:chrome",),
+        _pattern(r"Microsoft Edge\b"),
+        others=_pattern(r"Microsoft Edge (Beta|Dev|Canary|SxS|Update).*"),
+        parts=4,
+        ends_with_next=True,
+        updates_itself=True,
+        microsoft=("edge", "?edge"),
+    ),
+    Program(
+        "sql-server",
+        "SQL Server",
+        _pattern(r"SQL Server 20[0-9]{2}( R2)? Database Engine Services"),
+        (),
+        _pattern(r"SQL Server 20[0-9]{2}( R2)? Database Engine\b"),
+        parts=4,
+        line=sql_line,
+        number=sql_number,
+        show=lambda version: f"{sql_year(version)} ({version})",
+        build=lambda version: version,
+        eol="mssqlserver",
+        microsoft=(
+            *(f"sql-server-{year}" for year in (2016, 2017, 2019, 2022, 2025)),
+            "?sql-server",
+        ),
+        year=sql_year,
+        leads=_sql_leads,
+    ),
+    Program(
+        "office-ltsc",
+        "Microsoft Office LTSC",
+        _pattern(r"Microsoft Office LTSC (Standard|Professional Plus) (2021|2024)" + _CLICK_TO_RUN),
+        (),
+        _pattern(r"Microsoft Office LTSC\b"),
+        by_key=_pattern(r"(ProPlus|Standard)(SPLA)?(2021|2024)Volume" + _CLICK_TO_RUN),
+        parts=4,
+        line=office_line,
+        show=lambda version: f"{office_line(version)} ({version})",
+        build=lambda version: version,
+        eol="office",
+        microsoft=("office-ltsc-2021", "office-ltsc-2024", "?office-ltsc"),
+        year=office_line,
+        leads=_never,
+    ),
+    Program(
+        "dotnet",
+        ".NET",
+        _pattern(
+            rf"Microsoft (?:\.NET(?: Core)? Runtime - {_DOTNET}"
+            rf"|Windows Desktop Runtime(?: -)? {_DOTNET}"
+            rf"|ASP\.NET Core Runtime - {_DOTNET}"
+            rf"|ASP\.NET Core {_DOTNET}(?: -)? Shared Framework){_ON}"
+        ),
+        ("microsoft:.net", "microsoft:.net_core", "microsoft:asp.net_core"),
+        _pattern(
+            r"Microsoft (?:\.NET(?: Core)? Runtime\b|Windows Desktop Runtime\b"
+            r"|ASP\.NET Core Runtime\b|ASP\.NET Core [0-9.]+(?: -)? Shared Framework)"
+        ),
+        read=_named(r" ([0-9]+\.[0-9]+\.[0-9]+)(?= |$)"),
+        line=_line(2),
+        eol="dotnet",
+        microsoft=("dotnet", "dotnet-runtime", "aspnetcore", "dotnet-package:%", "?dotnet"),
+        part=_dotnet_part,
+    ),
+    *(
+        Program(
+            f"visual-studio-{year}",
+            f"Visual Studio {year}",
+            _pattern(rf"Visual Studio (Enterprise|Professional|Community) {year}"),
+            (f"microsoft:visual_studio_{year}",),
+            _pattern(rf"Visual Studio (Enterprise|Professional|Community) {year}\b"),
+            read=_studio,
+            line=_line(2),
+            eol="visual-studio",
+            microsoft=(f"visual-studio-{year}", "?visual-studio"),
+            channels=True,
+            has_more=True,
+        )
+        for year in (2022, 2026)
+    ),
+    Program(
+        "powershell",
+        "PowerShell",
+        _pattern(r"PowerShell 7-(x64|x86|arm64)"),
+        ("microsoft:powershell", "microsoft:powershell_core"),
+        _pattern(r"PowerShell [7-9]\b"),
+        read=_first(3),
+        line=_line(2),
+        eol="powershell",
+        microsoft=("powershell", "?powershell"),
+    ),
     # Browsers and mail
     Program(
         "chrome",
@@ -942,6 +1223,18 @@ PROGRAMS: tuple[Program, ...] = (
     ),
 )
 
+# Microsoft gives no build for the fixes in these. The first word that fits an entry's key.
+NO_BUILDS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("Microsoft 365 Apps", _pattern(r"[OM]365[a-z0-9]{0,40}Retail" + _CLICK_TO_RUN)),
+    (
+        "Microsoft Visio or Project",
+        _pattern(r"(Visio|Project)[a-z0-9]{0,40}(Retail|Volume)" + _CLICK_TO_RUN),
+    ),
+    (
+        "Microsoft Office in another edition than LTSC",
+        _pattern(r"[a-z0-9]{3,40}(Retail|Volume)" + _CLICK_TO_RUN),
+    ),
+)
 # Not in the table until one real entry is known (section 4 of the note), or old versions
 # that were never seen in a list. Told of, and not judged.
 WAITING: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -959,18 +1252,48 @@ WAITING: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("Adobe Acrobat or Reader 11 or older", _pattern(r"Adobe (Acrobat|Reader) ([6-9]|XI?)\b")),
     ("KeePass 1", _pattern(r"KeePass (Password Safe )?1\.")),
     ("ImageMagick 6", _pattern(r"ImageMagick 6\.")),
+    ("Microsoft Exchange Server", _pattern(r"Microsoft Exchange Server\b")),
+    ("SharePoint", _pattern(r"Microsoft SharePoint (Server|Foundation)\b")),
+    (
+        "Microsoft Office from before Click-to-Run",
+        _pattern(
+            r"Microsoft Office (Professional|Standard|Home|Enterprise|Small|Ultimate|Personal"
+            r"|Basic)\b"
+        ),
+    ),
+    ("SQL Server LocalDB", _pattern(r"(Microsoft )?SQL Server 20[0-9]{2} (Express )?LocalDB\b")),
+    (
+        "SQL Server Reporting Services",
+        _pattern(
+            r"(Microsoft )?(SQL Server (20[0-9]{2} )?|Power BI )Report(ing Services| Server)\b"
+        ),
+    ),
+    ("SQL Server Analysis Services", _pattern(r"SQL Server 20[0-9]{2} Analysis Services$")),
+    ("Visual Studio Build Tools", _pattern(r"Visual Studio Build Tools 20[0-9]{2}\b")),
+    (
+        "Visual Studio 2019 or older",
+        _pattern(r"Visual Studio (Enterprise|Professional|Community|Ultimate|Premium) 201[0-9]\b"),
+    ),
 )
 
 _TEST_VERSION = _pattern(
-    r"(?<![a-z])(?:alpha|beta|rc|preview|nightly|snapshot|canary)(?![a-z])|[0-9](?:a|b|rc)[0-9]"
+    r"(?<![a-z])(?:alpha|beta|rc|release candidate|preview|nightly|snapshot|canary)(?![a-z])"
+    r"|[0-9](?:a|b|rc)[0-9]"
 )
 
 
-def recognise(name: str) -> Program | None:
+def recognise(name: str, key: str = "") -> Program | None:
     name = name.strip()
-    if len(name) > MAX_NAME_CHARS:
+    if len(name) > MAX_NAME_CHARS or len(key) > MAX_NAME_CHARS:
         return None
-    return next((p for p in PROGRAMS if p.entry.fullmatch(name)), None)
+    return next(
+        (
+            p
+            for p in PROGRAMS
+            if p.entry.fullmatch(name) or (p.by_key is not None and p.by_key.fullmatch(key))
+        ),
+        None,
+    )
 
 
 def at(program: Program, version: str) -> Installed:
@@ -982,13 +1305,17 @@ def at(program: Program, version: str) -> Installed:
 _BY_KEY = {program.key: program for program in PROGRAMS}
 
 
-def stored(key: str, version: str, esr: bool) -> Installed | None:
+def program_named(key: str) -> Program:
+    return _BY_KEY[key]
+
+
+def stored(key: str, version: str, esr: bool, part: str = "") -> Installed | None:
     """A program as a scan stored it. None when it is no longer in the table."""
     program = _BY_KEY.get(key)
     if program is None:
         return None
     line = str(numbers(version)[0]) if esr else program.line(version)
-    return Installed(program, version, line, esr)
+    return Installed(program, version, line, esr, part)
 
 
 def digits(line: str) -> tuple[int, ...]:
@@ -999,6 +1326,8 @@ def digits(line: str) -> tuple[int, ...]:
 def installed(program: Program, entry: Entry) -> Installed | NotRead:
     """The version that an entry of the program says is installed."""
     name, version = entry.name.strip(), entry.version.strip()
+    if program.year is not None:
+        return "elsewhere"
     if len(version) > MAX_VERSION_CHARS:
         return "not_read"
     final = re.sub(r"-preview[0-9]{8}$", "", version)  # Git's, until 2015
@@ -1017,7 +1346,7 @@ def installed(program: Program, entry: Entry) -> Installed | NotRead:
         return "test_version"
     esr = program.line is _mozilla_line and (is_esr(found) or " ESR" in name.upper())
     line = str(numbers(found)[0]) if esr else program.line(found)
-    return Installed(program, found, line, esr)
+    return Installed(program, found, line, esr, program.part(name))
 
 
 def known(entries: Iterable[Entry]) -> Known:
@@ -1031,9 +1360,11 @@ def known(entries: Iterable[Entry]) -> Known:
         name = entry.name.strip()
         if not name:
             continue
-        program = recognise(name)
+        program = recognise(name, entry.key)
         if program is None:
-            if word := _resembles(name):
+            if word := _without_builds(entry.key):
+                result.not_compared.setdefault(word, "no_builds")
+            elif word := _resembles(name):
                 resembling[word] = None
             else:
                 result.unknown += 1
@@ -1041,7 +1372,7 @@ def known(entries: Iterable[Entry]) -> Known:
         seen.add(program.name)
         one = installed(program, entry)
         if isinstance(one, str):
-            result.not_compared.setdefault(program.name, one)
+            result.not_compared.setdefault(_named_by(program, entry, one), one)
         elif one not in versions:
             count[program.key] = count.get(program.key, 0) + 1
             if count[program.key] > MAX_VERSIONS:
@@ -1051,6 +1382,42 @@ def known(entries: Iterable[Entry]) -> Known:
     result.installed = list(versions)
     result.resembling = [word for word in resembling if word not in seen]
     return result
+
+
+def _named_by(program: Program, entry: Entry, why: NotRead) -> str:
+    """The program's name, with the year for one whose version is read elsewhere, and with the
+    line for a test version of .NET: the other lines beside it are judged."""
+    if program.year is None:
+        version = program.read(entry.name.strip(), entry.version.strip())
+        apart = why == "test_version" and program.part(entry.name) and any(numbers(version))
+        return with_line(program, program.line(version)) if apart else program.name
+    text = entry.name if program.entry.fullmatch(entry.name.strip()) else entry.key
+    found = re.search(r"20[0-9]{2}(?: R2)?", text)
+    return with_year(program, found[0]) if found else program.name
+
+
+def with_line(program: Program, line: str) -> str:
+    """ ".NET 11.0", for ``Known.not_compared``: its lines are installed side by side."""
+    return f"{program.name} {line}"
+
+
+def with_year(program: Program, year: str) -> str:
+    return f"{program.name} {year}"
+
+
+def is_about(name: str, program: Program, line: str) -> bool:
+    """Whether a name in ``Known.not_compared`` or ``Known.resembling`` can be the program of
+    that version line."""
+    if name in (program.name, f"{program.name} ESR"):
+        return True
+    rest = name.removeprefix(f"{program.name} ")  # the year, or the line of a .NET
+    return rest != name and f"{line} ".startswith(f"{rest} ")
+
+
+def _without_builds(key: str) -> str:
+    if len(key) > MAX_NAME_CHARS:
+        return ""
+    return next((word for word, pattern in NO_BUILDS if pattern.fullmatch(key)), "")
 
 
 def _resembles(name: str) -> str:

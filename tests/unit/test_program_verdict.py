@@ -10,11 +10,10 @@ from typing import Any
 
 import pytest
 
-from sussus.matching.program_flaws import ProgramData, load
+from sussus.matching.program_flaws import ProgramData, Why, load
 from sussus.matching.program_verdict import (
     Judged,
     Verdict,
-    Why,
     is_extended_stable,
     judge,
     judge_all,
@@ -70,7 +69,9 @@ def test_a_version_has_the_flaws_that_the_records_give_it(
 
 
 def test_every_program_of_the_table_has_a_case() -> None:
-    assert {case["program"] for case in VERDICTS} == {program.key for program in PROGRAMS}
+    """Microsoft's own are in test_microsoft_programs.py."""
+    others = {program.key for program in PROGRAMS if not program.microsoft}
+    assert {case["program"] for case in VERDICTS} == others
 
 
 # -- the rules, on records of their own -------------------------------------------------------
@@ -419,7 +420,9 @@ HOSTILE: list[dict[str, Any]] = [
 ]
 
 
-@pytest.mark.parametrize("program", PROGRAMS, ids=lambda program: program.key)
+@pytest.mark.parametrize(
+    "program", [p for p in PROGRAMS if p.names], ids=lambda program: program.key
+)
 def test_a_record_that_nobody_foresaw_costs_itself_only(
     programs: Programs, program: Program
 ) -> None:

@@ -52,8 +52,10 @@ def test_a_program_that_is_not_in_the_table_is_not_judged(case: dict[str, str]) 
 def test_the_keys_are_what_the_findings_ids_hold() -> None:
     """Never change one: a triage decision would be lost."""
     assert " ".join(p.key for p in PROGRAMS) == (
-        "chrome firefox thunderbird acrobat foxit-reader libreoffice 7-zip winrar notepad++ putty "
-        "winscp keepass vlc wireshark imagemagick java-8 java nodejs python git openssl "
+        "webview2 edge sql-server office-ltsc dotnet visual-studio-2022 visual-studio-2026 "
+        "powershell chrome firefox thunderbird acrobat foxit-reader libreoffice 7-zip winrar "
+        "notepad++ putty winscp keepass vlc wireshark imagemagick java-8 java nodejs python git "
+        "openssl "
         "docker-desktop mysql mariadb postgresql mongodb tomcat jenkins teamviewer anydesk openvpn "
         "forticlient virtualbox plex"
     )
@@ -164,5 +166,6 @@ def test_a_made_up_list_is_cut() -> None:
 
 def test_no_pattern_starts_or_ends_open() -> None:
     """A recognised name is matched whole, so a pattern must not say so itself."""
-    patterns = [p.entry.pattern for p in PROGRAMS] + [w.pattern for _, w in WAITING]
-    assert not any(re.search(r"^\^|\$$|\.\*$", pattern) for pattern in patterns)
+    assert not any(re.search(r"^\^|\$$|\.\*$", p.entry.pattern) for p in PROGRAMS)
+    # Of the others the beginning is enough, so one of them can say where it ends.
+    assert not any(re.search(r"^\^|\.\*$", waiting.pattern) for _, waiting in WAITING)

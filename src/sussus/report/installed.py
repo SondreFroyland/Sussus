@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Collection, Iterable, Mapping
 from typing import Any
 
+from sussus.findings.models import Severity
 from sussus.matching.eol import PLUGIN_ID as NETWORK_EOL_PLUGIN_ID
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.matching.program_findings import (
@@ -153,16 +154,22 @@ def _said(
     if one.get("outdated"):
         say(f"wprog_flaws{kind}", OUTDATED_PLUGIN_ID, n=flaws, kev=used)
     elif sure or one.get("possible"):
-        newest = "wprog_newest_line" if one.get("line") else "wprog_newest"
-        later = _dict(one.get("later"))
-        say(newest if one.get("newest") else "wprog_newest_known")
-        no_fix = f"wprog_no_fix{'_line' if later else ''}{kind}"
+        advice, later = _dict(one.get("advice")), _dict(one.get("later"))
+        without = int(later.get("without") or 0)
+        if not advice:
+            newest = "wprog_newest" if one.get("newest") else "wprog_newest_known"
+            say(f"{newest}_line" if one.get("line") else newest)
+        no_fix = f"wprog_no_fix{'_line' if without else ''}{kind}"
         say(no_fix, NO_UPDATE_PLUGIN_ID, n=flaws, kev=used)
-        if later:
-            without = format_count(lang, int(later.get("without") or 0))
-            say("wprog_later", version=later.get("version"), n=without)
+        if advice:  # a later release that does not have fewer of them
+            say(f"wprog_later_same{kind}", version=advice.get("version"))
+        if without:
+            say("wprog_later", version=later.get("version"), n=format_count(lang, without))
     if sure and one.get("possible"):
         say("wprog_also_maybe", n=number("possible"))
+        if cves := one.get("possible_exploited"):
+            about = OUTDATED_PLUGIN_ID if one.get("outdated") else NO_UPDATE_PLUGIN_ID
+            say("wprog_maybe_exploited", about, flag=True, names=_named(lang, cves, MAX_WORST))
     if one.get("support") in ("ended", "paid"):
         say(f"wprog_{one['support']}", EOL_PLUGIN_ID)
     if one.get("not_settled"):
@@ -199,7 +206,10 @@ def _to_do(lang: Lang, one: dict[str, Any]) -> str:
         return f"{text} {t(lang, 'wprog_left', n=format_count(lang, left))}" if left else text
     if one.get("support") in ("ended", "paid"):
         return t(lang, "wprog_move_on")
-    if one.get("exploited"):
+    if used := int(one.get("exploited") or 0) or len(one.get("possible_exploited") or []):
+        for there, key in ((advice, "wprog_update"), (_dict(one.get("later")), "wprog_move_line")):
+            if there.get("exploited") == used:
+                return t(lang, key, version=there.get("version"))
         return t(lang, "wprog_ask_vendor")
     return t(lang, "wprog_ask_if") if one.get("not_settled_exploited") else ""
 
@@ -238,9 +248,17 @@ def _rows(
         lines += _on_ports(lang, host, one, items, bool(lines))
         if not lines:
             continue
-        first = min(mine.values(), key=lambda item: rank[item.finding.id], default=None)
-        row = {"name": _shown(lang, one), "lines": lines, "to_do": _to_do(lang, one)}
-        rows.append((len(rank) if first is None else rank[first.finding.id], row | {"item": first}))
+        # A finding that was set aside says nothing of the program while another is open.
+        about = [i.finding for i in mine.values() if i.triage is None]
+        about = about or [i.finding for i in mine.values()]
+        row = {
+            "name": _shown(lang, one),
+            "lines": lines,
+            "to_do": _to_do(lang, one),
+            "severity": min((f.severity for f in about), key=[*Severity].index, default=None),
+            "kev": any(f.kev for f in about),
+        }
+        rows.append((min((rank[i.finding.id] for i in mine.values()), default=len(rank)), row))
     return [row for _, row in sorted(rows, key=lambda one: one[0])]
 
 
@@ -292,11 +310,19 @@ def program_blocks(report: ReportData) -> list[dict[str, Any]]:
 
 
 def program_notes(report: ReportData) -> list[str]:
-    """What was missing in the database when the programs were compared."""
+    """What was missing in the database when the programs were compared, and the hosts whose
+    list was not asked for."""
     judged = [one for record in report.ssh_hosts if (one := _judged(record)).get("checked")]
     lacks = {
         "wprog_no_cvelist": any(one.get("cvelist") is False for one in judged),
         "wprog_no_kev": any(one.get("exploited") is None for one in judged),
         "wprog_no_eol": any(one.get("eol") is False for one in judged),
     }
-    return [t(report.lang, key) for key, missing in lacks.items() if missing]
+    notes = [t(report.lang, key) for key, missing in lacks.items() if missing]
+    # A login is not repeated when a scan resumes, so a newer Sussus does not read the list there.
+    older = [
+        str(record.get("host"))
+        for record in report.ssh_hosts
+        if record.get("status") == LOGGED_IN and record.get("windows") and list_of(record) is None
+    ]
+    return [*notes, t(report.lang, "wprog_older_login", hosts=", ".join(older))] if older else notes

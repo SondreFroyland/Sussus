@@ -109,7 +109,8 @@ class Judgement:
     exploited: frozenset[str]  # of all three
     newest: bool  # the newest release of a supported line
     advice: Advice | None
-    # For the newest one: the newest release of a later line, and which of the flaws it lacks.
+    # The newest release of a later line, and which of the flaws it does not have, for a
+    # release that is not outdated.
     later: tuple[str, frozenset[str]] | None
     changed: str  # the day a source last changed one of the affected or possible ones
 
@@ -190,7 +191,7 @@ class ProgramsData:
             exploited=frozenset(cve for cve in every if self.db.kev(cve) is not None),
             newest=newest,
             advice=advisor.advise(installed) if some else None,
-            later=advisor.fixed_later(installed) if newest and some else None,
+            later=advisor.fixed_later(installed) if some else None,
             changed=max((flaw.record.modified[:10] for flaw, _ in some), default=""),
         )
 
@@ -368,7 +369,8 @@ class _Installation:
     # What the record keeps.
 
     def record(self) -> dict[str, Any]:
-        j, advice, later = self.judged, self.judged.advice, self.judged.later
+        j, advice = self.judged, self.judged.advice
+        later = None if self.outdated else j.later
         return {
             "program": self.program.key,
             "name": self.lowest.name,
@@ -395,17 +397,24 @@ class _Installation:
                 "version": self.program.show(advice.version),
                 "later_than": advice.later_than,
                 "left": len(advice.left),
+                "exploited": len(self._gone_in(advice)),
             },
             "later": None
             if later is None
-            else {"version": self.program.show(later[0]), "without": len(later[1])},
+            else {
+                "version": self.program.show(later[0]),
+                "without": len(later[1].intersection(j.counted)),
+                "exploited": len(later[1].intersection(j.unfixed)),
+            },
         }
 
     @property
     def support(self) -> str:
         """ "ended", "paid" (ended, and the vendor sells longer support), "supported" or
         "unknown"."""
-        line = None if self.program.ends_with_next else self.known.line(self.lowest.line)
+        # The ESR lines of Firefox have dates of their own beside the ordinary versions.
+        no_dates = self.program.ends_with_next and not self.lowest.esr
+        line = None if no_dates else self.known.line(self.lowest.line)
         if line is None:
             return "unknown"
         if line.over(self.data.today):
@@ -416,6 +425,12 @@ class _Installation:
     def _sources_only(self) -> bool:
         line = self.known.line(self.lowest.line) if self.program.sources_only_at_the_end else None
         return line is not None and line.sources_only(self.data.today)
+
+    def _gone_in(self, advice: Advice) -> frozenset[str]:
+        """The exploited flaws of the finding that the advised release is not known to have."""
+        if advice.later_than:
+            return frozenset()
+        return frozenset(self.judged.unfixed) - advice.left - advice.maybe
 
     # The findings.
 
@@ -501,7 +516,7 @@ class _Installation:
             text += f" {self.lowest.shown} is what was compared."
         for port, (version, same) in sorted(self.ports.items()):
             text += (
-                f" Port {port} shows the same version."
+                f" Port {port} shows version {self.program.show(version)} too."
                 if same
                 else f" But port {port} shows {self.lowest.name} {self.program.show(version)},"
                 " which is not in the list."
@@ -526,26 +541,39 @@ class _Installation:
         )
 
     def _no_update(self) -> Finding:
-        some = self.judged.unfixed
+        some, advice, name = self.judged.unfixed, self.judged.advice, self.lowest.name
         sure = set(self.judged.affected).issuperset(some)
+        used = f"{_and(some[:MAX_WORST])} {'is' if len(some) == 1 else 'are'} used in attacks"
         kind = "newest release" if self.judged.newest else "newest release that Sussus knows"
-        if self.judged.newest and self.lowest.line:
-            kind += f" of {self.lowest.name} {self.lowest.line}"
+        of = f" of {name} {self.lowest.line}" if self.lowest.line else ""
+        about = f"{name} {self.lowest.shown} is the {kind}{of}, and {used} (CISA KEV)."
         to, fixed = self.judged.later or ("", frozenset())
+        way = "move to that line"
+        if advice is not None:  # a later release, without a fix for the sure flaws
+            has = "has" if sure else "may have"
+            later = f"{name} {self.program.show(advice.version)}"
+            about = f"{used} (CISA KEV)."
+            if gone := self._gone_in(advice):
+                to, fixed, way = advice.version, gone, "update to it"
+            else:
+                about += (
+                    f" The later release {later} {has} {'it' if len(some) == 1 else 'them'} too."
+                )
         fixed_there = [cve for cve in some if cve in fixed]
         without, moving = "without a released fix", ""
         if fixed_there:  # the data can mean that the later line never had it
-            to = f"{self.lowest.name} {self.program.show(to)}"
             without = "without a fix in its version line"
-            moving = f"{to} does not have {_and(fixed_there[:MAX_WORST])}: move to that line. "
+            if way == "update to it":
+                without = f"(update to {self.program.show(to)})"
+            to = f"{name} {self.program.show(to)}"
+            moving = f"{to} does not have {_and(fixed_there[:MAX_WORST])}: {way}. "
         return self._finding(
             NO_UPDATE_PLUGIN_ID,
             ",".join(sorted(some)),
             title=f"{self.shown}: {_count(len(some), 'exploited flaw')} {without}",
             confidence=self.confidence if sure else Confidence.POSSIBLE,
             description=(
-                f"{self.shown} is the {kind}, and {_and(some[:MAX_WORST])}"
-                f" {'is' if len(some) == 1 else 'are'} used in attacks (CISA KEV)."
+                f"{about}"
                 f"{'' if sure else f' Not sure, because {self._whys(some)}.'}"
                 f" {self._reservations()}"
             ),
@@ -618,9 +646,9 @@ class _Installation:
         j = self.judged
         rest = [cve for cve in j.counted if cve not in j.exploited]
         head = (
-            f"{self.shown} has {self._flaws()}"
+            f"{self.lowest.name} {self.lowest.shown} has {self._flaws()}"
             if j.sure
-            else f"{self.shown} may have {_count(len(j.counted), 'flaw')}"
+            else f"{self.lowest.name} {self.lowest.shown} may have {_count(len(j.counted), 'flaw')}"
         )
         if j.in_use:
             text = f"{head}. Used in attacks (CISA KEV): {', '.join(j.in_use)}."
@@ -693,8 +721,9 @@ class _Installation:
                 f" It is the newest release{of or ' that Sussus knows'}, and {left}"
                 f" {'is' if len(advice.left) == 1 else 'are'} left in it."
             )
-            if later := self.data.advisor(self.program).fixed_later(release):
-                some = "them" if later[1] >= advice.left else f"{len(later[1])} of them"
+            later = self.data.advisor(self.program).fixed_later(release)
+            if later and (gone := later[1] & advice.left):
+                some = "them" if gone == advice.left else f"{len(gone)} of them"
                 text += f" {name} {self.program.show(later[0])} does not have {some}."
         if self.support != "ended" and self._sources_only and not advice.later_than:
             text += (

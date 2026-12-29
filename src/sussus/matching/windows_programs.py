@@ -74,7 +74,8 @@ class Program:
     only_newest: bool = False
     # No Windows installer is made once a line gets security fixes only (python.org).
     sources_only_at_the_end: bool = False
-    # The data calls each version ended when the next one comes: never a finding.
+    # The data calls each version ended when the next one comes: never a finding (the ESR lines
+    # of Firefox have dates of their own).
     ends_with_next: bool = False
     updates_itself: bool = False
     # An update can replace the program and leave the old version in the list.

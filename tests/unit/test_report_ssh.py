@@ -897,8 +897,17 @@ def test_what_the_report_says_of_the_installed_programs(
          [("wprog_newest_line", {}), ("wprog_no_fix_line", {"n": 3, "kev": ""}),
           ("wprog_later", {"version": "18.7", "n": 2})], ["wprog_newest"]),
         ({"possible": 2, "newest": False},
-         [("wprog_newest_known", {}), ("wprog_no_fix_maybe", {"n": 2, "kev": ""})],
-         ["wprog_newest"]),
+         [("wprog_newest_known_line", {}), ("wprog_no_fix_maybe", {"n": 2, "kev": ""})],
+         ["wprog_newest_line"]),
+        # A later release is known: this one is never called the newest.
+        ({"possible": 2, "newest": False,
+          "advice": {"version": "14.30", "later_than": False, "left": 0, "exploited": 0}},
+         [("wprog_later_same_maybe", {"version": "14.30"})],
+         ["wprog_newest_known_line", "wprog_newest_line"]),
+        ({"affected": 1, "possible": 1, "possible_exploited": ["CVE-2026-1"],
+          "later": {"version": "18.7", "without": 1, "exploited": 1}},
+         [("wprog_maybe_exploited", {"names": "CVE-2026-1"}),
+          ("wprog_move_line", {"version": "18.7"})], ["wprog_ask_vendor"]),
         ({"affected": 5, "possible": 1, "outdated": True,
           "advice": {"version": "14.30", "later_than": False, "left": 3}},
          [("wprog_flaws", {"n": 5, "kev": ""}), ("wprog_also_maybe", {"n": 1}),
@@ -1025,6 +1034,35 @@ def test_a_login_that_ended_before_the_list_has_one_gap(tmp_path: Path, lang: La
     assert gaps.count(f">{DONE}</td>") == 1 and "win-programs-64" in gaps
     assert t(lang, "wprog_not_run")[1:] in _programs(page)
     assert _said(lang, "wprog_unseen") not in _programs(page)  # there is no list to tell of
+
+
+def test_a_list_that_broke_off_hides_no_other_gap(tmp_path: Path) -> None:
+    store, scan = _programs_store(tmp_path, not_run(), without=())
+    record = store.ssh_hosts(scan)[0]
+    record["commands"] = [CommandRun("win-programs-64", error="timeout").record()]
+    record["matching"]["updates"] = {"checked": False, "reason": "no_msrc", "undecided": []}
+    store.save_ssh_host(scan, DONE, record)
+    gaps = _coverage_gaps(_page(store, scan, "en"), "en")
+    assert "win-programs-64" in gaps and _said("en", "gaps_windows") in gaps
+    # A command before it that broke off says that too.
+    record["commands"] = [CommandRun("win-packages", error="timeout").record()]
+    store.save_ssh_host(scan, DONE, record)
+    gaps = _coverage_gaps(_page(store, scan, "en"), "en")
+    assert "win-packages" in gaps and _said("en", "gaps_windows") not in gaps
+
+
+@pytest.mark.parametrize("lang", ["en", "nb"])
+def test_a_host_that_an_older_sussus_logged_in_to_is_named(tmp_path: Path, lang: Lang) -> None:
+    store, scan = _programs_store(tmp_path, program_list(INSTALLED))
+    older = store.ssh_hosts(scan)[0] | {"host": FAILED}
+    del older["programs"]
+    store.save_host(scan, Host(address=FAILED))
+    store.save_ssh_host(scan, FAILED, older)
+    assert _said(lang, "wprog_older_login", hosts=FAILED) in _page(store, scan, lang)
+    # A Linux host has no such list.
+    del older["windows"]
+    store.save_ssh_host(scan, FAILED, older)
+    assert _said(lang, "wprog_older_login", hosts=FAILED) not in _page(store, scan, lang)
 
 
 @pytest.mark.parametrize("lang", ["en", "nb"])

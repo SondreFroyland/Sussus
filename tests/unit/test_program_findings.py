@@ -224,7 +224,11 @@ def test_a_fix_in_a_later_line_only_is_said(tmp_path: Path) -> None:
     with made(tmp_path / "two.sqlite", *flaws, kev=(0, 1), eol="openvpn") as db:
         matched = match(db, [entry])
         two = only(matched, NO_UPDATE_PLUGIN_ID)
-    assert matched.record["judged"][0]["later"] == {"version": lines["2.7"], "without": 1}
+    assert matched.record["judged"][0]["later"] == {
+        "version": lines["2.7"],
+        "without": 1,
+        "exploited": 1,
+    }
     assert one.title.endswith("1 exploited flaw without a fix in its version line")
     assert "is the newest release of OpenVPN 2.6, and" in one.description
     move = f"OpenVPN {lines['2.7']} does not have CVE-2026-1000: move to that line."
@@ -418,3 +422,37 @@ def test_a_round_that_cannot_judge_the_programs_does_not_replace_one_that_did(
         with programs_db(tmp_path / f"{source}.sqlite", without=[source]) as poorer:
             later = HostMatch(programs=match(poorer, [SEVEN]).record)
         assert judged_more(earlier, later), source
+
+
+def test_firefox_esr_has_support_dates_of_its_own(tmp_path: Path) -> None:
+    with made(tmp_path / "v.sqlite", eol="firefox") as db:
+        old = match(db, [("Mozilla Firefox ESR (x64 en-US)", "60.9.0")])
+        new = match(db, [("Mozilla Firefox ESR (x64 en-US)", "153.9.0")])
+        plain = match(db, [("Mozilla Firefox (x64 en-US)", "139.0")])
+    assert only(old, EOL_PLUGIN_ID).title == "Mozilla Firefox ESR 60.9.0 is out of support"
+    assert new.findings == [] and new.record["judged"][0]["support"] == "supported"
+    assert plain.findings == [] and plain.record["judged"][0]["support"] == "unknown"
+
+
+def test_an_older_release_is_not_called_the_newest(tmp_path: Path) -> None:
+    before = f"17.{int(NEWEST.split('.')[1]) - 1}"
+    unfixed = flaw("postgresql:postgresql", start_incl="17.0", end_incl="19.99")
+    with made(tmp_path / "v.sqlite", unfixed, kev=(0,), eol="postgresql") as db:
+        finding = only(match(db, [("PostgreSQL 17", f"{before}-1")]), NO_UPDATE_PLUGIN_ID)
+    assert "newest release" not in finding.description
+    assert f"The later release PostgreSQL {NEWEST} has it too." in finding.description
+
+
+def test_a_later_line_that_may_have_the_flaw_is_no_way_out(tmp_path: Path) -> None:
+    name = "postgresql:postgresql"
+    one = flaw(name, start_incl="17.0", end_incl="17.99")
+    mac = {"platforms": "apple:macos", "conditional": True}
+    maybe = flaw(name, start_incl="17.0", end_incl="17.99", **mac)
+    entry = [("PostgreSQL 17", f"{NEWEST}-1")]
+    with made(tmp_path / "gone.sqlite", maybe, kev=(0,), eol="postgresql") as db:
+        assert "PostgreSQL 18" in only(match(db, entry), NO_UPDATE_PLUGIN_ID).remediation
+    one["rows"] += [nvd(name, start_incl="18.0", end_incl="19.99", **mac)]
+    with made(tmp_path / "there.sqlite", one, kev=(0,), eol="postgresql") as db:
+        matched = match(db, entry)
+    assert matched.record["judged"][0]["later"] is None
+    assert "PostgreSQL 18" not in only(matched, NO_UPDATE_PLUGIN_ID).remediation

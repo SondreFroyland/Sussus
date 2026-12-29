@@ -43,6 +43,7 @@ class _Score:
     ends: tuple[str, ...]  # the last releases that are known to have what is left
     maybe_ends: tuple[str, ...]  # and those that may have it
     maybe_fixes: tuple[str, ...]  # the fixes that are named for what it may have
+    not_ruled_out: frozenset[str]  # what it has, may have, or nobody says whether it has
 
 
 @dataclass(slots=True)
@@ -66,16 +67,25 @@ class Advisor:
         return compare(installed.version, latest) in (0, 1)
 
     def fixed_later(self, installed: Installed) -> tuple[str, frozenset[str]] | None:
-        """For the newest release of a supported line: the newest release of the later line
-        that has the fewest of its flaws, and those that are fixed there. None when no later
-        line has fixed any."""
+        """For a release that no later one of its line helps: the newest release of the later
+        line that has the fewest of its flaws, and those that it does not have, the possible
+        ones too. One that the later release may have, or where nobody says, is not among them.
+        None when there are none."""
+        own = self._score(installed)
+        counted = own.affected or own.possible
         pool = self._newer(installed)
-        lines = [pool[line][-1] for line in self._lines_above(installed, pool)]
-        best = min(lines, key=lambda one: len(self._score(one).affected), default=None)
+        above = self._lines_above(installed, pool)
+        if installed.line in self.data.program.kept:  # it runs where the ordinary ones do too
+            own_version = installed.version
+            above = [one for one in pool if compare(pool[one][-1].version, own_version) == 1]
+        lines = [pool[line][-1] for line in above]
+        best = min(
+            lines, key=lambda one: len(counted & self._score(one).not_ruled_out), default=None
+        )
         if best is None:
             return None
-        fixed = self._score(installed).affected - self._score(best).affected
-        return (best.version, fixed) if fixed else None
+        gone = (own.affected | own.possible) - self._score(best).not_ruled_out
+        return (best.version, gone) if gone else None
 
     def advise(self, installed: Installed) -> Advice | None:
         """None when no later release is known that would help."""
@@ -212,10 +222,13 @@ class Advisor:
 
     def _judge(self, release: Installed) -> _Score:
         affected, possible, ends, not_named = set(), set(), [], 0
+        not_settled: set[str] = set()
         maybe_ends: list[str] = []
         maybe_fixes: list[str] = []
         for flaw in self.data.flaws:
             verdict = judge(self.data, release, flaw)
+            if verdict.answer == "not_settled":
+                not_settled.add(flaw.cve_id)
             if verdict.answer == "affected":
                 affected.add(flaw.cve_id)
                 ends += _last(verdict.span)
@@ -233,6 +246,7 @@ class Advisor:
             tuple(ends),
             tuple(maybe_ends),
             tuple(maybe_fixes),
+            frozenset(affected | possible | not_settled),
         )
 
 

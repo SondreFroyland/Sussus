@@ -830,10 +830,9 @@ def _installed_views(report: ReportData) -> dict[str, Any]:
     lang, blocks = report.lang, program_blocks(report)
     for block in blocks:
         for row in block["rows"]:
-            f = None if row["item"] is None else row["item"].finding
-            row["severity"] = "" if f is None else severity_label(lang, f.severity)
-            row["css"] = "" if f is None else _SEVERITY_CSS[f.severity]
-            row["kev"] = f is not None and f.kev
+            severity = row["severity"]
+            row["severity"] = "" if severity is None else severity_label(lang, severity)
+            row["css"] = "" if severity is None else _SEVERITY_CSS[severity]
         sums = {key: format_count(lang, block[key]) for key in ("outdated", "ended")}
         key = "_open" if block["problems"] else "" if block["compared"] else "_none"
         block["cell"] = t(lang, f"wprog_cell{key}", n=format_count(lang, block["compared"]), **sums)

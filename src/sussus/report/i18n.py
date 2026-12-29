@@ -643,6 +643,10 @@ _EN: dict[str, str] = {
         "The end-of-life data was not in the database, so it is not known which versions are out "
         "of support."
     ),
+    "wprog_older_login": (
+        "The list was not read on these hosts, because an older version of Sussus logged in to them"
+        " before the scan was resumed: {hosts}. A new scan reads it."
+    ),
     "wprog_col_says": "What the data says",
     "wprog_col_to_do": "What to do",
     "wprog_flaws": "known flaws: {n}{kev}",
@@ -650,12 +654,16 @@ _EN: dict[str, str] = {
     "wprog_newest": "this is the newest release",
     "wprog_newest_line": "this is the newest release of its version line",
     "wprog_newest_known": "this is the newest release that Sussus knows",
+    "wprog_newest_known_line": "this is the newest release of its version line that Sussus knows",
+    "wprog_later_same": "the later release {version} has them too",
+    "wprog_later_same_maybe": "the later release {version} may have them too",
     "wprog_no_fix": "known flaws that no release fixes: {n}{kev}",
     "wprog_no_fix_maybe": "possible flaws that no release fixes: {n}{kev}",
     "wprog_no_fix_line": "known flaws without a fix in the version line: {n}{kev}",
     "wprog_no_fix_line_maybe": "possible flaws without a fix in the version line: {n}{kev}",
     "wprog_later": "of these, gone in {version}, a later version line: {n}",
     "wprog_also_maybe": "other possible flaws: {n}",
+    "wprog_maybe_exploited": "possible, and used in attacks: {names}",
     "wprog_ended": "out of support",
     "wprog_paid": "out of support, but the vendor sells longer support",
     "wprog_not_settled": "unclear flaws: {n}",
@@ -667,6 +675,10 @@ _EN: dict[str, str] = {
     "wprog_left": "Known flaws that are still in it: {n}.",
     "wprog_move_on": "Upgrade to a version that is supported, or remove the program.",
     "wprog_ask_vendor": "Look for the vendor's advice. Until there is a fix, limit access.",
+    "wprog_move_line": (
+        "Move to {version}, which does not have the flaws that are used in attacks. Until then,"
+        " limit access."
+    ),
     "wprog_ask_if": "Ask the vendor whether this version has the flaws that are used in attacks.",
     "wprog_fine": (
         "Compared as well, without a known flaw in the installed version: {n} (each version line "
@@ -1014,13 +1026,25 @@ _EN: dict[str, str] = {
     "reason_program_updated": (
         "The program was updated: a later version is in the list of installed programs"
     ),
+    "reason_updated_out_of_support": (
+        "The program was updated: a later version is in the list of installed programs. Its "
+        "version line is out of support, so the data may not name every flaw it has"
+    ),
+    "reason_no_update_now": (
+        "The version is the same as before and still has known or possible flaws. By the data no "
+        "released update of the version line fixes them now"
+    ),
+    "reason_exploited_unknown": (
+        "The old scan had this finding about the program too. One of the scans did not have "
+        "CISA's catalogue of exploited flaws"
+    ),
     "reason_program_not_listed": (
         "The program is no longer found in the list of installed programs: it was removed, or has "
         "a name that Sussus does not know"
     ),
     "reason_line_not_listed": (
-        "This version line is no longer in the list of installed programs. The program is there "
-        "in another one"
+        "This version line is no longer in the list of installed programs, or has a name that "
+        "Sussus does not know. The program is there in another one"
     ),
     "reason_line_supported": (
         "The end-of-life data now says that this version line is still supported"
@@ -1720,6 +1744,10 @@ _NB: dict[str, str] = {
         "Dataene om slutt på støtte var ikke i databasen, så det er ikke kjent hvilke versjoner "
         "som er uten støtte."
     ),
+    "wprog_older_login": (
+        "Listen ble ikke lest på disse maskinene, fordi en eldre versjon av Sussus logget inn på"
+        " dem før skanningen ble gjenopptatt: {hosts}. En ny skanning leser den."
+    ),
     "wprog_col_says": "Dette sier dataene",
     "wprog_col_to_do": "Hva du bør gjøre",
     "wprog_flaws": "kjente sårbarheter: {n}{kev}",
@@ -1727,12 +1755,18 @@ _NB: dict[str, str] = {
     "wprog_newest": "dette er den nyeste versjonen",
     "wprog_newest_line": "dette er den nyeste versjonen i sin versjonslinje",
     "wprog_newest_known": "dette er den nyeste versjonen Sussus kjenner",
+    "wprog_newest_known_line": (
+        "dette er den nyeste versjonen Sussus kjenner i denne versjonslinjen"
+    ),
+    "wprog_later_same": "den nyere versjonen {version} har dem også",
+    "wprog_later_same_maybe": "den nyere versjonen {version} kan også ha dem",
     "wprog_no_fix": "kjente sårbarheter som ingen versjon retter: {n}{kev}",
     "wprog_no_fix_maybe": "mulige sårbarheter som ingen versjon retter: {n}{kev}",
     "wprog_no_fix_line": "kjente sårbarheter uten rettelse i versjonslinjen: {n}{kev}",
     "wprog_no_fix_line_maybe": "mulige sårbarheter uten rettelse i versjonslinjen: {n}{kev}",
     "wprog_later": "av disse er borte i {version}, en nyere versjonslinje: {n}",
     "wprog_also_maybe": "andre mulige sårbarheter: {n}",
+    "wprog_maybe_exploited": "mulig, og brukes i angrep: {names}",
     "wprog_ended": "uten støtte",
     "wprog_paid": "uten støtte, men leverandøren selger forlenget støtte",
     "wprog_not_settled": "uavklarte sårbarheter: {n}",
@@ -1745,6 +1779,10 @@ _NB: dict[str, str] = {
     "wprog_move_on": "Gå over til en versjon som har støtte, eller fjern programmet.",
     "wprog_ask_vendor": (
         "Se etter råd fra leverandøren. Begrens tilgangen til det finnes en rettelse."
+    ),
+    "wprog_move_line": (
+        "Gå over til {version}, som ikke har sårbarhetene som brukes i angrep. Begrens tilgangen"
+        " til det er gjort."
     ),
     "wprog_ask_if": ("Spør leverandøren om denne versjonen har sårbarhetene som brukes i angrep."),
     "wprog_fine": (
@@ -2122,13 +2160,25 @@ _NB: dict[str, str] = {
     "reason_program_updated": (
         "Programmet er oppdatert: en nyere versjon står i listen over installerte programmer"
     ),
+    "reason_updated_out_of_support": (
+        "Programmet er oppdatert: en nyere versjon står i listen over installerte programmer. "
+        "Versjonslinjen er uten støtte, så dataene nevner kanskje ikke alle sårbarhetene den har"
+    ),
+    "reason_no_update_now": (
+        "Versjonen er den samme som før og har fortsatt kjente eller mulige sårbarheter. Ifølge "
+        "dataene er det nå ingen utgitt oppdatering av versjonslinjen som retter dem"
+    ),
+    "reason_exploited_unknown": (
+        "Den gamle skanningen hadde også dette funnet om programmet. En av skanningene hadde ikke "
+        "CISAs katalog over utnyttede sårbarheter"
+    ),
     "reason_program_not_listed": (
         "Programmet står ikke lenger i listen over installerte programmer: det er fjernet, eller "
         "har et navn som Sussus ikke kjenner"
     ),
     "reason_line_not_listed": (
-        "Denne versjonslinjen står ikke lenger i listen over installerte programmer. Programmet "
-        "står der i en annen"
+        "Denne versjonslinjen står ikke lenger i listen over installerte programmer, eller har et "
+        "navn som Sussus ikke kjenner. Programmet står der i en annen"
     ),
     "reason_line_supported": (
         "Dataene om slutt på støtte sier nå at denne versjonslinjen fortsatt er støttet"

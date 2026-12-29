@@ -171,13 +171,18 @@ largest rows are there every month:
 
 - A host is **done** in an action when the earlier scan had findings there, the new one has none for
   the same action, and `diff` closed them for a reason that means fixed: the check ran again, the
-  port is closed, the program was updated or removed, the setting was changed. The reasons that only
-  mean that the data or the wording changed do not count. A test holds every reason to one of the
-  two lists.
+  program was updated or removed, the setting was changed. The reasons that only mean that the data
+  or the wording changed do not count. A test holds every reason to one of the two lists.
+- **A closed port** settles only what a check found on that port. Windows' updates, the operating
+  system and a program are still as they were behind a firewall that closed: "not looked at".
+- A host is not done either when something found after the new scan stands under the same action.
 - **A host that was down is not done**, and its rows are gone from the list. They stand in a list of
   their own, so that nobody closes a ticket because a machine was switched off.
-- A host is marked **new** in a row when the earlier scan looked at it and had nothing for that action.
-  A host that the earlier scan did not have is marked "scanned for the first time".
+- A host is marked **new** in a row when the earlier scan looked there and had nothing for that action.
+  Else it says why nobody can tell: "not in the scan of 1 December", "no login in the scan of ...", or
+  "not looked at in the scan of ..." (another port range, a check that got no answer or did not
+  exist). `diff` works that out by comparing the scans the other way round (`DiffEntry.looked`). A
+  vulnerability that became known since is new.
 - A host that got last month's updates and lacks this month's is neither. The list does not show that.
 - Each action has a key that stays the same from scan to scan (`program:edge`, `packages`).
 
@@ -193,8 +198,10 @@ largest rows are there every month:
   ends with what is done and what nobody looked at. `sussus report` and the web
   UI write it, and scheduled scans too, which today write only the HTML report.
 - **HTML:** each finding's article links to its action.
-- Nothing changes in the database, in the finding ids or in `diff`, and nothing more is read from
-  any host. A report of an old scan gets the list too.
+- Nothing changes in the database or in the finding ids, and nothing more is read from any host. A
+  report of an old scan gets the list too. (`diff` was not to change either. It had to: an installed
+  package whose version is the same, and an end of life that the data moved, were closed as "the
+  check ran again", which the list would have called done.)
 
 ## 3. How it is built and tested
 
@@ -297,8 +304,9 @@ After the command the row said "Restart the host. The update is installed, and t
 runs", and after the restart it was gone. On none of the four did apt have an update left for a
 package that Sussus still named.
 
-**What readers found in the code.** Two tried to break the list with reports of their own, one by the
-rules and one as the person who gets it. All 27 findings held, and each has a test. The worst:
+**What readers found in the code.** Three tried to break the list with reports of their own: by the
+rules, as the person who gets it, and with two scans and with what `sussus watch` finds. A fourth
+tried to refute them. All 41 findings held, five of them in part, and each has a test. The worst:
 
 - A program from EPEL or nginx.org counted as the distribution's own, and an exploited Critical flaw in
   it was not in the list.
@@ -311,3 +319,9 @@ rules and one as the person who gets it. All 27 findings held, and each has a te
 - "Done since 1 December: Redis accepts commands without authentication".
 - A row in the file had other values in its columns when the host got one more server, so next month's
   row was not recognised.
+- A firewall that closed port 445 made "Install the Windows updates" done.
+- An exploited flaw without an update got one between the scans: the host stood both under "done" and
+  as "new", with nothing changed on it.
+- The mark "found after the scan" on a host where the scan itself had found three of the four.
+- **60,000 findings on 300 hosts took 75 seconds, for each of the files.** Now 3. Comparing two scans
+  of 12,000 findings took 42 seconds, before the list too, and takes 1.4.

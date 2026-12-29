@@ -209,9 +209,11 @@ Each action:
 Each host in a group has `host`, `hostname`, `about` (its release, its packages or its programs,
 where the action does not say it), `line` (the program's version line in Windows' list of installed
 programs, `17` or `2019 GDR`, else null), `state` and `places`. `state` compares with the baseline: `new`
-is a host that the earlier scan looked at and had nothing for in this action, `first_scan` a host
-the earlier scan did not have, and `first_login` one where it had no SSH login. It is null for a
-host that had something there before, and in a report without `--baseline`.
+is a host where the earlier scan looked and had nothing for this action, `not_in_scan` a host
+the earlier scan did not have, `no_login` one where it had no SSH login, and `not_looked_at` one where it
+did not look for this (another port range, a check that did not run or got no answer). It is null for a
+host that had something there before, when only the data or the way of comparing changed, and in a report
+without `--baseline`.
 A place has `label` (`10.0.0.9:6379`, the web application, or the host's address), `port`, `proto`,
 `web_target`, `finding_ids` (most urgent first),
 `later_finding_ids` (ids in `since_scan`) and `found_after_scan` (the day the newest of those was
@@ -402,6 +404,7 @@ Each object in `judged`:
 | `ports` | the ports where the network scan saw the program with an exact version, `{"5432": {version, listed}}`; `listed` is false when no entry has that version |
 | `possible_exploited` | the CVEs of the exploited flaws that it may have |
 | `last_of_line` | for a .NET line that is out of support, its last release when an older one is installed, else "" |
+| `last_of_line_exploited` | how many of the exploited flaws the data does not say that that release is without |
 | `old_processors` | the kinds of processor whose version is older than the one in `advice`, when the kinds have different versions: `["x86"]`, else `[]` |
 | `advice` | `{version, otherwise, service_pack, later_than, left, exploited, then}`: the release to update to (for SQL Server with its KB), or with `later_than` the one to look beyond, how many known flaws are left in it, and how many of the exploited ones in the finding it does not have; null when there is none. `otherwise` is "", or the release for those who do not follow the long-term channel (Visual Studio 2026). `service_pack` is null, or the service pack that must be installed first (SQL Server 2016). `then` is null, or `{version, without, exploited}`: a release of a later line, how many it does not have of the flaws that are left, and how many of the exploited ones among them |
 | `later` | for a program that has flaws and is not outdated: `{version, without, exploited}`, the newest release of a later line, how many it does not have of the flaws in `affected` (in `possible` when there are none), and how many of the exploited ones in the finding; null when no later line lacks any. A flaw that the later release may have is not counted |
@@ -450,6 +453,12 @@ A guess from the network (`windows-kev`, `windows-kev-other`) that the newer log
 One that is new because the newer login failed or did not read enough has the reason `answered_before`. So has a
 `windows-eol` that is new because the newer login did not see the Extended Security Updates that the
 older one saw.
+
+A package finding (`ssh-package-*`) closes with `check_ran` when the package has another version, was removed
+or, for a kernel, another one runs. With the same version it is `data_changed`: only the advisories changed.
+An `os-eol` or `windows-eol` of the same release, and a `software-eol` of the same version, close with
+`data_changed` too. `ssh-package-no-update` closes with `replaced` when the vulnerability got an update, which
+the package's `ssh-package-update` tells of (rule SN).
 
 Findings on installed programs follow rule WP. Closed: `program_updated` (every entry has a later version, shown
 as detail), `updated_out_of_support` (the same, and the line is out of support), `part_not_listed` (a part of .NET is gone, and the others are the same), `line_not_listed` (that version line is gone and the program is there in another, shown as detail),
@@ -601,7 +610,8 @@ per action and host that the earlier scan had and this one does not, with `state
 | `host`, `hostname`, `about` | the host, and what the action's name does not say of it |
 | `line` | the program's version line in Windows' list of installed programs, which tells two SQL Servers on one host apart |
 | `place`, `port`, `proto` | `10.0.0.9:6379`, the web application, or the host's address for what is done to the whole host |
-| `finding_ids` | space-separated, those found after the scan last. At most 1,000, as for `cve` above. With `state` `done` or `not_retested` the earlier scan's |
+| `finding_ids` | space-separated, the scan's own. At most 1,000, as for `cve` above. With `state` `done` or `not_retested` the earlier scan's |
+| `later_finding_ids` | the same for those that `sussus watch` found after the scan (`since_scan`) |
 | `found_after_scan` | the day the newest of those was found; empty when the scan itself found all of them |
 
 ### Formula guard

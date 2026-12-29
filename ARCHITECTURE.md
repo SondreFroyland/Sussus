@@ -4755,12 +4755,15 @@ Design and as built: `docs/report-action-list.md`; fields and columns: `docs/rep
 - **Every open finding has one place**: a group of hosts that are told the same and have the same mark, a question, or a finding that asks for nothing. A test goes through every check, so a new one cannot be forgotten.
 - **One rating for a row would be wrong for most of its hosts**, so the hosts stand in groups, each with its own mark.
 - **What a Linux distribution keeps up to date is not told to get a new version number.** The rule is the one that `sussus watch` has (`HostFacts`). It counts only when the distribution's advisories name the package, which the scan now records (`named_sources`): a build from EPEL has the same kind of version number and nobody's advisories.
-- **What an update leaves is said.** The release to install can have the exploited flaw too, and a .NET that is "updated" by installing the next line stays on the host. The comparison knows both and records them (`advice.then`, `last_of_line`).
+- **What an update leaves is said.** The release to install can have the exploited flaw too, and a .NET that is "updated" by installing the next line stays on the host. The comparison knows both and records them (`advice.then`, `last_of_line`, `last_of_line_exploited`).
 - **A host that was not looked at is not done.** With an earlier scan the section has three lists: done, no longer found, and not looked at this time. The last two are there because "Done: Redis accepts commands without authentication" is no sentence, and because a machine that was switched off would else close its own ticket. The file has a row for each.
 - **`diff`'s reasons are sorted into those that mean fixed and those that do not** (`FIXED`, `_NOT_FIXED`). A new reason fails a test until somebody has decided.
 - **The apt command got `--with-new-pkgs`.** Without it apt never installs a new kernel, and the host restarts into the old one. The weekly check now runs the printed command on Debian 12 and 13 and Ubuntu 22.04 and 24.04, restarts and scans again: nothing was left that apt could update (2026-12-29).
 
-**Reviewed adversarially.** Section 7 of the note has the worst of the findings.
+- **New means that the earlier scan looked there.** `diff` compares the scans the other way round for each new finding (`DiffEntry.looked`), with the rules that decide whether a finding that is gone was looked for. A flaw that became known since then is new.
+- **`diff` has two more rules** because the list would have told a customer that something was done: a package that is installed in the same version, and an end of life of the same release, are closed as `data_changed` and not as "the check ran again"; and a package without an update that got one is `replaced`.
+
+**Reviewed adversarially** by three readers and one who tried to refute them: 41 findings, and all held (five in part). Section 7 of the note has the worst.
 
 **Known limits.** The list says nothing of which findings one command would accept (question 4). A report of a scan from before this entry cannot tell a distribution's package from another repository's, and says "check that the distribution's updates are installed".
 

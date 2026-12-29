@@ -523,7 +523,7 @@ def test_html_shows_missing_and_unfinished_logins_as_gaps(
     page = render_html(build_report(store, scan, lang=lang, plugins={}, now=NOW))
     gaps = _part(page, 'id="coverage-gaps"', t(lang, "vulndb_heading"))
     assert t(lang, "gaps_none") not in gaps and t(lang, "gaps_ssh") in gaps
-    verdicts = _part(page, 'id="verdicts"', 'id="actions"')
+    verdicts = _part(page, 'id="verdicts"', 'id="scope"')
     for host, reason in ((FAILED, failed), (STOPPED, stopped), (UNRECORDED, unrecorded)):
         assert f'<td class="mono">{host}</td><td>{reason}</td>' in gaps
         row = _part(verdicts, host, "</tr>")
@@ -550,7 +550,7 @@ def test_a_windows_login_that_left_the_updates_open_is_a_gap(
     store.save_ssh_host(scan, DONE, record)
     page = render_html(build_report(store, scan, lang=lang, plugins={}, now=NOW))
     gaps = _part(page, 'id="coverage-gaps"', t(lang, "vulndb_heading"))
-    row = _part(_part(page, 'id="verdicts"', 'id="actions"'), DONE, "</tr>")
+    row = _part(_part(page, 'id="verdicts"', 'id="scope"'), DONE, "</tr>")
     open_updates, unread = t(lang, "gaps_windows"), label(lang, "ssh_gap", "windows_inventory")
     if state == "judged":
         assert t(lang, "gaps_none") in gaps and t(lang, "level_likely_not_vulnerable") in row
@@ -680,7 +680,7 @@ def _coverage(store: EngagementStore, scan: str, lang: Lang) -> str:
     page = render_html(build_report(store, scan, lang=lang, plugins={}, now=NOW))
     # Whatever the coverage section says, the level is decided without it: the operator
     # chose the profile, which is not a login that failed (owner's decision, 2026-12-26).
-    verdicts = _part(page, 'id="verdicts"', 'id="actions"')
+    verdicts = _part(page, 'id="verdicts"', 'id="scope"')
     for address in HOSTS:
         row = _part(verdicts, address, "</tr>")
         assert t(lang, "level_likely_not_vulnerable") in row
@@ -1098,7 +1098,7 @@ def test_programs_that_were_not_judged_are_a_gap(
     gap = str(escape(t(lang, "gaps_windows_programs", what="; ".join(texts))))
     assert f'<td class="mono">{DONE}</td><td>{gap}</td>' in _coverage_gaps(page, lang)
     # In the assessment too: in words, because the check's id reads as if one had been found.
-    row = _part(_part(page, 'id="verdicts"', 'id="actions"'), DONE, "</tr>")
+    row = _part(_part(page, 'id="verdicts"', 'id="scope"'), DONE, "</tr>")
     assert t(lang, "level_somewhat_vulnerable") in row
     assert t(lang, "untold_windows-program-outdated") in row and OUTDATED_PLUGIN_ID not in row
     if said[0][0] != "wprog_open":  # there the program's own row says it

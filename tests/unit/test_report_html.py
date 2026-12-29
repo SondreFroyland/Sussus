@@ -894,7 +894,7 @@ def _home_network_scan(tmp_path: Path, lang: Lang) -> str:
 @pytest.mark.parametrize("lang", LANGUAGES)
 def test_an_incomplete_host_is_a_coverage_gap(tmp_path: Path, lang: Lang) -> None:
     document = _home_network_scan(tmp_path, lang)
-    start = document.index(CATALOGUES[lang]["gaps_heading"])
+    start = document.index('id="coverage-gaps"')
     gaps = document[start : document.index(CATALOGUES[lang]["vulndb_heading"], start)]
     assert CATALOGUES[lang]["gaps_none"] not in gaps
     assert "10.20.0.9" in gaps and "host timeout of 900 s" in gaps

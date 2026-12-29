@@ -290,7 +290,7 @@ async def test_the_html_report_of_a_stopped_scan(
     assert f'<td class="mono">{B}</td><td>{row}</td>' in gaps
     assert t(lang, "gaps_none") not in gaps and t(lang, "gaps_no_data") not in gaps
     page = render_html(build_report(h.store, h.scan_id, lang=lang, plugins={}, now=NOW))
-    verdicts = page[page.index('id="verdicts"') : page.index('id="actions"')]
+    verdicts = page[page.index('id="verdicts"') : page.index('id="scope"')]
     host = verdicts[verdicts.index(B) :].split("</tr>")[0]
     assert basis in host and t(lang, "level_somewhat_vulnerable") in host
 

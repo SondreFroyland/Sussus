@@ -8,7 +8,6 @@ from typing import Any
 from sussus.findings.models import Severity
 from sussus.report.actions import Action, ActionList, Group, HostRow, Past, Place
 from sussus.report.gaps import (
-    by_address,
     by_profile,
     checks_off,
     gap_hosts,
@@ -24,6 +23,7 @@ from sussus.report.i18n import (
     t,
 )
 from sussus.report.model import Lang, ReportData
+from sussus.scope.addresses import by_address
 
 MAX_HOSTS_OPEN = 10  # a larger group is folded, unless it is urgent
 MAX_HOSTS_NAMED = 10  # in a sentence

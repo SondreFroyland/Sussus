@@ -332,14 +332,16 @@ def test_one_command_for_all_the_packages_of_a_host(lab: Lab) -> None:
     told = {group.hosts[0].host: group for group in action.groups}
     assert told[ONE].command == "apt-get update && apt-get upgrade --with-new-pkgs"
     assert told[TWO].command == "dnf upgrade --security"
-    assert "kept back" in " ".join(told[ONE].notes) and not told[TWO].notes
-    assert "restart" not in told[ONE].advice
+    assert not told[ONE].notes and not told[TWO].notes and "restart" not in told[ONE].advice
     assert len(told[ONE].hosts[0].finding_ids) == 30
 
 
 def test_a_new_kernel_takes_a_restart(lab: Lab) -> None:
     _, group = only(lab.actions([package("vim"), package("linux")], [linux()]))
     assert "restart the host afterwards" in group.advice
+    assert "kept back" in " ".join(group.notes)  # apt's own words, when the kernel is on hold
+    rpm = [linux(fmt="rpm", release="rocky:9", kernel_source="linux")]
+    assert not only(lab.actions([package("linux")], rpm))[1].notes
 
 
 @pytest.mark.parametrize(
@@ -1451,6 +1453,24 @@ def test_a_short_list_says_what_it_does_not_know(lab: Lab) -> None:
     assert record["gap_hosts"] == [TWO] and record["not_scanned"] == []
 
 
+@pytest.mark.parametrize("lang", ["en", "nb"])
+def test_the_list_stands_before_the_table_with_a_row_per_host(lab: Lab, lang: Lang) -> None:
+    """Printed, that table takes 18 pages for 400 hosts."""
+    weak = found("redis-no-auth", TWO, port=6379, severity=Severity.CRITICAL)
+    hosts = [Host(address=h) for h in (THREE, TWO, ONE)]
+    report = lab.report(lab.scan([weak], (), hosts), lang)
+    page = re.sub(r"\s+", " ", render_html(report))
+    places = [page.index(f'<section id="{part}"') for part in ("summary", "actions", "verdicts")]
+    assert places == sorted(places)
+    table = page.partition('<section id="verdicts"')[2].partition("</section>")[0]
+    assert re.findall(r"10\.20\.0\.\d+", table) == [ONE, TWO, THREE]
+    counted = {
+        "en": "Most likely vulnerable: 1, Somewhat vulnerable: 0, Most likely not vulnerable: 2.",
+        "nb": "Mest sannsynlig sårbar: 1, Lite sårbar: 0, Mest sannsynlig ikke sårbar: 2.",
+    }
+    assert counted[lang] in page[places[0] : places[1]]
+
+
 def test_a_scan_that_was_stopped_says_so_first(lab: Lab) -> None:
     scan = lab.scan([found("redis-no-auth", port=6379)])
     lab.store.add_tasks(scan, [(ONE, "ports", ""), (TWO, "ports", ""), (THREE, "discovery", "")])
@@ -1494,7 +1514,7 @@ def test_what_nobody_looked_at_is_still_open(lab: Lab) -> None:
 
 def test_the_files(lab: Lab) -> None:
     hostile = found("redis-no-auth", port=6379, hostname="=cmd()", remediation="=1+1\r\n@x")
-    findings = [hostile, package("vim", TWO, kev=True), found("windows-version", THREE)]
+    findings = [hostile, package("linux", TWO, kev=True), found("windows-version", THREE)]
     report = lab.report(lab.scan(findings, [linux(TWO)]))
     actions = build_actions(report)
     data = json.loads(json.dumps(report_to_dict(report)["action_list"]))
@@ -1510,8 +1530,8 @@ def test_the_files(lab: Lab) -> None:
     assert tuple(table[0]) == ACTIONS_CSV_HEADER
     assert [r["action"] for r in table] == ["packages", "check:redis-no-auth"]
     assert table[0]["command"].startswith("apt-get update")
-    # The advice stands alone: "with this command:" is followed by it.
-    assert f"with this command: {table[0]['command']} If apt says" in table[0]["advice"]
+    # The advice stands alone: the command follows the words that announce it.
+    assert f"restart the host afterwards: {table[0]['command']} If apt says" in table[0]["advice"]
     assert (table[0]["place"], table[1]["place"]) == (TWO, f"{ONE}:6379")
     assert table[1]["hostname"] == "'=cmd()"
     assert (table[1]["host"], table[1]["port"], table[1]["finding_ids"]) == (

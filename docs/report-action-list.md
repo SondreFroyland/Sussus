@@ -56,7 +56,7 @@ five hosts are urgent when two are:
   runs, so its package finding stays open until the restart.)
 - **"There is no newer Edge for this Windows"** is said only when the login read Windows 7, 8.1 or
   Server 2012 (R2). The same goes for WebView2 and Chrome, which also ended with 109 there.
-- The apt group has one more line: "If apt says 'kept back', or the old kernel runs after the restart
+- An apt group that needs a restart has one more line: "If apt says 'kept back', or the old kernel runs after the restart
   too, the package is on hold or the kernel's metapackage is missing."
 - Above the list, how much it covers: "Actions: 22. Open findings that they take care of: 780 of
   780", and how many of the others only say what was seen, are questions, or are about packages that
@@ -248,7 +248,6 @@ Not proposed: boxes to tick, who does what, and deadlines. That is a ticket syst
   tried on made-up reports only. (The lab has web programs and version matches over the network.)
 - The printed command on Debian 11, Ubuntu 20.04, Alpine and SUSE. Debian 12 and 13 and Ubuntu 22.04
   and 24.04 have run it (section 7).
-- How a list with several hundred hosts prints.
 
 ## 6. What the readers changed
 
@@ -280,6 +279,10 @@ November's came; and the weekly check's new step could not fail.
   (`advice.then`). A report of an older scan says less there: a distribution's package is then
   "check that the distribution's updates are installed" and not left out.
 - `sussus watch`'s findings that the list leaves out are counted above it.
+- **The table "Assessment per host" is a section of its own now, after the list.** It was in the summary,
+  and for 400 hosts it takes 18 printed pages. The summary has how many hosts got each level. With 400
+  hosts the list is on pages 3 to 5. The report's hosts stand in the order of their addresses, .9
+  before .11.
 
 **Tried on real reports:**
 

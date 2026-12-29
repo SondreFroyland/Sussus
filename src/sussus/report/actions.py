@@ -47,10 +47,10 @@ from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
 from sussus.matching.windows_programs import PROGRAMS, Program
 from sussus.matching.windows_settings import subject as setting_of
 from sussus.report.diff import Change, DiffEntry
-from sussus.report.gaps import by_address
 from sussus.report.i18n import t
 from sussus.report.model import PRODUCT_PLUGIN_ID, ReportData, ReportFinding
 from sussus.report.packages import is_kernel, only_the_kernel, unknown_status, upgrade_command
+from sussus.scope.addresses import by_address
 from sussus.ssh.checks import CONFIG_PLUGIN_IDS as LOGIN_CHECKS
 from sussus.ssh.inventory import LOGGED_IN, SshHostResult
 from sussus.ssh.parse import Package
@@ -546,7 +546,7 @@ class _Builder:
         command, _ = upgrade_command(str(fmt or ""), str(matching.get("release") or ""))
         restart = reboot or any(is_kernel(title, kernel, fmt) for title in titles)
         notes = []
-        if command.startswith("apt-get"):
+        if restart and command.startswith("apt-get"):
             notes.append(self.t("act_kept_back"))
         if host in self.side.linux_ended:
             notes.append(self.t("act_linux_ended"))

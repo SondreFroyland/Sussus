@@ -33,7 +33,7 @@ from sussus.report.verdict import (
     scan_ssh_gaps,
     scan_stage_gaps,
 )
-from sussus.scope.addresses import normalize_ip
+from sussus.scope.addresses import by_address, normalize_ip
 from sussus.ssh.inventory import SshGap
 from sussus.store.db import EngagementStore, ScanRecord, TaskRecord, TriageRecord, decision_on
 from sussus.web.checks import page_check_metas
@@ -371,10 +371,10 @@ def _gather(
             )
         )
 
-    hosts = store.hosts(scan_id)
+    hosts = sorted(store.hosts(scan_id), key=lambda host: by_address(host.address))
     runs = store.check_runs(scan_id)
     tasks = store.tasks(scan_id)
-    ssh_hosts = store.ssh_hosts(scan_id)
+    ssh_hosts = sorted(store.ssh_hosts(scan_id), key=lambda r: by_address(str(r.get("host"))))
     gaps = scan_ssh_gaps(ssh_hosts, tasks, hosts, info)
     stages = scan_stage_gaps(tasks, hosts, info, ssh_hosts, completed=scan.status == "completed")
     overrides = store.verdicts(scan_id)

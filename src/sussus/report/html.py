@@ -232,6 +232,7 @@ def render_html(report: ReportData) -> str:
         "suppressed_as_of": t(lang, "suppressed_as_of", n=len(report.suppressed)),
         "hosts": _hosts(report),
         "verdicts": _verdicts(report),
+        "verdict_counts": _verdict_counts(report),
         "ssh": (ssh_rows := _ssh(report)),
         "ssh_config": any(r["config"] for r in ssh_rows),
         # What was done on Linux hosts is told only when there is one, and how packages
@@ -676,6 +677,16 @@ _LEVEL_CSS = {
     "somewhat_vulnerable": "sev-medium",
     "likely_not_vulnerable": "sev-info",
 }
+
+
+def _verdict_counts(report: ReportData) -> str:
+    """How many hosts have each level, for the summary: the table has a row per host."""
+    levels: list[str] = [verdict.level for verdict in report.verdicts]
+    counts = ", ".join(
+        f"{t(report.lang, f'level_{level}')}: {format_count(report.lang, levels.count(level))}"
+        for level in _LEVEL_CSS
+    )
+    return t(report.lang, "verdict_counts", counts=counts)
 
 
 def _verdicts(report: ReportData) -> list[dict[str, Any]]:

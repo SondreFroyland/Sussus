@@ -209,6 +209,7 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
     <ol>
       <li><a href="#summary">{{ t('sec_summary') }}</a></li>
       <li><a href="#actions">{{ t('sec_actions') }}</a></li>
+      {% if verdicts %}<li><a href="#verdicts">{{ t('verdict_heading') }}</a></li>{% endif %}
       <li><a href="#scope">{{ t('sec_scope') }}</a></li>
       {% if since %}<li><a href="#since">{{ t('sec_since') }}</a></li>{% endif %}
       <li><a href="#findings">{{ t('sec_findings') }}</a></li>
@@ -255,23 +256,7 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
   {% for sentence in risk %}
   <p>{{ sentence }}</p>
   {% endfor %}
-
-  {% if verdicts %}
-  <h3 id="verdicts">{{ t('verdict_heading') }}</h3>
-  <p class="small">{{ t('verdict_intro') }}{% if verdict_since %} {{ verdict_since }}{% endif %}</p>
-  <table>
-    <thead><tr><th>{{ t('col_host') }}</th><th>{{ t('col_level') }}</th><th>{{ t('col_basis') }}</th></tr></thead>
-    <tbody>
-    {% for v in verdicts %}
-      <tr>
-        <td class="mono nowrap">{{ v.address }}</td>
-        <td class="nowrap"><span class="badge {{ v.css }}">{{ v.level }}</span></td>
-        <td class="small">{% for b in v.basis %}{{ b }}{% if not loop.last %}<br>{% endif %}{% endfor %}{% if v.override %}<br><strong>{{ v.override }}</strong>{% endif %}</td>
-      </tr>
-    {% endfor %}
-    </tbody>
-  </table>
-  {% endif %}
+  {% if verdicts %}<p>{{ verdict_counts }} <a href="#verdicts">{{ t('verdict_heading') }}</a></p>{% endif %}
 </section>
 
 <section id="actions" class="major">
@@ -331,6 +316,25 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
   {% endfor %}
   {% if actions.see_gaps %}<p><a href="#coverage-gaps">{{ t('act_see_gaps') }}</a></p>{% endif %}
 </section>
+
+{% if verdicts %}
+<section id="verdicts" class="major">
+  <h2>{{ t('verdict_heading') }}</h2>
+  <p class="small">{{ t('verdict_intro') }}{% if verdict_since %} {{ verdict_since }}{% endif %}</p>
+  <table>
+    <thead><tr><th>{{ t('col_host') }}</th><th>{{ t('col_level') }}</th><th>{{ t('col_basis') }}</th></tr></thead>
+    <tbody>
+    {% for v in verdicts %}
+      <tr>
+        <td class="mono nowrap">{{ v.address }}</td>
+        <td class="nowrap"><span class="badge {{ v.css }}">{{ v.level }}</span></td>
+        <td class="small">{% for b in v.basis %}{{ b }}{% if not loop.last %}<br>{% endif %}{% endfor %}{% if v.override %}<br><strong>{{ v.override }}</strong>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
 
 <section id="scope" class="major">
   <h2>{{ t('sec_scope') }}</h2>

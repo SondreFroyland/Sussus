@@ -79,7 +79,7 @@ def _coverage(store: EngagementStore, scan: str, lang: Lang) -> list[str]:
     page = render_html(build_report(store, scan, lang=lang, plugins={}, now=NOW))
     # The assessment is decided without the coverage gap: the operator chose the
     # profile (owner's decision, as for SSH).
-    row = _part(_part(page, 'id="verdicts"', 'id="actions"'), ADDRESS, "</tr>")
+    row = _part(_part(page, 'id="verdicts"', 'id="scope"'), ADDRESS, "</tr>")
     assert t(lang, "level_likely_not_vulnerable") in row
     assert t(lang, "verdict_reason_none") in row
     gaps = _part(page, 'id="coverage-gaps"', t(lang, "vulndb_heading"))

@@ -5,7 +5,6 @@ for the sentence below the list of actions: a short list must not read as a safe
 from __future__ import annotations
 
 from dataclasses import dataclass
-from ipaddress import ip_address
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -15,6 +14,7 @@ from sussus.report.i18n import stage_status_text, t, verdict_reason_text
 from sussus.report.installed import program_gap_texts
 from sussus.report.model import ReportData, shown_at
 from sussus.report.windows import open_windows_hosts, openssh_gaps, unread_settings_hosts
+from sussus.scope.addresses import by_address
 
 MAX_SITES_SHOWN = 3  # per port: a target can name a new one in every answer
 _HOST_STAGES = ("discovery", "ports")  # of the scan's tasks (scan/runner.py)
@@ -30,15 +30,6 @@ class HostGap:
     hosts: tuple[str, ...]  # none: a web application whose host the scan did not find
     reason: str  # in the report's language
     label: str = ""  # the web application's, or the server's port
-
-
-def by_address(host: str) -> tuple[int, int, str]:
-    """The order of a list of hosts: 10.0.0.9 before 10.0.0.11."""
-    try:
-        address = ip_address(host)
-    except ValueError:
-        return 0, 0, host
-    return address.version, int(address), ""
 
 
 def host_gaps(report: ReportData) -> list[HostGap]:

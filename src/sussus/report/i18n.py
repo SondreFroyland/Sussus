@@ -285,6 +285,7 @@ _EN: dict[str, str] = {
     ),
     "risk_heading": "Assessment",
     "verdict_heading": "Assessment per host",
+    "verdict_counts": "Hosts by their assessment. {counts}.",
     "verdict_intro": (
         "Each host gets one of three levels. Sussus suggests one from the findings and from "
         "what it could not check; where the operator set another, both are shown."
@@ -1623,6 +1624,7 @@ _NB: dict[str, str] = {
     ),
     "risk_heading": "Vurdering",
     "verdict_heading": "Vurdering per vert",
+    "verdict_counts": "Vertene etter vurderingen. {counts}.",
     "verdict_intro": (
         "Hver vert får ett av tre nivåer. Sussus foreslår et ut fra funnene og ut fra det den "
         "ikke fikk sjekket; der operatøren har satt et annet, vises begge."

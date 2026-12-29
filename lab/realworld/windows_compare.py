@@ -261,11 +261,17 @@ def compare_settings(
         found = side.findings.get(plugin)
         lines.append(f"- `{plugin}`: {'weak' if weak else 'not weak'}")
         if (found is not None) is not weak:
-            wrong.append(f"{plugin}: Windows says {'weak' if weak else 'not weak'}, Sussus not")
+            theirs, ours = ("weak", "does not report it") if weak else ("not weak", "reports it")
+            wrong.append(f"{plugin}: Windows says {theirs}, Sussus {ours}")
         if found is not None:
             lines.append(f"  - Sussus: {found['evidence']['summary']}")
-    if expect_weak and not any(expected.values()):
-        wrong.append("a machine where nothing is weak proves nothing")
+    if expect_weak:
+        # The script can always switch these off. SMBv1 it can only ask for: Windows may lack
+        # the files, and its driver may wait for a restart.
+        must = ("windows-nla-off", "windows-lsa-protection-off")
+        wrong += [f"{plugin} was not made weak" for plugin in must if not expected[plugin]]
+        if not expected["windows-smb1-on"]:
+            lines.append("- SMBv1 was not controlled: the machine did not get its server")
     lines += [f"- **fail**: {w}" for w in wrong]
     return not wrong, "\n".join([*lines, ""])
 

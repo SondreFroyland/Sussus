@@ -7,7 +7,8 @@
 # Windows' own tools are asked, not the registry values Sussus reads, except for the protection
 # of LSA, which has no other. -Weaken is for a machine that is thrown away afterwards: it adds
 # the SMBv1 server, stops asking for the login before a Remote Desktop session and switches the
-# protection of LSA off. Nothing of it takes effect before a restart but the second.
+# protection of LSA off. Nothing of it takes effect before a restart but the second. GitHub's
+# machines have no files for the SMBv1 server: asking for them took ten minutes and gave none.
 # Windows PowerShell 5.1, as an administrator.
 param([Parameter(Mandatory)][string]$Out, [switch]$Weaken)
 $ErrorActionPreference = 'Stop'
@@ -24,10 +25,15 @@ function Get-Value($path, $name) {
 }
 
 if ($Weaken) {
-    try {
-        Enable-WindowsOptionalFeature -Online -FeatureName $feature -All -NoRestart -WarningAction SilentlyContinue | Out-Null
-    } catch {
-        "the SMBv1 server could not be added: $_"  # its files can be missing from the machine
+    $state = [string](Get-WindowsOptionalFeature -Online -FeatureName $feature).State
+    if ($state -eq 'DisabledWithPayloadRemoved') {
+        "the SMBv1 server was not added: this machine does not have its files"
+    } else {
+        try {
+            Enable-WindowsOptionalFeature -Online -FeatureName $feature -All -NoRestart -WarningAction SilentlyContinue | Out-Null
+        } catch {
+            "the SMBv1 server could not be added: $_"
+        }
     }
     $listener = Get-RemoteDesktop Win32_TSGeneralSetting "TerminalName='RDP-Tcp'"
     $done = Invoke-CimMethod -InputObject $listener -MethodName SetUserAuthenticationRequired -Arguments @{ UserAuthenticationRequired = [uint32]0 }

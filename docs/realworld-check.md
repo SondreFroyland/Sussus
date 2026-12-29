@@ -65,10 +65,11 @@ is the answer to compare with.
 6. **Compare the settings** (level `config`, `docs/ssh-windows-config.md`).
    `lab/realworld/windows_settings.ps1` asks Windows' own tools, as an administrator, about SMBv1,
    Remote Desktop and LSA protection. Sussus must have the findings that this answer gives and no other,
-   and must have read all ten settings. Then the script makes them weak: it adds the SMBv1 server where
-   Windows has its files, stops asking for the login before a Remote Desktop session, and switches LSA
-   protection off. A second scan must find what is weak now. Which settings are weak is written out in
-   the script that compares, without Sussus's own rule.
+   and must have read all ten settings. Then the script makes them weak: it stops asking for the login
+   before a Remote Desktop session, switches LSA protection off, and adds the SMBv1 server where Windows
+   has its files. GitHub's machines do not, so the summary says that SMBv1 was not controlled. A second
+   scan must find what is weak now, and the job fails unless the first two are. Which settings are weak is
+   written out in the script that compares, without Sussus's own rule.
 7. **Positive control for the updates.** GitHub updates its machines every week, so most weeks nothing is missing there.
    Two older Windows Server Core images per job, pinned by digest, are therefore read in containers:
    Sussus's eight registry commands of level `inventory` on one side, the update agent with Microsoft's offline catalogue

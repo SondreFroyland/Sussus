@@ -272,16 +272,47 @@ def test_the_settings_as_an_administrator_sees_them() -> None:
     passed, text = check.compare_settings(weak, side, "x", expect_weak=True)
     assert passed, text
     assert text.count("`: weak") == 3 and "UserAuthentication is 0" in text
-    # Without it: the same value of SMB1 says nothing.
+    assert "not controlled" not in text
+    # Without it: the same value of SMB1 says nothing, and the summary says so.
     side = logged_in("weak", win_lsa_protection=off)
-    assert check.compare_settings(weak | {"smb1_driver": ""}, side, "x", expect_weak=True)[0]
+    passed, text = check.compare_settings(weak | {"smb1_driver": ""}, side, "x", expect_weak=True)
+    assert passed and "SMBv1 was not controlled" in text
+    # Sussus and the script both read LSA from the registry: that one alone controls little.
+    side = logged_in("default", win_lsa_protection=off)
+    admin = PLAIN | {"lsa_protection": 0}
+    assert check.compare_settings(admin, side, "x")[0]
+    passed, text = check.compare_settings(admin, side, "x", expect_weak=True)
+    assert not passed and "windows-nla-off was not made weak" in text
+
+
+@pytest.mark.parametrize(
+    ("change", "gone"),
+    [
+        ({}, ""),
+        ({"smb1_driver": ""}, "windows-smb1-on"),
+        ({"smb1_driver": "Disabled"}, "windows-smb1-on"),
+        ({"smb1_on": False}, "windows-smb1-on"),
+        ({"file_sharing": "Disabled"}, "windows-smb1-on"),
+        ({"remote_desktop": 0}, "windows-nla-off"),
+        ({"remote_service": "Disabled"}, "windows-nla-off"),
+        ({"login_first": 1}, "windows-nla-off"),
+        ({"lsa_protection": None}, "windows-lsa-protection-off"),
+        ({"lsa_protection": 1}, "windows-lsa-protection-off"),
+        ({"lsa_policy": 1}, "windows-lsa-protection-off"),
+    ],
+)
+def test_the_check_s_own_rule_for_a_weak_setting(change: dict[str, Any], gone: str) -> None:
+    weak = PLAIN | {"smb1_driver": "Auto", "login_first": 0, "lsa_protection": 0}
+    said = check.weak_settings(weak | change)
+    assert {plugin for plugin, one in said.items() if not one} == ({gone} if gone else set())
 
 
 @pytest.mark.parametrize(
     ("admin", "side", "says"),
     [
-        (PLAIN | {"login_first": 0}, logged_in("default"), "windows-nla-off: Windows says weak"),
-        (PLAIN, logged_in("weak"), "windows-nla-off: Windows says not weak"),
+        (PLAIN | {"login_first": 0}, logged_in("default"),
+         "windows-nla-off: Windows says weak, Sussus does not report it"),
+        (PLAIN, logged_in("weak"), "windows-nla-off: Windows says not weak, Sussus reports it"),
         (PLAIN, logged_in("default", win_rdp={"state": "not_read", "reason": "refused"}),
          "win-rdp was not read"),
         (PLAIN, check.Side({"status": "ok", "config": None}, {}), "Sussus read no settings"),

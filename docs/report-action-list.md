@@ -1,7 +1,8 @@
 # Report: one list of what to do (design note)
 
 Status: **built, 2026-12-29** (section 7: as built, and what was tried). The owner has not answered
-the questions in section 4 yet. The list is built as recommended there.
+the questions in section 4 yet. The list is built as recommended there. Merged the same day (PR #69), with the lab
+job and the weekly check's eight Linux machines green.
 
 ## 1. The problem
 

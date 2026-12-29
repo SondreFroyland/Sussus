@@ -281,5 +281,5 @@ PostgreSQL's own records, and gave the newest MySQL 46 flaws that it has the fix
 - **The CVEs of the last year that match none of the versions their own records name.** A program where that is more
   than half of at least five has records that Sussus cannot read.
 
-What was looked at and is known stands in the script with its reason: WordPress and Dovecot 2.3 (doubtful), Exchange and
+What was looked at and is known stands in the script with its reason: WordPress, Dovecot 2.3 and one flaw of Metabase (doubtful), Exchange and
 Keycloak (unread). Anything else fails the job.

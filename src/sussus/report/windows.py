@@ -8,11 +8,12 @@ from collections.abc import Iterable
 from typing import Any
 
 from sussus.findings.models import Finding
+from sussus.matching.program_findings import MAX_WORST, program_of
 from sussus.matching.windows_gaps import openssh_untold, settings_gaps, windows_gaps
 from sussus.matching.windows_missing import DOTNET_PLUGIN_ID, MAX_NAMED, UPDATE_PLUGIN_ID
 from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
 from sussus.matching.windows_settings import network_answer
-from sussus.report.i18n import format_count, label, month_label, t
+from sussus.report.i18n import format_count, label, month_label, t, why_unread
 from sussus.report.model import Lang, ReportData
 from sussus.ssh.inventory import LOGGED_IN
 from sussus.ssh.windows_settings import (
@@ -148,13 +149,6 @@ def update_lines(lang: Lang, record: dict[str, Any], report: ReportData) -> list
 _SETTINGS = {SMB1_PLUGIN_ID: "smb1", NLA_PLUGIN_ID: "nla", LSA_PLUGIN_ID: "lsa"}
 
 
-def _unread(lang: Lang, why: str) -> str:
-    """Why a setting was not read: a code of ``ssh/windows_settings.py``, or of ``net/ssh.py``
-    when its command broke off."""
-    text = label(lang, "wset_reason", why)
-    return label(lang, "ssh_status", why) if text == why else text
-
-
 def _not_told(lang: Lang, name: str, settings: dict[str, Any], commands: Iterable[str]) -> str:
     """Which values of a setting were not read, by the reason: an administrator who gives the
     account more access has to know where."""
@@ -165,7 +159,7 @@ def _not_told(lang: Lang, name: str, settings: dict[str, Any], commands: Iterabl
     what = t(lang, f"wset_{name}")
     if why.keys() == {"not_run"}:
         return t(lang, "wset_not_run", what=what)
-    values = "; ".join(f"{', '.join(names)} ({_unread(lang, r)})" for r, names in why.items())
+    values = "; ".join(f"{', '.join(names)} ({why_unread(lang, r)})" for r, names in why.items())
     return t(lang, "wset_not_read", what=what, values=values)
 
 
@@ -211,18 +205,29 @@ def unread_settings_hosts(report: ReportData) -> list[str]:
 
 
 def shown_cves(lang: Lang, f: Finding, report: ReportData) -> str:
-    """A finding's CVE list. A Windows host far behind lacks thousands of fixes: the
-    exploited ones, which come first, and the next few are named."""
+    """A finding's CVE list. A Windows host far behind lacks thousands of fixes, and so does an
+    old program: the exploited ones, which come first, and the next few are named."""
     part = {UPDATE_PLUGIN_ID: "updates", DOTNET_PLUGIN_ID: "dotnet"}.get(f.plugin_id)
-    if part is None:
-        return ", ".join(f.cve)
     record = next((r for r in report.ssh_hosts if r.get("host") == f.host), {})
-    exploited = _int(_dict(_dict(record.get("matching")).get(part)).get("exploited"))
-    shown = f.cve[: exploited + MAX_NAMED]
+    matching = _dict(record.get("matching"))
+    if part is not None:
+        judged, named = _dict(matching.get(part)), MAX_NAMED
+    elif (about := program_of(f)) is not None:
+        judged, named = judged_program(record, *about), MAX_WORST
+    else:
+        return ", ".join(f.cve)
+    shown = f.cve[: _int(judged.get("exploited")) + named]
     more = len(f.cve) - len(shown)
     return ", ".join(shown) + (
         f" {t(lang, 'and_more', n=format_count(lang, more))}" if more else ""
     )
+
+
+def judged_program(record: dict[str, Any], program: str, line: str) -> dict[str, Any]:
+    """What the login's record says of one installed program and version line."""
+    items = _dict(_dict(record.get("matching")).get("programs")).get("judged") or []
+    about = (program, line)
+    return next((o for o in map(_dict, items) if (o.get("program"), o.get("line")) == about), {})
 
 
 def open_windows_hosts(report: ReportData) -> list[str]:

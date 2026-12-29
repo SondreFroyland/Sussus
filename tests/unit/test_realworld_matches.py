@@ -50,6 +50,7 @@ def database(path: Path, *flaws: tuple[str, tuple[Affected, ...]], outdated: boo
         for source in READERS:
             cursor = {} if outdated else {"reader": READERS[source]}
             db.set_sync_state(source, cursor=cursor, records=1)
+        db.set_sync_state("eol", cursor={}, records=1)
     return path
 
 
@@ -152,9 +153,16 @@ def test_an_unsynced_database_is_no_answer(
     monkeypatch.setattr(sys, "argv", ["matches.py", str(old)])
     with pytest.raises(SystemExit, match="sync first"):
         module.main()
+    # NVD's file for the year was gone for a while on 2026-12-29: that is no clean answer.
+    part = database(tmp_path / "part.sqlite")
+    with VulnDb(part) as db, db.transaction():
+        db._db.execute("DELETE FROM source_sync WHERE source = 'nvd'")
+    monkeypatch.setattr(sys, "argv", ["matches.py", str(part)])
+    with pytest.raises(SystemExit, match="sync first.*: nvd$"):
+        module.main()
     monkeypatch.setattr(module, "groups", lambda: [(("acme", "gadget"),)])
     monkeypatch.setattr(sys, "argv", ["matches.py", str(database(tmp_path / "new.sqlite"))])
-    with pytest.raises(SystemExit, match="eol"):
+    with pytest.raises(SystemExit, match="endoflife.date"):
         module.main()
 
 

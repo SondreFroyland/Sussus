@@ -35,6 +35,7 @@ from sussus.vulndb.models import EolRelease
 sys.path.insert(0, str(Path(__file__).parent))
 from names import Name, groups
 
+NEEDED = frozenset({"nvd", "cvelist", "eol"})
 RECENT = timedelta(days=365)
 MOST_DOUBTFUL = 10  # on the newest release of an older line that is still maintained
 FEWEST = 5  # recent CVEs, before their share says anything
@@ -146,8 +147,9 @@ def main() -> int:
     ]
     fail = tried = 0
     with VulnDb(args.db, read_only=True) as db:
-        if outdated := db.outdated_sources():
-            raise SystemExit(f"sync first, with this version of Sussus: {', '.join(outdated)}")
+        synced = {state.source for state in db.all_sync_states() if state.last_success}
+        if lacking := sorted(NEEDED - synced | set(db.outdated_sources())):
+            raise SystemExit(f"sync first, with this version of Sussus: {', '.join(lacking)}")
         for group in groups():
             name = ":".join(group[0])
             for number, version in enumerate(maintained(db, group, today)):
@@ -163,7 +165,7 @@ def main() -> int:
                 fail += not known
                 gaps.append(f"| {name} | {' | '.join(gap)} | {known or '**no**'} |")
     if not tried:
-        raise SystemExit("no release of any program: sync the source eol first")
+        raise SystemExit("no release of any program: has endoflife.date changed its names?")
     text = "\n".join(
         [f"{tried} releases tried, {fail} finding(s) not known.", "", *lines, "", *gaps]
     )

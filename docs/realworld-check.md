@@ -7,8 +7,9 @@ runners"): Rocky's records name source RPMs and carry one-digit epochs, so a Roc
 got 71 of the 87 updates dnf listed. Nothing in the fixtures showed it.
 
 This check therefore runs every week and by hand: workflow `realworld.yml`, Actions ->
-"Real-world check" -> "Run workflow". It has three parts: the distribution images, which most
-of this page is about, the web programs, and the names in NVD, at the end.
+"Real-world check" -> "Run workflow". It has four parts: the distribution images, which most
+of this page is about, GitHub's Windows machines, the web programs, and the names in NVD, at the
+end.
 
 ## What it does
 
@@ -38,7 +39,51 @@ Each job then does the following:
 
 The reports, the package manager's output and the console log are kept as artifacts for 30 days.
 
-## When it fails
+## Windows
+
+Two more jobs, `windows-2022` and `windows-2025`, run on GitHub's own Windows machines
+(`docs/ssh-windows.md`, section 8). There the machine itself is scanned, and Microsoft's update agent
+is the answer to compare with.
+
+1. **Sync.** `db sync` fetches `msrc`, `kev`, `epss` and `eol` from the real feeds.
+2. **Ask the update agent.** `lab/realworld/windows_agent.ps1` asks Windows Update what is missing.
+   It installs nothing. This comes before the account on purpose. Windows Server 2022 adds the OpenSSH
+   server at its first version, and Windows Update then offers the month's update once more.
+3. **The account.** `lab/realworld/windows_account.py` runs steps 0 to 9 of
+   `docs/ssh-scan-account-windows.md`: the PowerShell blocks are cut out of the guide, in its order,
+   and only the three values of step 0 are filled in. An error, a failed program or one of the guide's
+   own warnings fails the job. Then `windows_account_check.ps1` reads what the guide says to look at:
+   the firewall rule, the groups, the four rights, the key file and the service. So the job also shows
+   when the guide stops working. Two things differ from the guide. GitHub's Windows Server 2025 runs
+   the SSH server already, so it is stopped first. And step 3's update is not installed, because the
+   machine cannot restart in the middle of a job: on Windows Server 2022 Sussus then reports
+   `windows-openssh-outdated`, which is right and is not compared.
+4. **Scan.** Sussus logs in to `127.0.0.1` with that account.
+5. **Compare.** `lab/realworld/windows_compare.py` asks one question for Windows itself and one for
+   .NET Framework: is a security update missing? The KB numbers are shown, not compared. The agent
+   can name an earlier update that must come first, and names .NET Framework's by another number.
+6. **Positive control.** GitHub updates its machines every week, so most weeks nothing is missing there.
+   Two older Windows Server Core images per job, pinned by digest, are therefore read in containers:
+   Sussus's eight registry commands on one side, the update agent with Microsoft's offline catalogue
+   (`wsusscn2.cab`, its signature checked) on the other. Both must say that both updates are missing.
+   There is no login in this part: the answers go straight to Sussus's reader and rule.
+
+| Class | Meaning | Fails the job |
+|---|---|---|
+| `both`, `neither` | Sussus and the agent agree. | no |
+| `matcher` | Only the agent has an update, and the database has a later fix for that Windows release. | yes |
+| `only-sussus` | Sussus reports an update that the agent does not offer. | yes |
+| `data` | Only the agent has an update, and the database has nothing later: Microsoft's data lags its updates, or the update fixes no flaw. | no |
+| `restart` | Sussus reports an update and says that it waits for a restart. | no |
+
+A job also fails when the login or the inventory fails, when Windows or .NET Framework was not
+judged, when Sussus read another build than the machine has, and when the agent gave no answer.
+The agent is asked up to three times. Previews and optional updates are not compared.
+
+Before the first run, the comparison was tried on what the agent and the four images said on
+2026-12-26: all four gave `both` for Windows and for .NET Framework.
+
+## When a Linux job fails
 
 A source package the package manager would update for security, and that Sussus did not report, is classified without using Sussus's matcher. The classes are as follows:
 
@@ -107,12 +152,15 @@ The "only Sussus" entries are listed by the package manager too, under another s
 
 ## Cost and limits
 
-- **Run time.** Each job takes about 6 to 10 minutes, the eight jobs in parallel. A weekly run is about an hour of Actions minutes.
+- **Run time.** Each Linux job takes about 6 to 10 minutes, the eight jobs in parallel: about an hour of Actions minutes a week.
 - **Not covered:**
   - RHEL itself, which needs a subscription.
   - Alpine, which has no security-only list in apk.
   - Module streams: no image enables one.
-  - The owner's WSL runner: the jobs need KVM on GitHub's runners.
+  - The owner's WSL runner: the jobs need KVM on GitHub's runners, or Windows.
+  - Windows 10 and 11: GitHub has Windows 11 on ARM64 only, and Microsoft's data names the
+    processor for those, so a second set of images would be needed.
+  - Hotpatched Windows hosts, domain members, and Windows Server 2016 and 2019.
 - **Programs.** Five more jobs of 5 to 15 minutes, estimated from the times below.
 - **Scheduled runs use `main`.** GitHub runs a scheduled workflow from the default branch only, so a change to the check takes effect once it is merged.
 

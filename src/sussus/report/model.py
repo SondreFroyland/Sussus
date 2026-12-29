@@ -179,6 +179,14 @@ PRODUCT_PLUGIN_ID = "web-product"
 _PRODUCT_TITLE = " recognised"
 
 
+def kev_known(report: ReportData) -> bool:
+    """Whether CISA's catalogue was in the database that the scan was compared with."""
+    sources = report.info.get("vulndb") or []
+    return any(
+        isinstance(s, dict) and s.get("source") == "kev" and s.get("last_success") for s in sources
+    )
+
+
 def with_product(finding: Finding, name: str) -> str:
     """``name``, the check's name in the report's language, with the program a
     ``web-product`` finding is about: "Webprogram gjenkjent" says nothing alone."""

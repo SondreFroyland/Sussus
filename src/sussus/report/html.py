@@ -57,7 +57,7 @@ from sussus.report.i18n import (
     t,
     verdict_reason_text,
 )
-from sussus.report.model import Lang, ReportData, ReportFinding, with_product
+from sussus.report.model import Lang, ReportData, ReportFinding, kev_known, with_product
 from sussus.report.packages import keeps_article, package_summaries
 from sussus.report.programs import place, program_rows
 from sussus.report.since import SinceScan
@@ -608,17 +608,10 @@ def _triage(lang: Lang, record: TriageRecord | None) -> dict[str, str] | None:
     }
 
 
-def _kev_known(report: ReportData) -> bool:
-    sources = report.info.get("vulndb") or []
-    return any(
-        isinstance(s, dict) and s.get("source") == "kev" and s.get("last_success") for s in sources
-    )
-
-
 def _kev_count(report: ReportData) -> str:
     """0 only when CISA's catalogue was there to say so, or when no finding names a CVE."""
     count = sum(1 for f in report.findings if f.finding.kev)
-    unknown = not count and not _kev_known(report) and any(f.finding.cve for f in report.findings)
+    unknown = not count and not kev_known(report) and any(f.finding.cve for f in report.findings)
     return "–" if unknown else str(count)  # noqa: RUF001
 
 
@@ -640,7 +633,7 @@ def _finding(report: ReportData, item: ReportFinding) -> dict[str, Any]:
         "confidence": confidence_label(lang, f.confidence),
         "kev": f.kev,
         # A CVE is only known not to be exploited when CISA's catalogue was in the database.
-        "no_kev": t(lang, "kev_unknown" if f.cve and not _kev_known(report) else "no"),
+        "no_kev": t(lang, "kev_unknown" if f.cve and not kev_known(report) else "no"),
         "epss": "" if f.epss is None else format_percent(lang, f.epss),
         "cvss": [
             {
@@ -746,7 +739,7 @@ def _program_views(report: ReportData) -> dict[str, Any]:
             summaries.append(s)
             row |= {
                 "matches": t(lang, "prog_at_least", n=s.matches) if r.at_least else s.matches,
-                "kev": s.kev,
+                "kev": "–" if s.kev is None else s.kev,  # noqa: RUF001
                 "epss_high": s.epss_high,
                 "highest": severity_label(lang, s.highest or Severity.UNRATED),
                 "css": _SEVERITY_CSS[s.highest or Severity.UNRATED],

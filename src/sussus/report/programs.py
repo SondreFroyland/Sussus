@@ -17,7 +17,7 @@ from typing import Any, Final, Literal
 from sussus.findings.models import CheckRun, Finding, ProgramSeen, Severity
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.plugins.programs import PRODUCT_CHECK, Outcome
-from sussus.report.model import ReportData, ReportFinding
+from sussus.report.model import ReportData, ReportFinding, kev_known
 from sussus.report.packages import EPSS_OPEN, LISTED, RATED
 
 # Host, proto, port (0: none), product and version: two sites on one port can show the
@@ -34,7 +34,7 @@ class ProgramSummary:
     name: str
     version: str
     matches: int
-    kev: int
+    kev: int | None  # None: not known, CISA's catalogue was not in the database
     epss_high: int  # those with an EPSS of at least EPSS_OPEN
     highest: Severity | None  # None when none is rated
     clean_version: str  # "": the data names no version that is free of them all
@@ -73,7 +73,7 @@ def program_summaries(report: ReportData) -> list[ProgramSummary]:
         where = place(item.finding)
         if where is not None:
             groups.setdefault(where, []).append(item)
-    summaries = []
+    summaries, known = [], kev_known(report)
     for items in groups.values():
         first = items[0].finding
         assert first.matched is not None
@@ -87,7 +87,7 @@ def program_summaries(report: ReportData) -> list[ProgramSummary]:
                 name=first.matched.name,
                 version=first.matched.version,
                 matches=len(items),
-                kev=sum(1 for i in items if i.finding.kev),
+                kev=sum(1 for i in items if i.finding.kev) or (0 if known else None),
                 epss_high=sum(1 for i in items if (i.finding.epss or 0) >= EPSS_OPEN),
                 highest=next((s for s in RATED if s in ratings), None),
                 clean_version=first.matched.clean_version,

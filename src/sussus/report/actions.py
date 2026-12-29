@@ -20,7 +20,7 @@ from dataclasses import dataclass, replace
 from datetime import date
 from typing import Any, Final, Literal
 
-from sussus.discovery.cpe import product_family
+from sussus.discovery.cpe import lookup_product, product_family
 from sussus.discovery.models import Host, Service
 from sussus.findings.models import ComponentSeen, Confidence, Finding, Severity
 from sussus.findings.priority import sort_key
@@ -135,6 +135,7 @@ _LAST = "109"
 _BESIDE = frozenset({"dotnet", "java", "java-8", "python"})
 
 _BY_KEY: Final[Mapping[str, Program]] = {p.key: p for p in PROGRAMS}
+_FORMER_NAMES: Final = {"java-8": "Java 8"}  # in what a scan from before 2026-12-30 stored
 _RATED = (
     Severity.CRITICAL,
     Severity.HIGH,
@@ -157,6 +158,8 @@ _WAY_ON = re.compile(r"^Upgrade to (.+) or later, or remove the program\.")
 _NUMBERS = re.compile(r"[0-9]+(?:\.[0-9]+)*")
 _DIGITS = re.compile(r"([0-9]+)")
 _VERSION = re.compile(r"[0-9](?:[0-9A-Za-z.+~-]*[0-9A-Za-z])?")
+_LISTED = re.compile(r"\bcpe:2\.3:[aoh]:([^:\s]+:[^:\s]+)")  # what a source lists as affected
+_LAST_OF_LINE = re.compile(r"\bUntil then, install (\S+), the last release of that line\.")
 
 
 def _table_names() -> dict[str, str]:
@@ -389,7 +392,7 @@ class _Side:
     def component(self, f: Finding) -> str:
         """The product whose version a finding rests on. A scan from before 2026-12-27 did not
         keep it: then the one that the service shows, and when it shows two, such as Apache
-        with PHP, the one whose version the evidence names."""
+        with PHP, the one that the evidence says is affected, or whose version it names."""
         if f.component or f.via or (service := self.service(f)) is None:
             return f.component
         shown: dict[str, tuple[str, str]] = {}  # a product can have several names
@@ -397,9 +400,17 @@ class _Side:
             key = product_key(cpe)
             shown.setdefault(product_family(key), (key, plain(cpe.version)))
         if len(shown) > 1:
+            listed = {product_family(key) for key in _LISTED.findall(f.evidence.summary)}
             named = set(_VERSION.findall(f.evidence.summary))
-            shown = {family: one for family, one in shown.items() if one[1] in named}
+            by_name = {family: one for family, one in shown.items() if family in listed}
+            shown = by_name or {family: one for family, one in shown.items() if one[1] in named}
         return next(iter(shown.values()))[0] if len(shown) == 1 else ""
+
+    def judged(self, host: str, key: str) -> dict[str, dict[str, Any]]:
+        """What the login's record says of a program, by version line."""
+        matching = _dict(self.records.get(host, {}).get("matching"))
+        ones = map(_dict, _dict(matching.get("programs")).get("judged") or [])
+        return {str(one.get("line")): one for one in ones if one.get("program") == key}
 
     def _windows_own(self, f: Finding) -> bool:
         """What a login showed (matching/windows_openssh.py): then the advice is Windows' alone."""
@@ -499,6 +510,13 @@ def _sentence(text: str) -> str:
     return text if text.endswith((".", ":")) else text + "."
 
 
+def _named_after(service: Service) -> str:
+    """The product that a service's name stands for: a port can show another one too."""
+    known = [f"{vendor}:{product}" for vendor, product in lookup_product(service.product)]
+    known += [product_key(cpe) for cpe in versioned_cpes(service)]
+    return product_family(known[0]) if known and service.product else ""
+
+
 def _place_label(f: Finding) -> str:
     if f.web_target:
         return f.web_target
@@ -516,8 +534,12 @@ def _with_names(f: Finding, names: _Names) -> Finding:
     programs that it saw, by host, port, product and version."""
     if f.sites or PRODUCT_PLUGIN_ID not in (f.plugin_id, f.via):
         return f
-    version = f.matched.version if f.matched is not None else ""
-    sites = names.get((f.host, f.proto, f.port, f.component, version), ())
+    place = (f.host, f.proto, f.port, f.component)
+    if f.plugin_id == EOL_PLUGIN_ID:  # its evidence names the version
+        read = [v for v in _VERSION.findall(f.evidence.summary) if (*place, v) in names]
+    else:
+        read = [f.matched.version if f.matched is not None else ""]
+    sites = tuple(dict.fromkeys(site for v in read for site in names.get((*place, v), ())))
     if not sites or "" in sites:
         return f
     return f.model_copy(update={"sites": sites, "hostname": sites[0]})
@@ -552,7 +574,8 @@ class _Builder:
                 continue
             self.later += 1
             day = max(told.found for told in one.told).date()
-            scanned.append(_Item(finding, finding.title, finding.remediation, day))
+            later = _with_names(finding, names)
+            scanned.append(_Item(later, finding.title, finding.remediation, day))
         return scanned
 
     def _names_of_programs(self) -> _Names:
@@ -709,7 +732,7 @@ class _Builder:
         """``used``: one of its flaws is exploited on some host."""
         listed: dict[str, list[_Item]] = {}  # by version line in Windows' list of programs
         ports: dict[tuple[str, int | None, str], list[_Item]] = {}
-        judged = self._judged(host, key.removeprefix(PROGRAM))
+        judged = self.side.judged(host, key.removeprefix(PROGRAM))
         for item in items:
             if (about := program_of(item.finding)) is not None:
                 listed.setdefault(about[1], []).append(item)
@@ -748,12 +771,6 @@ class _Builder:
             parts += self._on_a_port(key, host, some, place)
         return parts
 
-    def _judged(self, host: str, key: str) -> dict[str, dict[str, Any]]:
-        """What the login's record says of a program, by version line."""
-        matching = _dict(self.side.records.get(host, {}).get("matching"))
-        ones = map(_dict, _dict(matching.get("programs")).get("judged") or [])
-        return {str(one.get("line")): one for one in ones if one.get("program") == key}
-
     def _newer_beside(
         self, host: str, key: Subject, line: str, judged: Mapping[str, dict[str, Any]]
     ) -> str:
@@ -762,7 +779,7 @@ class _Builder:
         if (program := key.removeprefix(PROGRAM)) not in _BESIDE:
             return ""
         if program == "java-8":  # a program of its own in the table
-            judged = self._judged(host, "java")
+            judged = self.side.judged(host, "java")
         kept = [other for other, one in judged.items() if one.get("support") == "supported"]
         later = [other for other in kept if compare(other, line) == 1]
         return max(later, key=_by_number, default="")
@@ -804,9 +821,10 @@ class _Builder:
         if none:
             parts.append(_Part(key, host, "follow", self._no_update(one), (*none,)))
         way_on = next((w for i in ended if (w := _way_on(i.finding))), "")
-        if last := str(one.get("last_of_line") or ""):
+        last, exploited = _last_of_line(one, items)
+        if last:
             last = self.t("act_last_of_line", version=last)
-            if one.get("last_of_line_exploited"):
+            if exploited:
                 last += f" {self.t('act_left_used')}"
         if fixes and not ended:
             # The line still gets fixes, or a decision accepts that it does not: whatever needs
@@ -957,16 +975,23 @@ class _Builder:
 def _with_versions(
     ports: dict[tuple[str, int | None, str], list[_Item]],
 ) -> dict[tuple[str, int | None, str], list[_Item]]:
-    """What names no version stands with the first version that the same port shows."""
-    out = {place: list(items) for place, items in ports.items()}
+    """What names no version stands with the version that its evidence names, or with the first
+    one that the same port shows. Where two names lead to two servers, only with its own."""
+    out = {place: list(items) if place[2] else [] for place, items in ports.items()}
     for (proto, port, version), items in ports.items():
-        if version:
-            continue
-        shown = next((p for p in ports if p[:2] == (proto, port) and p[2]), None)
-        if shown is not None:
-            out[shown] += items
-            del out[proto, port, version]
-    return out
+        there = [p for p in ports if p[:2] == (proto, port) and p[2]]
+        for item in items if not version else ():
+            named = _VERSION.findall(item.finding.evidence.summary)
+            own = [p for p in there if p[2] in named]
+            own += [p for p in there if any(_same_site(item, other) for other in ports[p])]
+            out[own[0] if own else (proto, port, version)].append(item)
+    return {place: items for place, items in out.items() if items}
+
+
+def _same_site(one: _Item, other: _Item) -> bool:
+    """Whether two findings of a port can be of one server. Without names they are."""
+    names, others = one.finding.sites, other.finding.sites
+    return not names or not others or not set(names).isdisjoint(others)
 
 
 def _without(items: Iterable[_Item], some: Iterable[_Item]) -> list[_Item]:
@@ -990,8 +1015,20 @@ def _way_on(f: Finding) -> str:
         return ""
     about = program_of(f)
     program = _BY_KEY.get(about[0]) if about is not None else None
-    words = found[1]
-    return words.removeprefix(f"{program.name} ") if program is not None else words
+    if program is None:
+        return found[1]
+    words = found[1].removeprefix(f"{_FORMER_NAMES.get(program.key, program.name)} ")
+    return words.removeprefix(f"{program.name} ")
+
+
+def _last_of_line(one: Mapping[str, Any], items: Iterable[_Item]) -> tuple[str, bool]:
+    """The last release of a line that ended, "" when it is there, and whether it can have flaws
+    that are used in attacks. In a scan from before 2026-12-30 only the finding's own advice
+    names it, and nothing says which flaws it has."""
+    if "last_of_line" in one:
+        return str(one["last_of_line"] or ""), bool(one.get("last_of_line_exploited"))
+    named = (_LAST_OF_LINE.search(i.finding.remediation) for i in items)
+    return next((m[1] for m in named if m), ""), any(i.finding.kev for i in items)
 
 
 def _first_version(value: str) -> str:
@@ -1253,9 +1290,8 @@ def _program_name(builder: _Builder, side: _Side, key: Subject, items: Sequence[
         return title.partition(" recognised")[0]
     if component := next(filter(None, map(side.component, findings)), ""):
         service = next(filter(None, map(side.service, findings)), None)
-        first = None if service is None else next(versioned_cpes(service), None)
-        if service is not None and first is not None and product_key(first) == component:
-            return service.product or component
+        if service is not None and _named_after(service) == product_family(component):
+            return service.product
         return component.partition(":")[2].replace("_", " ")
     return builder.t("act_service", where=_place_label(findings[0]))
 
@@ -1284,6 +1320,14 @@ FIXED: Final = frozenset(
 _TAKEN_OVER = frozenset({"found_directly", "set_aside"})
 
 
+def _told(entry: DiffEntry) -> set[tuple[str, str]]:
+    """What a finding of the earlier scan told of, the same on every port: its flaws, each in the
+    version that it had, or an end of support."""
+    f = entry.previous or entry.finding
+    version = f.matched.version if f.matched is not None else ""
+    return {(one, version) for one in f.cve or (f.title,)}
+
+
 class _Earlier:
     """What the earlier scan asked for, when the report compares with one: by subject and host."""
 
@@ -1306,8 +1350,11 @@ class _Earlier:
             report.program_checks,
         )
         for f, entry in entries:
-            if f.plugin_id in _VERSIONS and not self._side.component(f):
-                continue  # an old scan that does not say which program this was
+            unseen = entry.change is Change.NOT_RETESTED or entry.reason == PORT_CLOSED
+            if f.plugin_id in _VERSIONS and not self._side.component(f) and not unseen:
+                # An old scan that does not say which program this was: nobody can tell whether
+                # it was put right, only whether this scan looked at it.
+                continue
             subject = self._side.subject(f)
             if subject not in _NO_ACTION:
                 self._asked.setdefault(subject, {}).setdefault(f.host, []).append(entry)
@@ -1362,8 +1409,16 @@ class _Earlier:
         def put_right(subject: Subject, entries: list[DiffEntry]) -> bool:
             by_port = subject.startswith(CHECK) or subject == SSH_ALGORITHMS
             fixed = FIXED if by_port else FIXED - {PORT_CLOSED}
-            closed = all(e.change is Change.CLOSED for e in entries)
-            return closed and any(e.reason in fixed for e in entries)
+            if any(e.change is not Change.CLOSED for e in entries):
+                return False
+            right = [e for e in entries if e.reason in fixed]
+            # A server that answered on two ports was updated, and one of them closed. What
+            # stood behind the closed port alone may still be there.
+            behind = [e for e in entries if e.reason == PORT_CLOSED and PORT_CLOSED not in fixed]
+            known = {one for e in right for one in _told(e)}
+            return bool(right) and all(
+                known.issuperset(_told(e)) or self._read_by_login(subject, e, right) for e in behind
+            )
 
         def not_looked_at(subject: Subject, entries: list[DiffEntry]) -> bool:
             closed_port = any(e.reason == PORT_CLOSED for e in entries)
@@ -1395,6 +1450,26 @@ class _Earlier:
         # What nobody looked at has the order of the list itself.
         out[1].sort(key=lambda one: (one[0], -len(one[1].hosts), one[1].name))
         return tuple(done), tuple(p for _, p in out[1])
+
+    def _read_by_login(
+        self, subject: Subject, entry: DiffEntry, right: Iterable[DiffEntry]
+    ) -> bool:
+        """Whether a login of this scan read what a closed port had told of. ``right``: what was
+        put right of the same subject."""
+        side, host = self._builder.side, entry.finding.host
+        if self._side is None or not side.logged_in(host):
+            return False
+        if subject == WINDOWS_UPDATES:
+            matching = _dict(side.records.get(host, {}).get("matching"))
+            return _dict(matching.get("updates")).get("checked") is True
+        if not any(e.finding.via.startswith("ssh:") for e in right):
+            return False
+        if not subject.startswith(PROGRAM):
+            return True  # the whole system, and what its distribution keeps
+        # The port showed the version in Windows' list, and not one in a container.
+        judged = self._side.judged(host, subject.removeprefix(PROGRAM)).values()
+        ports = (_dict(_dict(one.get("ports")).get(str(entry.finding.port))) for one in judged)
+        return any(port.get("listed") for port in ports)
 
     def _past(self, subject: Subject, hosts: Mapping[str, list[DiffEntry]], of: int) -> Past:
         items = [

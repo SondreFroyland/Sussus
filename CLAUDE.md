@@ -496,7 +496,9 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   finding that is not a check gets its subject in `_SUBJECTS`, and a new reason in `diff` goes in `FIXED` or `_NOT_FIXED`
   (tests fail until then). Hosts in lists are sorted by `gaps.by_address`. New in the login's `matching` record:
   `named_sources`, and `last_of_line`, `old_processors`, `advice.then` for programs. The weekly check runs the printed
-  apt command, restarts and scans again (`lab/realworld/update_check.py`).
+  apt command, restarts and scans again (`lab/realworld/update_check.py`). What goes through findings for each host uses
+  `ReportData.found_on` and `runs_on`. "Done" is said only when nothing exploited can be left (`_Earlier.past`): a new
+  rule there needs a random comparison with the code before it. Reviewed adversarially in three rounds (67 findings).
 - Lab compose: always pass `-f docker-compose.yml` plus every `compose.d/*.yml`.
 - Remote: github.com/SondreFroyland/Sussus (`origin`), **public** (MIT licence since 2026-12-10), so nothing about
   the owner's network goes in the repository (runner risks: `docs/self-hosted-runner.md`, section 0). CI: workflow `ci.yml` with job `quality` (ruff,

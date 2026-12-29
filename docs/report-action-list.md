@@ -174,7 +174,11 @@ largest rows are there every month:
   program was updated or removed, the setting was changed. The reasons that only mean that the data
   or the wording changed do not count. A test holds every reason to one of the two lists.
 - **A closed port** settles only what a check found on that port. Windows' updates, the operating
-  system and a program are still as they were behind a firewall that closed: "not looked at".
+  system and a program are still as they were behind a firewall that closed: "not looked at". That holds
+  too when something else of the same action was put right, unless it was the same flaw in the same
+  version (one server on two ports), or a login read what the host has now.
+- A scan from before 27 December 2026 does not always say which program a finding is about. Such a
+  finding is never "done", and is "not looked at" by its port when nobody looked.
 - A host is not done either when something found after the new scan stands under the same action.
 - **A host that was down is not done**, and its rows are gone from the list. They stand in a list of
   their own, so that nobody closes a ticket because a machine was switched off.
@@ -359,3 +363,15 @@ As the person who compares two scans:
 - "New since last time" for a finding that the older scan's database had no data for.
 - A scan of many hosts went through every finding for each of them, in the comparison, the host assessment, the
   table of web programs and the coverage gaps.
+
+**Third round**, on the corrections of the second (one reader and one who tried to refute it):
+
+- **"Done: Install the Windows updates" with EternalBlue behind a port that a firewall had closed**, because another
+  update was in place. The same for one Apache that was updated and another one whose port closed.
+- A web program that only `wiki.example.com` shows stood there with its flaws, and by the bare address with its
+  end of support and with what became known after the scan: two tickets for one update. Two versions at two names
+  could have the same key.
+- An older scan of Java 8 said "move on to 8 21", and lost a row beside a newer Java. An older scan of .NET 8 did
+  not name the last release of the line.
+- In a scan from before 27 December 2026 where Nmap gave PHP the version of Apache, an exploited flaw was gone from
+  the comparison without a word when the host was off. What a source lists as affected names the product.

@@ -33,6 +33,7 @@ from sussus.report.actions import (
     Action,
     ActionList,
     Group,
+    Past,
     actions_record,
     build_actions,
     finding_ids,
@@ -794,6 +795,16 @@ def test_an_old_runtime_beside_a_new_one_is_what_is_left_to_remove(lab: Lab) -> 
     )
     assert "and version 25 is installed" in told(judged("java-8", "8", "8.0.202"), newest, of=eight)
     assert "move on to 21" in told(judged("java-8", "8", "8.0.202"), of=eight)
+    # A scan from before 2026-12-30 has the program's former name: 21 is no release of line 8.
+    former = eight.model_copy(
+        update={"remediation": "Upgrade to Java 8 21 or later, or remove the program."}
+    )
+    flaws = program(OUTDATED, "java-8/8", "Java 8 8 Update 202: 9 flaws (update to 8 Update 513)")
+    there = [windows(judged=[judged("java-8", "8", "8.0.202")])]
+    (action,) = lab.actions([flaws, former], there).actions
+    update, further = (group.advice for group in action.groups)
+    assert update == "Update to 8 Update 513 or later."
+    assert "move on to 21 or later" in further
 
 
 def test_a_runtime_whose_flaws_only_a_later_line_fixes(lab: Lab) -> None:
@@ -857,6 +868,13 @@ def test_a_net_that_a_program_needs_gets_the_last_release_of_its_line(lab: Lab) 
     _, group = only(lab.actions([DOTNET_FIX, DOTNET_EOL], [windows(judged=[last, new])]))
     assert group.kind == "move" and "version 10.0 is installed too" in group.advice
     assert group.hosts[0].about == "8.0"
+
+    # A login's record from before 2026-12-30 does not say: the finding's advice does.
+    older = judged("dotnet", "8.0", "8.0.20")
+    (action,) = lab.actions([DOTNET_FIX, DOTNET_EOL], [windows(judged=[older, new])]).actions
+    assert [(g.kind, g.exploited) for g in action.groups] == [("update", True), ("move", False)]
+    can = "That release can still have flaws that are used in attacks"
+    assert action.groups[0].advice.startswith(install) and can in action.groups[0].advice
 
 
 @pytest.mark.parametrize("lang", ["en", "nb"])
@@ -1203,7 +1221,7 @@ def test_a_scan_that_names_no_product_goes_by_the_place(lab: Lab) -> None:
 
 
 def test_an_older_scan_of_a_port_that_shows_two_products(lab: Lab) -> None:
-    """Apache with PHP: no finding of that time says which of them it is about."""
+    """Apache with PHP: a finding of that time has no product of its own."""
     both = Service(
         port=80,
         product="Apache httpd",
@@ -1225,11 +1243,17 @@ def test_an_older_scan_of_a_port_that_shows_two_products(lab: Lab) -> None:
     names = {a.key: a.name for a in lab.actions(findings, hosts=[host]).actions}
     assert names == {
         "program:php:php": "Replace PHP with a version that is supported",
-        "program:apache:http_server": "Update http server",
+        "program:apache:http_server": "Update Apache httpd",  # what the port is named after
     }
-    # The product that the port was named after is its first one.
     (action,) = lab.actions([says(flaw, "7.4.3")], hosts=[host]).actions
-    assert action.name == "Update Apache httpd"
+    assert action.name == "Update php"
+    # Nmap's line for "Server: Apache/2.4.49" with "X-Powered-By: PHP/7.4.3" gives PHP the version
+    # of Apache. What the source lists as affected names the product.
+    same = [cpe.replace("7.4.3", "2.4.49") for cpe in both.cpe23]
+    twin = Host(address=ONE, services=(both.model_copy(update={"cpe23": tuple(same)}),))
+    lists = "2.4.49; NVD lists cpe:2.3:a:apache:http_server:2.4.49 as affected"
+    (action,) = lab.actions([says(flaw, lists)], hosts=[twin]).actions
+    assert (action.key, action.name) == ("program:apache:http_server", "Update Apache httpd")
     # When it names neither, the flaw stands by its place.
     told = {a.name: a.groups[0] for a in lab.actions([flaw, ended], hosts=[host]).actions}
     service = told[f"Update the service on {ONE}:80"]
@@ -1350,6 +1374,29 @@ def test_what_is_there_under_a_name_only_has_the_name(lab: Lab) -> None:
     plain = [("www.a.test", f"{ONE}:80")]
     assert places([gitea("1.20.0")], old, at("", "1.20.0")) == plain
     assert places([gitea("1.20.0")], at("wiki.a.test", "1.20.0", 8080)) == plain
+
+    # Its end of support, whose evidence has the version, and what became known after the scan
+    # stand at the same place.
+    def ended(version: str) -> Finding:
+        about = {"via": "web-product", "component": "gitea:gitea"}
+        saw = f"{ONE}:80 reports Gitea {version}; endoflife.date lists it as end-of-life."
+        f = end_of_life("Gitea", version[:4], "1.25", port=80)
+        return f.model_copy(update=about | {"evidence": Evidence(summary=saw)})
+
+    assert places([gitea("1.20.0"), ended("1.20.0")], old, older) == [wiki]
+    assert places([ended("1.20.0")], old, older) == [wiki]
+    git = f"{ONE}:80 (git.a.test)"
+    four = [ended("1.19.0"), gitea("1.20.0"), gitea("1.19.0"), ended("1.20.0")]
+    assert sorted(place for _, place in places(four, old, older)) == [git, wiki[1]]
+    # The end of support of the one server is not said of the other.
+    two = places([gitea("1.20.0"), ended("1.19.0")], old, older)
+    assert sorted(two) == [("git.a.test", git), wiki]
+    scan = lab.scan([gitea("1.20.0")], hosts=[Host(address=ONE, hostnames=("www.a.test",))])
+    lab.store.save_programs(scan, [old, older])
+    flaw = gitea("1.19.0").model_copy(update={"cve": ("CVE-2026-0",), "kev": True})
+    since = with_later(lab.report(scan), later(flaw, None), later(gitea("1.20.0"), None))
+    rows = list(csv.DictReader(io.StringIO(to_actions_csv(since))))
+    assert [row["place"] for row in rows] == [git, wiki[1]]
 
 
 def test_what_a_login_read_stands_for_the_whole_host(lab: Lab) -> None:
@@ -1599,6 +1646,114 @@ def test_a_closed_port_says_nothing_of_the_host_behind_it(lab: Lab) -> None:
     assert left == {"windows-updates", "os", "program:f5:nginx"}
 
 
+def test_a_flaw_behind_a_closed_port_is_not_done_with_another(lab: Lab) -> None:
+    """One server was updated, and a firewall closed the port of the other."""
+
+    def apache(version: str, port: int, cve: str = "CVE-2021-41773", **values: Any) -> Finding:
+        name = "Apache httpd"
+        return version_match(
+            "apache:http_server", name, version, "2.4.66", port=port, cve=(cve,), **values
+        )
+
+    def shown(**ports: str) -> list[Host]:
+        cpe = "cpe:2.3:a:apache:http_server:{}:*:*:*:*:*:*:*"
+        services = [
+            Service(port=int(p[1:]), product="Apache httpd", version=v, cpe23=(cpe.format(v),))
+            for p, v in ports.items()
+        ]
+        return [Host(address=ONE, services=tuple(services))]
+
+    def compared(before: list[Finding], there: list[Host]) -> tuple[list[str], list[str]]:
+        run = CheckRun(host=ONE, port=80, plugin_id=MATCH, status="ran", detail="")
+        old = lab.scan(before, (), there, **LOOKED)
+        new = lab.scan([], (), shown(p80="2.4.66"), [run], **LOOKED)
+        report = lab.report(new, old=old)
+        assert report.diff is not None
+        assert {e.reason for e in report.diff.entries} == {"check_ran", "port_closed"}
+        actions = build_actions(report)
+        return [one.key for one in actions.done], [one.key for one in actions.not_retested]
+
+    server = ["program:apache:http_server"]
+    two = shown(p80="2.4.50", p8080="2.4.49")
+    older = apache("2.4.49", 8080, kev=True)
+    assert compared([apache("2.4.50", 80), older], two) == ([], server)
+    another = apache("2.4.49", 8080, "CVE-2021-42013", kev=True)
+    same = shown(p80="2.4.49", p8080="2.4.49")
+    assert compared([apache("2.4.49", 80), another], same) == ([], server)
+    # One server on two ports was updated, and the one port closed.
+    assert compared([apache("2.4.49", 80), apache("2.4.49", 8080)], same) == (server, [])
+
+    # EternalBlue behind the firewall, and another update that is there.
+    before = [
+        found("smb-ms17-010", port=445, cve=("CVE-2017-0143",), kev=True),
+        found("http-ms15-034", port=80, cve=("CVE-2015-1635",), kev=True),
+    ]
+    run = CheckRun(host=ONE, port=80, plugin_id="http-ms15-034", status="ran", detail="")
+    old = lab.scan(before, (), [seen_on(80, 445)], **LOOKED)
+
+    def windows_updates(*login: dict[str, Any]) -> tuple[tuple[Past, ...], tuple[Past, ...]]:
+        now = lab.scan([], login, [seen_on(80)], [run], **LOOKED)
+        actions = build_actions(lab.report(now, old=old))
+        return actions.done, actions.not_retested
+
+    for login in ((), (windows(updates=False),)):
+        done, (unseen,) = windows_updates(*login)
+        assert (done, unseen.key, unseen.exploited) == ((), "windows-updates", True)
+    # A login read which updates the host has: none is missing.
+    (one,), left = windows_updates(windows())
+    assert (one.key, left) == ("windows-updates", ())
+
+
+def test_a_linux_that_was_replaced_took_its_servers_along(lab: Lab) -> None:
+    """Apache came with Ubuntu 20.04, and its port is closed: the login shows another Ubuntu."""
+    ended = found("os-eol", title="Ubuntu 20.04 is end-of-life", via="ssh:os-release")
+    apache = version_match("apache:http_server", "Apache httpd", "2.4.41", "2.4.66", port=8080)
+    httpd = Package("apache2-bin", "2.4.41-4ubuntu3", "amd64", "apache2", "2.4.41-4ubuntu3")
+    service = Service(port=8080, product="Apache httpd", version="2.4.41", os_hint="Ubuntu")
+    there = [Host(address=ONE, services=(service,))]
+    login = linux(packages=[httpd], release="ubuntu:20.04", named_sources=["apache2"])
+    old = lab.scan([ended, apache], [login], there, **LOOKED)
+    assert {a.key for a in build_actions(lab.report(old)).actions} == {"os"}
+    report = lab.report(lab.scan([], [linux()], [seen_on(22)], **LOOKED), old=old)
+    assert report.diff is not None
+    entries = [
+        dataclasses.replace(e, change=Change.CLOSED, reason="login_showed_fix")
+        if e.finding.via
+        else e
+        for e in report.diff.entries
+    ]
+    assert {e.reason for e in entries} == {"login_showed_fix", "port_closed"}
+    report = dataclasses.replace(report, diff=dataclasses.replace(report.diff, entries=entries))
+    actions = build_actions(report)
+    assert ([one.key for one in actions.done], actions.not_retested) == (["os"], ())
+
+
+def test_a_login_read_the_program_behind_a_closed_port(lab: Lab) -> None:
+    """PostgreSQL was updated, says Windows' list, and its port does not answer any more."""
+    on_port = version_match("postgresql:postgresql", "PostgreSQL", "16.1", "16.11", port=5432)
+    listed = program(OUTDATED, "postgresql/16", "PostgreSQL 16.1: 9 flaws (update to 16.11)")
+
+    def compared(port: dict[str, Any]) -> tuple[list[str], list[str]]:
+        line = judged("postgresql", "16", "16.1", support="supported", ports={"5432": port})
+        old = lab.scan([on_port, listed], [windows(judged=[line])], [seen_on(5432)], **LOOKED)
+        report = lab.report(lab.scan([], [windows()], [seen_on(22)], **LOOKED), old=old)
+        assert report.diff is not None
+        entries = [
+            dataclasses.replace(e, change=Change.CLOSED, reason="program_updated")
+            if e.finding.via
+            else e
+            for e in report.diff.entries
+        ]
+        assert {e.reason for e in entries} == {"program_updated", "port_closed"}
+        report = dataclasses.replace(report, diff=dataclasses.replace(report.diff, entries=entries))
+        actions = build_actions(report)
+        return [one.key for one in actions.done], [one.key for one in actions.not_retested]
+
+    assert compared({"version": "16.1", "listed": True}) == (["program:postgresql"], [])
+    # Another one answered there, in a container.
+    assert compared({"version": "16.1", "listed": False}) == ([], ["program:postgresql"])
+
+
 def test_a_scan_that_did_not_name_the_program(lab: Lab) -> None:
     """Before 2026-12-27 a version match did not keep its product: the service shows it."""
 
@@ -1625,8 +1780,10 @@ def test_a_scan_that_did_not_name_the_program(lab: Lab) -> None:
     old = lab.scan([grafana.model_copy(update={"component": ""})], (), shown("9.0.30"))
     now = lab.scan([grafana], (), shown("9.0.30"))
     assert states(build_actions(lab.report(now, old=old))) == {"program:grafana:grafana": ""}
+    # Nobody looked for it this time: that is said, by its place.
     actions = build_actions(lab.report(lab.scan([], (), shown("9.0.30")), old=old))
-    assert (actions.done, actions.not_retested) == ((), ())
+    (unseen,) = actions.not_retested
+    assert (actions.done, unseen.key) == ((), f"program:{ONE}:8080")
 
 
 def test_how_many_hosts_had_it(lab: Lab) -> None:

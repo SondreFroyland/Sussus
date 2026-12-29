@@ -158,11 +158,11 @@ def test_an_unsynced_database_is_no_answer(
     with VulnDb(part) as db, db.transaction():
         db._db.execute("DELETE FROM source_sync WHERE source = 'nvd'")
     monkeypatch.setattr(sys, "argv", ["matches.py", str(part)])
-    with pytest.raises(SystemExit, match="sync first.*: nvd$"):
+    with pytest.raises(SystemExit, match=r"sync first.*: nvd$"):
         module.main()
     monkeypatch.setattr(module, "groups", lambda: [(("acme", "gadget"),)])
     monkeypatch.setattr(sys, "argv", ["matches.py", str(database(tmp_path / "new.sqlite"))])
-    with pytest.raises(SystemExit, match="endoflife.date"):
+    with pytest.raises(SystemExit, match="has endoflife"):
         module.main()
 
 

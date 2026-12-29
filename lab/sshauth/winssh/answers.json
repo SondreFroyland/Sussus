@@ -1,0 +1,73 @@
+{
+ "source": "SYNTHETIC, from tests/fixtures/ssh/windows/server2022.json by lab/sshauth/winssh/make_answers.py",
+ "states": {
+  "behind": {
+   "C:\\Windows\\System32\\reg.exe query \"HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\" /v CurrentBuildNumber /reg:64": {
+    "exit": 0,
+    "stdout": "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\r\n    CurrentBuildNumber    REG_SZ    20348\r\n\r\n"
+   },
+   "C:\\Windows\\System32\\reg.exe query \"HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\" /v UBR /reg:64": {
+    "exit": 0,
+    "stdout": "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\r\n    UBR    REG_DWORD    0x16ee\r\n\r\n"
+   },
+   "C:\\Windows\\System32\\reg.exe query \"HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\" /v InstallationType /reg:64": {
+    "exit": 0,
+    "stdout": "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\r\n    InstallationType    REG_SZ    Server\r\n\r\n"
+   },
+   "C:\\Windows\\System32\\reg.exe query \"HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\" /v EditionID /reg:64": {
+    "exit": 0,
+    "stdout": "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\r\n    EditionID    REG_SZ    ServerDatacenter\r\n\r\n"
+   },
+   "C:\\Windows\\System32\\reg.exe query \"HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\Packages\" /f Package_for_ /k /reg:64": {
+    "exit": 0,
+    "stdout": "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\Packages\\Package_for_DotNetRollup_481~31bf3856ad364e35~amd64~~10.0.9363.1\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\Packages\\Package_for_DotNetRollup~31bf3856ad364e35~amd64~~10.0.4811.2\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\Packages\\Package_for_KB5011048~31bf3856ad364e35~amd64~~10.0.9294.2\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\Packages\\Package_for_RollupFix~31bf3856ad364e35~amd64~~20348.5870.1.1\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\Packages\\Package_for_ServicingStack_6004~31bf3856ad364e35~amd64~~20348.6004.1.9\r\nEnd of search: 5 match(es) found.\r\n"
+   },
+   "C:\\Windows\\System32\\reg.exe query \"HKLM\\SOFTWARE\\Microsoft\\NET Framework Setup\\NDP\\v4\\Full\" /v Release /reg:64": {
+    "exit": 0,
+    "stdout": "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\NET Framework Setup\\NDP\\v4\\Full\r\n    Release    REG_DWORD    0x82405\r\n\r\n"
+   },
+   "C:\\Windows\\System32\\reg.exe query \"HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\Packages\" /f OpenSSH-Server-Package /k /reg:64": {
+    "exit": 0,
+    "stdout": "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\Packages\\OpenSSH-Server-Package~31bf3856ad364e35~amd64~~10.0.20348.1\r\nEnd of search: 1 match(es) found.\r\n"
+   },
+   "C:\\Windows\\System32\\reg.exe query \"HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\RebootPending\" /reg:64": {
+    "exit": 1,
+    "stdout": ""
+   }
+  },
+  "updated": {
+   "C:\\Windows\\System32\\reg.exe query \"HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\" /v CurrentBuildNumber /reg:64": {
+    "exit": 0,
+    "stdout": "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\r\n    CurrentBuildNumber    REG_SZ    20348\r\n\r\n"
+   },
+   "C:\\Windows\\System32\\reg.exe query \"HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\" /v UBR /reg:64": {
+    "exit": 0,
+    "stdout": "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\r\n    UBR    REG_DWORD    0x1783\r\n\r\n"
+   },
+   "C:\\Windows\\System32\\reg.exe query \"HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\" /v InstallationType /reg:64": {
+    "exit": 0,
+    "stdout": "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\r\n    InstallationType    REG_SZ    Server\r\n\r\n"
+   },
+   "C:\\Windows\\System32\\reg.exe query \"HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\" /v EditionID /reg:64": {
+    "exit": 0,
+    "stdout": "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\r\n    EditionID    REG_SZ    ServerDatacenter\r\n\r\n"
+   },
+   "C:\\Windows\\System32\\reg.exe query \"HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\Packages\" /f Package_for_ /k /reg:64": {
+    "exit": 0,
+    "stdout": "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\Packages\\Package_for_DotNetRollup_481~31bf3856ad364e35~amd64~~10.0.9366.1\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\Packages\\Package_for_DotNetRollup~31bf3856ad364e35~amd64~~10.0.4811.2\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\Packages\\Package_for_KB5011048~31bf3856ad364e35~amd64~~10.0.9294.2\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\Packages\\Package_for_KB5137284_GM~31bf3856ad364e35~amd64~~10.0.9366.1\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\Packages\\Package_for_RollupFix~31bf3856ad364e35~amd64~~20348.6019.1.1\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\Packages\\Package_for_ServicingStack_6004~31bf3856ad364e35~amd64~~20348.6004.1.9\r\nEnd of search: 6 match(es) found.\r\n"
+   },
+   "C:\\Windows\\System32\\reg.exe query \"HKLM\\SOFTWARE\\Microsoft\\NET Framework Setup\\NDP\\v4\\Full\" /v Release /reg:64": {
+    "exit": 0,
+    "stdout": "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\NET Framework Setup\\NDP\\v4\\Full\r\n    Release    REG_DWORD    0x82405\r\n\r\n"
+   },
+   "C:\\Windows\\System32\\reg.exe query \"HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\Packages\" /f OpenSSH-Server-Package /k /reg:64": {
+    "exit": 0,
+    "stdout": "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\Packages\\OpenSSH-Server-Package~31bf3856ad364e35~amd64~~10.0.20348.1\r\nEnd of search: 1 match(es) found.\r\n"
+   },
+   "C:\\Windows\\System32\\reg.exe query \"HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\RebootPending\" /reg:64": {
+    "exit": 1,
+    "stdout": ""
+   }
+  }
+ }
+}

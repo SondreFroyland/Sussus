@@ -263,7 +263,7 @@ async def test_a_windows_server_gets_only_windows_commands(
                     await session.run(command)
             for command in windows:
                 assert (await session.run(command)).stdout == UBR
-    assert len(windows) == 18 and lab.seen.commands == [COMMANDS[c].text for c in windows]
+    assert len(windows) == 22 and lab.seen.commands == [COMMANDS[c].text for c in windows]
     assert all(c.startswith("C:\\Windows\\System32\\reg.exe query ") for c in lab.seen.commands)
     assert records(audit_path, "ssh_login")[0]["platform"] == "windows"
     assert [r["command"] for r in records(audit_path, "ssh_command")] == windows
@@ -749,7 +749,7 @@ def test_host_key_lines_round_trip() -> None:
 def test_command_table_is_pinned() -> None:
     # Changing a command is a reviewed design decision (docs section 5.2):
     # update the digest only together with the design document.
-    assert table_digest() == "28fb0e3e0c1e72b2c3192afbd010adb10250a5eabe75f183735e5383968beab2"
+    assert table_digest() == "47996c30c8e2192f72dd06824b6d6d2b85ed07dfc951ca3c4a147d7d422c0886"
 
 
 async def test_host_key_fetch_is_guarded_and_audited(tmp_path: Path) -> None:

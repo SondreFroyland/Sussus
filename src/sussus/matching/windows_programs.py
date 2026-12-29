@@ -978,6 +978,18 @@ def at(program: Program, version: str) -> Installed:
     return Installed(program, version, program.line(version), esr)
 
 
+_BY_KEY = {program.key: program for program in PROGRAMS}
+
+
+def stored(key: str, version: str, esr: bool) -> Installed | None:
+    """A program as a scan stored it. None when it is no longer in the table."""
+    program = _BY_KEY.get(key)
+    if program is None:
+        return None
+    line = str(numbers(version)[0]) if esr else program.line(version)
+    return Installed(program, version, line, esr)
+
+
 def digits(line: str) -> tuple[int, ...]:
     """The numbers in a line's name: 2024 in Acrobat's "classic 2024"."""
     return tuple(int(part) for part in re.findall(r"[0-9]+", line))

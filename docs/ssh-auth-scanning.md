@@ -138,7 +138,8 @@ engagement id:
 ```
 SSH login: level INVENTORY as 'sussus-scan' (credential ops-key) on 10.20.0.10, 10.20.0.16/29, db1.acme.example
            commands: os-release, uname, dpkg-query | rpm -qa | apk (read-only; listed in the report)
-           a Windows host instead gets only: reg.exe query, eight times (build, revision, type, edition, update packages, .NET version, OpenSSH, pending restart)
+           a Windows host instead gets only: reg.exe query, twelve times (build, revision, type, edition, update packages, .NET version, OpenSSH, pending restart, and the names and versions in Windows' list of installed programs)
+           of that list Sussus keeps the programs it knows and the number of the others, not their names
 ```
 
 At level `config` one more line says that a Windows host gets ten more commands, one named setting each.

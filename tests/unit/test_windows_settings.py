@@ -35,6 +35,7 @@ from sussus.service.scan import NOT_COMPARED, finalize_findings
 from sussus.service.schedule import HELD_BACK, _news
 from sussus.ssh.inventory import CommandRun, SshHostResult
 from sussus.ssh.windows import INVENTORY, WindowsInfo
+from sussus.ssh.windows_programs import PROGRAM_COMMANDS
 from sussus.ssh.windows_settings import (
     CHECKS,
     LSA_PLUGIN_ID,
@@ -219,7 +220,7 @@ async def test_level_config_reads_the_settings_after_the_inventory() -> None:
     outputs = recorded("server2025") | recorded_settings("server2025", "weak")
     stage, conn = windows_stage(outputs, level="config")
     result = await stage.run(host())
-    assert conn.ran == [*INVENTORY, *SETTINGS] and conn.closed
+    assert conn.ran == [*INVENTORY, *SETTINGS, *PROGRAM_COMMANDS] and conn.closed
     assert result.inventory_complete and result.notes == []
     record = result.record()
     assert json.loads(json.dumps(record)) == record
@@ -228,7 +229,7 @@ async def test_level_config_reads_the_settings_after_the_inventory() -> None:
     assert settings is not None and settings["win-nla"] == {"state": "set", "value": 0}
     stage, conn = windows_stage(outputs)  # level inventory
     assert settings_of((await stage.run(host())).record()) is None
-    assert conn.ran == list(INVENTORY)
+    assert conn.ran == [*INVENTORY, *PROGRAM_COMMANDS]
 
 
 @pytest.mark.parametrize("name", MACHINES)
@@ -1052,11 +1053,19 @@ def test_what_the_network_saw_repaired_is_told_when_a_login_reads_it_again(tmp_p
 
 
 @pytest.mark.parametrize(
-    ("shown", "level", "refused"),
-    [(0, "config", True), (1, "config", False), (0, "inventory", False), (0, None, False)],
+    ("shown", "level", "reads"),
+    [
+        (0, "config", "reads settings on Windows hosts too, and the list of installed programs"),
+        (1, "config", "reads the list of installed programs on Windows hosts too"),
+        (0, "inventory", "reads the list of installed programs on Windows hosts too"),
+        (1, "inventory", "reads the list of installed programs on Windows hosts too"),
+        (2, "config", None),
+        (2, "inventory", None),
+        (0, None, None),  # it never logs in
+    ],
 )
-def test_a_schedule_confirmed_before_the_settings_is_confirmed_again(
-    shown: int, level: str | None, refused: bool
+def test_a_schedule_is_confirmed_again_when_its_login_reads_more(
+    shown: int, level: str | None, reads: str | None
 ) -> None:
     confirmed: dict[str, Any] = {"os_user": "u", "operator": "o", "at": NOW}
     if shown:
@@ -1071,7 +1080,9 @@ def test_a_schedule_confirmed_before_the_settings_is_confirmed_again(
         schedule, now=NOW, engagement_sha256="a" * 64, profile_hash="b" * 64,
         window_state="open", previous_run=None, login_level=level,
     )  # fmt: skip
-    assert (reason is not None) is refused
-    if reason is not None:
-        assert "reads settings on Windows hosts" in reason
+    assert (reason is None) is (reads is None)
+    if reason is not None and reads is not None:
+        assert f"its SSH login {reads}" in reason
+        assert ("settings" in reason) is (reads.startswith("reads settings"))
+        assert "does not say which hosts are Windows" in reason
         assert reason.endswith("sussus schedule remove, then sussus schedule add")

@@ -27,6 +27,7 @@ from typing import Any, Literal
 from sussus.engagement.ssh import SshPlatform
 from sussus.ssh.parse import Kernel, OsRelease, Package, PackageFormat
 from sussus.ssh.windows import INVENTORY, WindowsInfo
+from sussus.ssh.windows_programs import ProgramList, list_of
 
 LOGGED_IN = "ok"
 NOT_LOGGED_IN = frozenset(
@@ -128,6 +129,9 @@ class SshHostResult:
     # None when the first command gave no answer.
     platform: SshPlatform | None = None
     windows: WindowsInfo | None = None
+    # Windows: the installed programs that Sussus knows, and the number of the others
+    # (docs/ssh-windows-programs.md). None in a record from before Sussus read the list.
+    programs: ProgramList | None = None
 
     @property
     def modules_known(self) -> bool:
@@ -189,6 +193,7 @@ class SshHostResult:
             "modules": dict(self.modules),
             "platform": self.platform,
             "windows": None if self.windows is None else self.windows.record(),
+            **({} if self.programs is None else {"programs": self.programs.record()}),
         }
 
     @classmethod
@@ -223,6 +228,7 @@ class SshHostResult:
             modules=dict(data.get("modules") or {}),
             platform=data.get("platform"),
             windows=None if windows is None else WindowsInfo.load(windows),
+            programs=list_of(data),
         )
 
 

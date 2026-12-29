@@ -142,7 +142,7 @@ def test_confirmation_names_the_sudo_commands() -> None:
     from sussus.service.scan import ssh_confirmation_lines
 
     eng = load(["10.20.0.0/24"], ssh=ssh(target(), level="config", sudo=True)).engagement
-    *_, linux, windows, settings = ssh_confirmation_lines(eng.ssh.plan())
+    *_, linux, windows, kept, settings = ssh_confirmation_lines(eng.ssh.plan())
     assert linux.endswith(
         "sshd_config, world-writable system paths; sudo -n: sshd -T, "
         "cvtsudoers -f json /etc/sudoers (read-only; listed in the report)"
@@ -151,8 +151,10 @@ def test_confirmation_names_the_sudo_commands() -> None:
     assert "sudo" not in "".join(ssh_confirmation_lines(plain.ssh.plan()))
     # The engagement does not say which hosts are Windows: their commands are named too.
     levels = Counter(c.level for c in COMMANDS.values() if c.platform == "windows")
-    assert levels == {"inventory": 8, "config": 10}
-    assert "Windows host" in windows and "reg.exe query, eight times" in windows
+    assert levels == {"inventory": 12, "config": 10}
+    assert "Windows host" in windows and "reg.exe query, twelve times" in windows
+    assert "the names and versions in Windows' list of installed programs" in windows
+    assert "the programs it knows" in kept and "not their names" in kept
     assert "at this level 10 more" in settings and "Remote Desktop" in settings
     lower = load(["10.20.0.0/24"], ssh=ssh(target())).engagement.ssh.plan()
-    assert ssh_confirmation_lines(lower)[-1] == windows
+    assert ssh_confirmation_lines(lower)[-2:] == [windows, kept]

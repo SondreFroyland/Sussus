@@ -322,6 +322,11 @@ def lab() -> Iterator[None]:
     first = [s for s in services if not s.startswith(later + last)]
     second = [s for s in services if s.startswith(later)]
     third = [s for s in services if s.startswith(last)]
+    if os.environ.get("SUSSUS_LAB_KEEP") != "1":
+        # A cancelled job never reaches the "down" below, and on a self-hosted runner the
+        # next one got its lab as it was: a target stopped halfway through a test of two
+        # states failed that test in another pull request (2026-12-29).
+        compose("down", "-v", "--remove-orphans")
     for wave in (first, second, third):
         compose("up", "-d", "--build", "--wait", *wave)
     scanner("rm", "-rf", "audit", "engagements")  # left over when the lab was kept running

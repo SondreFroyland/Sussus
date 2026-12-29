@@ -141,10 +141,11 @@ Rules that hold for all of them:
   - A `no` that stands below `Match Group administrators` covers administrators only. Adding a line at
     the end of Windows' own file does exactly that, and the text says so.
   - A service started with another file (`-f`) gives "not checked".
-  - An `Include` line above the first value of a setting, or in a file that does not set it, gives "not
-    checked" for that setting. The first value wins (`AllowUsers` is the exception, see above), and Sussus
-    does not read the included file. (The Linux check names the file and judges anyway.) Windows' own file
-    has no `Include`.
+  - For every other setting the first value wins. Sussus does not read included files, so an `Include` line
+    gives "not checked" for both SSH findings, unless a line above it already rules the finding out
+    (`PasswordAuthentication no`, for example). The included file can hold the value that decides, or an
+    `AuthenticationMethods` or `AllowUsers` line that takes the finding away (3.2). (The Linux check names
+    the file and judges anyway.) Windows' own file has no `Include`.
 
 ### 2.2 Together with the network checks
 
@@ -165,9 +166,11 @@ When the network and the login show Windows builds that cannot be one machine, t
 Both findings stay, as for the updates (`docs/ssh-windows.md`, 6.5).
 
 **One guess fewer.** CVE-2021-34527 (PrintNightmare) stays an open guess on updated hosts too, because
-Microsoft also asks for the printer settings. This holds for Windows 10, Windows 11 up to 22H2, and Server
-2022 and older: the CVE's record names no newer release, so newer ones never get the guess. The login now
-reads the settings. On a host with the update:
+Microsoft also asks for the printer settings. The guess is made when the CVE's record names the release that
+the network shows. That covers Server 2022 and older, Windows 11 up to 23H2 (which is assumed to show itself
+as 22H2), and Windows 10 1507, 1607 and 1809. Later versions of Windows 10 show themselves as 1903 or 2004
+(assumed for 22H2), and the record names neither (`docs/data-sources.md`, "Windows editions and channel
+releases"). The login now reads the settings. On a host with the update:
 
 - **The guess goes** when only administrators may install drivers and Windows asks first:
   `RestrictDriverInstallationToAdministrators` is 1 or absent, `NoWarningNoElevationOnInstall` and
@@ -400,8 +403,8 @@ commands that only these findings use go with them. For question 1 that is also 
    groups and addresses. The rest is thrown away. Recommended: yes.
 2. **May Sussus read the settings in part B?** They go beyond the approved phase. Recommended: yes, all
    eight findings. Sussus reads named values only, and no passwords. Without part B, the guess on
-   PrintNightmare (2.2) also stays near the top of the report for updated hosts with Windows 10, Windows
-   11 up to 22H2, or Server 2022 and older.
+   PrintNightmare (2.2) also stays near the top of the report for many updated hosts, all of Server 2016
+   to 2022 among them.
 3. **Reading automatic logon (`Winlogon`) and passwords kept in memory (`WDigest`) sets off one "high"
    alarm each in a common rule set, for every Windows host at every scan. With a schedule that can be
    every night. Read them anyway?** Recommended: yes, and warn in the account guide. Neither is on by

@@ -76,7 +76,11 @@ Commands:
   "not re-tested" in the diff, never "closed".
 - **SSH logins that fail or do not read everything** are a problem in the notice ("no complete SSH
   login on N host(s)"), with the host and the reason. These are the hosts that the report names under
-  Coverage gaps, also one that did not answer or was not found. What such a login brings back
+  Coverage gaps, also one that did not answer or was not found. Two kinds are in the report only,
+  because nothing went wrong that night and it would be the same every night: a host whose system or
+  distribution Sussus cannot judge (no package database it knows, or no source of advisories), and a
+  host that was read whole when the database had nothing to compare its packages or updates with. What
+  a login that failed or read less brings back
   or hides is not news. A Windows finding that the login of the run before had answered (a guess, or
   an end of support) is held back: the notice does not name it, and its id is stored with the run
   (`held_back`). When the login works again, each of the host's SSH findings is compared with the
@@ -90,6 +94,8 @@ Commands:
   also not as a known finding that is more urgent, and whatever `--min-severity` says. When a login can judge the
   finding again, what [`sussus watch`](new-cves.md) has told of it in the meantime is not told again, unless it is
   worse now. A run that died before its notice told nobody anything, so its findings do not count as told.
+  A run without a database cannot know what is exploited: the next run with one tells it. For a server that the
+  last login showed to be a build from GitHub, new flaws that the network names are held back as well.
   One thing the schedule does not know: a flaw that enters CISA's catalogue on a night without a login is
   told as a guess from the network, although the build of the last login can have the fix. `sussus watch`
   asks that login, and the next run that logs in answers the guess.

@@ -128,9 +128,11 @@ A tool that calls every day must be right, or it is switched off.
   day is the patch day, the second Tuesday, of the month that the update belongs to. That is not always the month of
   the document that names the flaw: Microsoft's fix can come later than the document, and a document can name a flaw
   that an older update fixed. For an update beside the month's own, the data gives no day: when the host had that
-  month's own update, and was read in that month, Sussus takes the extra one to be from after the login. What the login
+  month's own update, and was read in that month, Sussus takes the extra one to be from after the login. A host that
+  was read between the two and did not have the month's own is told of the extra one as if it had been out. What the login
   answered of the network's guesses stays answered: neither the same scan nor another one without a login brings a
-  guess back. The same goes for the flaws of an OpenSSH server for Windows, which only a login can tell. All the
+  guess back. The same goes for the flaws of an OpenSSH server for Windows, which only a login can tell. When the host
+  key is another one, the address can be another machine, and what the old login said of the server no longer counts. All the
   updates a host lacks are one finding, whose id names the build and the exploited flaws. What was told is remembered
   by host and check, so a new id tells nothing twice.
 - **A CVE that needs another component, or another edition.** NVD says so for some matches. Those are *listed*, never
@@ -200,8 +202,10 @@ enters KEV is told, a package that gets a second, exploited CVE is told, and wha
 The schedule's own `min_severity` still holds for the rest. What a run holds back, because its login told less than an
 earlier one, is in no notice of the schedule until a login can judge it ([`scheduled-scans.md`](scheduled-scans.md),
 section 3). `watch` does not bring back a guess that a login had answered either. It does tell what follows from the
-last login itself, such as support that has ended since. A run that died before its notice has told nothing. An exploited CVE that has no update yet is told by the daily
-comparison only, since it is no finding of a scan. So a schedule alone is not enough: let `db sync --watch` run as well.
+last login itself, such as support that has ended since. A run that died before its notice has told nothing. When a run
+had no database, the next one with a database compares with the last run before it that had one, so a CVE that entered
+KEV in between is told. An exploited CVE that has no update yet is told by the daily comparison only, since it is no
+finding of a scan. So a schedule alone is not enough: let `db sync --watch` run as well.
 
 ## 6. Where it is shown
 

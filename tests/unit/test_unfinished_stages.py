@@ -35,7 +35,7 @@ from sussus.scan.plan import PortSpec
 from sussus.scope.addresses import normalize_ip
 from sussus.ssh.inventory import CommandRun, SshHostResult
 from sussus.store.db import EngagementStore, TaskRecord, VerdictRecord
-from tests.helpers import NOW, WINDOW_END, engagement_dict
+from tests.helpers import MATCHED, NOW, WINDOW_END, engagement_dict
 from tests.unit import test_runner_web as web_stage
 from tests.unit.test_runner import FakeScanner, Harness
 
@@ -335,7 +335,7 @@ async def test_checks_turned_off(tmp_path: Path, lang: Lang) -> None:
     # A was read over SSH, as with the profile "inventory": something looked at it.
     commands = [CommandRun("os-release", 0, 200), CommandRun("dpkg", 0, 9000)]
     ssh = SshHostResult(A, "ok", package_format="dpkg", commands=commands)
-    h.store.save_ssh_host(h.scan_id, A, ssh.record())
+    h.store.save_ssh_host(h.scan_id, A, ssh.record() | {"matching": MATCHED})
     off: Level = ("somewhat_vulnerable", [("checks_off", ())])
     assert h.assessment() == {A: CLEAN, B: off, "10.20.0.4": CLEAN}
 

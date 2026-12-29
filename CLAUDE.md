@@ -250,6 +250,12 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   the intrusive probes were turned off (`ReportData.web_reduced`, JSON `scan.web_reduced`; the
   assessment does not count it). Unit tests only (decision log "Web testing turned off or lowered
   by the scan profile is stated in the report").
+- Packages compared with nothing (2026-12-26): a whole SSH login whose `matching` record is
+  missing or has `data` other than true is the gap `ssh_not_matched` (`ssh.inventory.not_matched`:
+  `no_database`, `matching_not_run`, `no_advisory_source`, `no_advisory_data`), so a distribution
+  without a source (Fedora) is always at least "somewhat vulnerable" (owner's choice). Fake
+  logins in tests need `matching`: `tests/helpers.py` has `MATCHED` and `match_packages`. Unit
+  tests only (decision log "Packages compared with nothing are a coverage gap").
 - Unfinished checks (2026-12-26): a host with open services whose checks, or web applications,
   did not run to the end is a coverage gap (`scan_stage_gaps` in `report/verdict.py`, reasons
   `checks_incomplete`, `web_incomplete`), also when the scan died before it queued them. With the

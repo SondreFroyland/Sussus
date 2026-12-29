@@ -637,6 +637,13 @@ Findings use the existing `findings` table.
   check yet which updates are missing. Such a host is never assessed as "most likely not vulnerable"
   (`ssh.inventory.ssh_gaps`). A listed name or single address that none of the scan's hosts
   has is a gap too.
+- So is a Linux host that was read to the end, but whose packages were compared with nothing
+  (`ssh_not_matched`): the scan had no vulnerability database, the comparison did not run,
+  the database has no advisories for the release, or Sussus has no source for the
+  distribution. The host's cell in the table's update column gives the same reason. A
+  distribution without a source (Fedora, CentOS, Oracle Linux, Amazon Linux, Debian testing)
+  can therefore never be suggested as "most likely not vulnerable" after a login (owner's
+  decision, 2026-12-26); the operator can still set that level.
 - `level_off_in_profile`: when the engagement's level is not `off` and the scan's profile
   turned SSH off (2.4), Coverage gaps says so once, names the profile and lists the hosts of
   the scan that an `ssh.targets` entry names. It is read from the engagement copy and the

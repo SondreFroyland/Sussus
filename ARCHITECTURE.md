@@ -3742,6 +3742,37 @@ Then it lists the engagement's `web.targets`, when there are any.
 
 **Reviewed** (three readers, each finding reproduced by a second one). The text for level `active` said that Sussus submits no forms. It does fill in GET forms at that level (`web/probes.py`), and a scan reported cross-site scripting in such a form beside that sentence; both languages now say POST. A long URL among the listed applications ran off the page and shrank the printed report: paragraphs wrap now. Tests were added for the full text of every line, for web testing and SSH taken away together, and for these lines beside a check that gave no answer.
 
+### Packages compared with nothing are a coverage gap (2026-12-26)
+
+**Why.** After a whole SSH login the assessment took for granted that the packages had been compared with the distribution's advisories. When there was nothing to compare them with, the host was still "most likely not vulnerable", and Coverage gaps could say "Every check that applied to a service ran and gave an answer". Reproduced through `finalize_findings` and `build_report` in four cases: Debian without a vulnerability database (checks on, and checks off), Debian with an empty database, and Fedora, which has no advisory source. With the checks off, nothing at all had judged the host: the exception in `scan_stage_gaps` for a host that a login read (the entry "Checks that did not finish are a coverage gap") rested on the same assumption.
+
+**What was built.** A gap of its own, `ssh_not_matched`, from `ssh.inventory.ssh_gaps`: the login is `ok` and the run finished, but the host record's `matching` is missing or its `data` is not true. `ssh.inventory.not_matched` gives the reason, and the update cell in the SSH table shows the same text:
+
+- **`no_database`:** the scan had no vulnerability database (`vulndb: null` in `scan_info`). The cell was empty before.
+- **`matching_not_run`:** no result, although nothing says that the database was missing. The scan was killed before the matching, the matching failed (a damaged database), or the scan is older than the matching.
+- **`no_advisory_source`:** Sussus has no source for the distribution or the version.
+- **`no_advisory_data`:** there is a source, but the database has nothing for the release: it is empty, or that source was never synced.
+
+A login that did not happen or did not finish keeps its own reason; a host has at most one SSH gap. A Windows host never gets this one: after a whole login it has `windows_updates` (the entry "Windows hosts over SSH: login, eight commands, end of life"), with or without a database.
+
+**Consequence: a distribution without a source is always at least "somewhat vulnerable"** (owner's decision). This holds for Fedora, CentOS and CentOS Stream, Oracle Linux, Amazon Linux, derivatives such as Raspbian, and Debian testing and unstable, which have no `VERSION_ID`. A new scan or `sussus db sync` does not change it, and neither does a fully updated host. Only the operator can set the lower level, per scan, with `sussus verdict`. The alternative was to name the host in Coverage gaps and leave the level alone, as for SSH turned off by the profile. It was not chosen: there the operator asked for less, while here the operator asked for the packages to be judged and Sussus could not do it.
+
+**Also changed in the report.** The text on how packages are matched, under the SSH table, is shown only when at least one host's packages were. It said "Installed packages were matched against the distribution's own advisories" also when none were. For a package list that was not read whole, the cell now says so; it used to say "no advisory data for this release".
+
+**Effect.**
+
+- The reason leads to "somewhat vulnerable". A firm serious finding still decides first, and the operator's level still holds.
+- Levels are computed when shown, so an old scan's report changes when it is made again. A scan without a database keeps the gap until a new scan is made after `sussus db sync`. `sussus watch` compares its packages with newer data too, and what that finds counts beside the gap (entry "New vulnerabilities without a new scan, P4"); that it finds nothing does not close the gap.
+- JSON: one new reason key; `format_version` stays 1.
+
+**Known limits.**
+
+- `data` says that the database has rows for the release, not that they are complete or fresh. An outdated source is stated under "Vulnerability data", and it is no gap.
+- Module packages whose stream the advisories do not name are counted in the host's notes (`modules_not_checked`), and they are no gap.
+- Only SSH hosts are covered. For a host without a login, a missing database is stated in the summary and under "Vulnerability data", and it does not change the level.
+
+**Checked.** `tests/unit/test_ssh_not_matched.py`: the login through the real runner against a fake SSH server, then `finalize_findings` with a real small database. It has the four cases above, Debian without `VERSION_ID`, a damaged database, a package list that was cut, a host whose packages were compared (no gap, with the checks on and off), and a scan without a database that `sussus watch` compared later. It looks at the level, the JSON export and the HTML report in both languages. The gap tests fail when the fix is taken out. The shared fakes in the other SSH tests now carry a `matching` record, as `finalize_findings` leaves it. Not verified: the lab, a real Fedora host.
+
 ### web-product reads versions, and their CVEs follow (2026-12-26)
 
 **Why.** Phase P2 of `docs/web-products.md` (section 12, "P2 as built"): a name without a version matches nothing.

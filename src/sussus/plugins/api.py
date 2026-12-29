@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -62,18 +62,21 @@ __all__ = [
     "band",
     "debug_endpoint",
     "denied_name",
+    "excluded_gap",
     "fingerprint",
     "http_gap",
     "icon_path",
     "landing",
     "own_path",
     "path_refusal",
+    "plain_path",
     "read_version",
     "recognise",
     "redact_pairs",
     "redirect_path",
     "redirect_target",
     "request_refusal",
+    "shown_path",
 ]
 
 Category = Literal["tls", "ssh", "web", "service", "smb", "rdp", "dns", "other"]
@@ -403,6 +406,11 @@ class ProbeContext(Protocol):
     def hostname(self) -> str | None: ...
 
     @property
+    def site(self) -> str:
+        """The name of the host that :meth:`http` asks by; empty: its address."""
+        ...
+
+    @property
     def hostnames(self) -> tuple[str, ...]:
         """Every name of this host that is listed in scope; ``hostname`` is the first."""
         ...
@@ -512,16 +520,20 @@ MAX_HOPS = 3
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 
 
-def own_path(ctx: ProbeContext, reference: str, base: str = "/") -> str | None:
+def own_path(
+    ctx: ProbeContext, reference: str, base: str = "/", *, other_names: bool = True
+) -> str | None:
     """The request path of a URL found in an answer, when it leads to the service itself.
 
     ``reference`` is a ``Location`` or a ``src`` in a page at ``base``. The service is the
-    same scheme and port, under the address asked or its name in scope. None for every
-    other URL, and for one that cannot be read or requested. The path is the page's choice,
-    not the check's: put it through :func:`path_refusal` before asking for it.
+    same scheme and port, under the address or the name in scope that ``ctx`` has; without
+    ``other_names`` only under the one it asks by. None for every other URL, and for one
+    that cannot be read or requested. The path is the page's choice, not the check's: put
+    it through :func:`path_refusal` before asking for it.
     """
     scheme = "https" if ctx.service.tls else "http"
-    authority = f"[{ctx.address}]" if ":" in ctx.address else ctx.address
+    asked = ctx.site or ctx.address
+    authority = f"[{asked}]" if ":" in asked else asked
     try:
         url = urlsplit(
             urljoin(f"{scheme}://{authority}:{ctx.service.port}{base}", reference.strip())
@@ -529,24 +541,26 @@ def own_path(ctx: ProbeContext, reference: str, base: str = "/") -> str | None:
         host, port = url.hostname, url.port or _DEFAULT_PORTS.get(url.scheme)
     except ValueError:
         return None
-    hosts = {ctx.address.lower(), (ctx.hostname or ctx.address).lower().rstrip(".")}
+    hosts = {asked, *((ctx.address, ctx.hostname or asked) if other_names else ())}
     if (url.scheme, port) != (scheme, ctx.service.port) or "@" in url.netloc:
         return None
-    if (host or "").rstrip(".") not in hosts:
+    if (host or "").rstrip(".") not in {h.lower().rstrip(".") for h in hosts}:
         return None
     path = (url.path or "/") + (f"?{url.query}" if url.query else "")
     readable = path.isascii() and path.isprintable() and " " not in path and len(path) <= 512
     return path if readable and path.startswith("/") and not path.startswith("//") else None
 
 
-def path_refusal(ctx: ProbeContext, path: str) -> str | None:
+def path_refusal(ctx: ProbeContext, path: str, name: str | None = None) -> str | None:
     """Why a check must not request ``path``, a path that an answer chose; None when it may.
 
     The web stage's own gate (``web.urls.request_refusal``, as for the contained browser),
     so the rules cannot drift: debug endpoints, names of state-changing actions, a path it
     cannot read, and the paths the engagement excludes for this service ("excluded").
+    ``name``: the one a check that asks by several names (``ctx.visit``) asks for this path.
     """
     exclude: tuple[str, ...] = getattr(ctx, "web_exclude", ())
+    exclude = getattr(ctx, "exclude_by_name", {}).get(name, exclude)
     return request_refusal("http://path.invalid" + path, exclude)
 
 
@@ -563,6 +577,23 @@ def shown_path(path: str) -> str:
     return _PATH_PARAMETER.sub("", shown) + mark + query
 
 
+def plain_path(path: str) -> str:
+    """``path`` as ``CheckRun.moved_to`` names it: :func:`shown_path` without the query. The
+    same for a path that was asked for and for one read in an ``evidence.request``."""
+    return shown_path(path).partition("?")[0]
+
+
+EXCLUDED = " is excluded by the engagement"  # after the paths, in a check run's detail
+
+
+def excluded_gap(paths: Iterable[str]) -> str:
+    """The detail of :class:`NoResult` for pages the check left out because
+    :func:`path_refusal` said "excluded"; empty without any. ``sussus diff`` still closes the
+    findings of the check that rest on other paths."""
+    shown = " ; ".join(dict.fromkeys(plain_path(path) for path in paths))
+    return shown and shown + EXCLUDED
+
+
 async def landing(
     ctx: ProbeContext, path: str = "/", *, headers: Mapping[str, str] | None = None
 ) -> tuple[list[tuple[str, HttpResponse]], str]:
@@ -571,7 +602,9 @@ async def landing(
 
     An application whose ``/`` sends everyone to ``/login`` answers there. A redirect to
     another service (https, another port or host) ends the list: that page is not this
-    service's. The paths are for the report (:func:`shown_path`).
+    service's. So does one from the address to a name of the host, or between two names:
+    the engine asks for that site by itself. The paths are for the report
+    (:func:`shown_path`).
     """
     answers: list[tuple[str, HttpResponse]] = []
     asked, shown = [path], path
@@ -586,11 +619,13 @@ async def landing(
         location = response.header("location")
         if response.status not in REDIRECTS or not location:
             return answers, ""
-        target = own_path(ctx, location, path)
+        target = own_path(ctx, location, path, other_names=False)
         if target is None:
             return answers, ""
         there = shown_path(target)
-        if path_refusal(ctx, target) is not None:
+        if (refusal := path_refusal(ctx, target)) is not None:
+            if refusal == "excluded":
+                return answers, excluded_gap([target])
             return answers, f"GET {shown} redirects to {there}, which a check does not request"
         if target in asked:
             return answers, f"GET {shown} redirects back to {there}"

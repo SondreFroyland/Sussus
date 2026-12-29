@@ -65,9 +65,19 @@ negotiable:
     pages, and says why when it did not reach the last one; `own_path(ctx, url, base)` gives
     the path of a URL from an answer when it leads to the same service. Ask
     `path_refusal(ctx, path)` before you request such a path: it refuses what the web stage
-    refuses, the engagement's `exclude` included. In a YAML check:
+    refuses, the engagement's `exclude` included. When it says `"excluded"` for a page the
+    check would have read, end with `NoResult(excluded_gap([path]), found)`: otherwise
+    `diff` closes what that page showed before. In a YAML check:
     `follow_same_origin: true` under `http` (GET only). Neither leaves the scheme, port
     and host that were asked.
+  - **A check can run more than once on a port.** When the server sends it to a name of the
+    host, the engine runs every HTTP check again by that name: `ctx.site` is the name
+    (empty by address), `ctx.http` sends it as `Host` and SNI, and `ctx.address` is the
+    same. A check that compares an answer with its own address must accept `ctx.site` too.
+    A redirect to another name needs no handling: the engine reads it. By name,
+    `follow_redirects=True` has no effect, since the client would look the name up; use
+    `landing(ctx)`. Write every path a finding rests on in `Observation.request`
+    (`GET / ; GET /login`): `diff` asks for each where it was sent.
   - **A new check whose answer depends on the host's name** (SNI, a zone) goes in
     `_ABOUT_A_NAME` in `report/diff.py`, and one that only follows links to that name in
     `_FOLLOWS_A_NAME`. `web-product` asks by the address and by every name, and stands in
@@ -110,7 +120,8 @@ negotiable:
   functions are exported by `sussus.plugins.api`. For a redirect or the icon a
   page names, `redirect_path` and `icon_path` give a path on the same scheme, host and
   port that this gate does not refuse. `path_refusal(ctx, path)` knows the engagement's
-  `exclude` as well (`web-product` uses all three).
+  `exclude` as well (`web-product` uses all three, and gives the name it asks by as a
+  third argument: an exclusion is written for one name).
 - **Versions are not your job.** CVE and end-of-life findings for versions come
   from the vulnerability database (phase 3). A plugin reports behaviour and
   configuration. A check that reads a product version from the service (an API

@@ -205,7 +205,10 @@ async def test_a_path_the_engagement_excludes_is_not_asked_for() -> None:
         site = Site({"/": (302, {"location": "/legacy/start?open=1"}, b"")})
         status, detail, _ = await ask(plugin_id, site, exclude=legacy)
         assert (status, site.asked) == ("no_result", ["/"])
-        assert detail == "GET / redirects to /legacy/start?open=<1>, which a check does not request"
+        assert detail == "/legacy/start is excluded by the engagement"
+    site = Site({"/": (302, {"location": "/actuator/env?a=1"}, b"")})
+    _, detail, _ = await ask(START_PAGE_CHECKS[0], site)
+    assert detail == "GET / redirects to /actuator/env?a=<1>, which a check does not request"
     site = Site({"/": (200, HTML, b'<script src="/legacy/jquery-1.12.4.min.js">')})
     _, _, [finding] = await ask("web-js-libraries", site, exclude=legacy)
     assert site.asked == ["/"] and "by the script path" in finding.evidence.summary

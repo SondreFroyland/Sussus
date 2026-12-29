@@ -97,7 +97,7 @@ Commands:
   (wherever it leads now): what the network says of it is news, told once. What is held back is in the notice in no form,
   also not as a known finding that is more urgent, and whatever `--min-severity` says. When a login can judge the
   finding again, what [`sussus watch`](new-cves.md) has told of it in the meantime is not told again, unless it is
-  worse now. A run that died before its notice told nobody anything, so its findings do not count as told.
+  worse now, or at a name of the host where neither the last run nor `watch` had it. A run that died before its notice told nobody anything, so its findings do not count as told.
   A run without a database cannot know what is exploited: the next run with one tells it. For a server that the
   last login showed to be a build from GitHub, new flaws that the network names are held back as well.
   One thing the schedule does not know: a flaw that enters CISA's catalogue on a night without a login is

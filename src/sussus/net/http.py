@@ -82,6 +82,20 @@ _URL_IGNORED = str.maketrans("", "", "\t\r\n")
 type _HeaderList = tuple[tuple[str, str], ...]
 
 
+def redirect_target(url: str, location: str) -> tuple[bool, str, int, str, str] | None:
+    """Where a redirect from ``url`` leads: https or not, the host (as DNS and ``Host`` write
+    it), the port, the path and the query. None for what is not a web address."""
+    try:
+        target = httpx.URL(url).join(location.strip())
+        host = target.raw_host.decode("ascii").lower().rstrip(".")
+    except (httpx.InvalidURL, ValueError):
+        return None
+    if target.scheme not in ("http", "https") or not host:
+        return None
+    path, _, query = target.raw_path.decode("ascii").partition("?")
+    return target.scheme == "https", host, _effective_port(target), path, query
+
+
 class ForbiddenMethodError(ValueError):
     """An HTTP method outside the read-only allow-list was requested."""
 
@@ -343,6 +357,19 @@ def _check_submission(request: httpx.Request, net: GuardedNet) -> None:
         raise PermitError("form POST must be application/x-www-form-urlencoded")
 
 
+def _check_name(request: httpx.Request, permit: Permit, net: GuardedNet) -> None:
+    """The name a request is asked by (``Host``, SNI) is its address or a name in scope."""
+    asked = httpx.URL(f"http://{request.headers.get('host', '')}").raw_host.decode("ascii")
+    sni = request.extensions.get("sni_hostname")
+    try:
+        named = normalize_ip(asked) != permit.ip or sni is not None
+    except InvalidAddressError:
+        secure = request.url.scheme == "https"
+        named = net.guard.listed_name((asked,)) is None or sni != (asked if secure else None)
+    if named:
+        raise PermitError("HTTP request is asked by a name that is not in scope")
+
+
 class _PermitTransport(httpx.AsyncBaseTransport):
     """Last line of defence: refuses any request whose destination does not
     match a valid permit, even if a bug higher up built the wrong URL."""
@@ -362,6 +389,7 @@ class _PermitTransport(httpx.AsyncBaseTransport):
             raise PermitError("HTTP request must target an IP literal") from exc
         if destination != permit.ip or _effective_port(request.url) != permit.port:
             raise PermitError("HTTP request destination does not match its permit")
+        _check_name(request, permit, self._net)
         if request.url.userinfo or "authorization" in request.headers:
             raise PermitError("HTTP request must not carry credentials")
         if request.method not in ALLOWED_METHODS:

@@ -16,14 +16,15 @@ from collections.abc import Callable, Mapping, Set
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from sussus.audit.log import AuditError, AuditLog
 from sussus.engagement.models import EngagementError, LoadedEngagement, load_engagement
-from sussus.findings.models import Finding, Severity
+from sussus.findings.models import REST, Finding, Severity
 from sussus.matching.stored import MATCHED_PLUGIN_IDS
 from sussus.matching.windows_gaps import read_another
 from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
+from sussus.plugins.programs import PRODUCT_CHECK
 from sussus.report.diff import (
     Change,
     DiffEntry,
@@ -35,6 +36,7 @@ from sussus.report.diff import (
     same_weakness,
     says_again,
     shown_gone,
+    site_names,
 )
 from sussus.report.verdict import scan_ssh_gaps, scan_stage_gaps
 from sussus.scan.profiles import ProfileError, ScanProfile, get_profile, load_profiles
@@ -377,18 +379,27 @@ def _unfinished(
     return sum(store.scan_info(scan_id).get("schedule") == name for scan_id in between)
 
 
+class Judged(NamedTuple):
+    """What the earlier run that could tell of a finding said."""
+
+    run: str
+    had_it: bool
+    new_at: tuple[str, ...]  # the names where it looked, and did not have it
+
+
 def _news(
     store: EngagementStore,
     engagement_id: str,
     name: str,
     diff: DiffResult,
     new: ScanSnapshot,
-    judged_by: dict[str, str] | None = None,
+    judged_by: dict[str, Judged] | None = None,
 ) -> tuple[list[Finding], list[str]]:
     """The findings to tell, and the ids of those held back: a login that read less than an
     earlier one makes findings appear that may not be news. They are asked about again in the
     next run, against the last run that did not hold them back, so that a poor night delays
-    news and does not lose it. ``judged_by`` gets the run that had the answer, by finding id."""
+    news and does not lose it. ``judged_by`` gets what the run that had the answer said, by
+    finding id."""
     again = set(store.scan_info(diff.old.id).get(HELD_BACK) or ())
     asked = [
         e.finding
@@ -411,10 +422,13 @@ def _news(
                 on_host[g.host].append(g)
         views = {host: dataclasses.replace(run, findings=found) for host, found in on_host.items()}
         for f in left:
-            if answer := _standing(f, new, views[f.host], held, due):
+            view = views[f.host]
+            if answer := _standing(f, new, view, held, due):
                 standing[f.id] = answer
                 if judged_by is not None:
-                    judged_by[f.id] = scan_id
+                    same = _same(f, new, view)
+                    new_at = tuple(new_names(f, same, view, new))
+                    judged_by[f.id] = Judged(scan_id, bool(same), new_at)
     told = [f for f in asked if standing.get(f.id, "news") == "news"]
     other = {f.id for f in told}
     servers = [f for f in new.findings if f.plugin_id == OPENSSH_PLUGIN_ID and f.host in due]
@@ -453,7 +467,7 @@ def _urgency(
     new: ScanSnapshot,
     news: list[Finding],
     known: list[DiffEntry],
-    judged_by: Mapping[str, str],
+    judged_by: Mapping[str, Judged],
 ) -> notice.Urgency:
     """What was told of the new scan's findings until now (docs/new-cves.md section 5)."""
     history = _History(store, engagement_id, new)
@@ -461,6 +475,7 @@ def _urgency(
     now = told_by(store, new.scan.id)
     steps, by_watch = history.told_since(last)
     before, compared, kept = dict(steps), set(by_watch), {thing(f) for f in news}
+    new_at: dict[str, str] = {}
 
     def count_from(run: str, what: str, *names: str) -> dict[str, Step]:
         """What was told of ``what`` since ``run``, also under other ``names``."""
@@ -473,13 +488,21 @@ def _urgency(
         return told
 
     for finding in news:
-        if (run := judged_by.get(finding.id, first)) != last:
-            before[thing(finding)] = count_from(run, thing(finding))
+        what = thing(finding)
+        judged = judged_by.get(finding.id, Judged(first, False, ()))
+        if judged.run != last:
+            before[what] = count_from(judged.run, what)
+        # What was told of it at one name says nothing about another.
+        told_at = history.told_since(judged.run)[1].get(what, set())
+        if (judged.had_it or told_at) and (added := set(judged.new_at) - told_at):
+            compared.discard(what)
+            new_at[finding.id] = site_names(added)
     for entry in known:
         finding, previous, what = entry.finding, entry.previous, thing(entry.finding)
         names = () if previous is None else (thing(previous),)  # it may have got another id
         # The last run cannot tell when its login failed, for example.
-        run = last if previous is not None else judged_by.get(finding.id, first)
+        judged = judged_by.get(finding.id, Judged(first, False, ()))
+        run = last if previous is not None else judged.run
         told = count_from(run, what, *names)
         if not history.kept_steps(run):
             # Made without a database, or before the steps were kept (store schema 9).
@@ -497,7 +520,7 @@ def _urgency(
         unnamed = bool(finding.cve) and told.keys() == {""}
         if what != finding.id and (unnamed or notice.Urgency(before, now).worse(what)):
             before[what] = count_from(history.same_since(finding), what)
-    return notice.Urgency(before, now, compared, decided_by(store, new.scan.id), kept)
+    return notice.Urgency(before, now, compared, decided_by(store, new.scan.id), kept, new_at)
 
 
 class _History:
@@ -511,10 +534,10 @@ class _History:
         # A run that died before its notice told nobody anything, and no run told what it
         # held back.
         self._untold = {i: one[HELD_BACK] for i, one in self._infos.items() if HELD_BACK in one}
-        self._told: dict[str, tuple[dict[str, dict[str, Step]], set[str]]] = {}
+        self._told: dict[str, tuple[dict[str, dict[str, Step]], dict[str, set[str]]]] = {}
         self._had: dict[str, dict[str, set[str]]] = {}
 
-    def told_since(self, run: str) -> tuple[dict[str, dict[str, Step]], set[str]]:
+    def told_since(self, run: str) -> tuple[dict[str, dict[str, Step]], dict[str, set[str]]]:
         if run not in self._told:
             self._told[run] = told_before(
                 self._store, self._engagement_id, run, self._new, self._untold
@@ -529,9 +552,13 @@ class _History:
     ) -> tuple[str | None, bool]:
         """The last scan before ``run`` that kept its steps and could tell of ``finding``, and
         whether it had it, also under other ``names``. Not one that held it back, or that died
-        before its notice. One without it can tell only when the check ran there: a scan of
-        another host cannot."""
-        asked = (finding.host, finding.proto, finding.port, finding.plugin_id, "ran")
+        before its notice. One without it can tell only when the check ran there, by every name
+        of the finding that it asked by: a scan of another host cannot, nor a check that was
+        sent on to a site that gave no answer."""
+        asked = (finding.host, finding.proto, finding.port, finding.plugin_id)
+        # The checks of a web program and the matching have one run for all names.
+        whole = finding.via == PRODUCT_CHECK or finding.plugin_id in MATCHED_PLUGIN_IDS
+        sites = {""} if whole else set(finding.sites or ("",))
         without = None
         for scan_id in reversed(self.scans[: self.scans.index(run)]):
             held = self._untold.get(scan_id, ())
@@ -546,8 +573,13 @@ class _History:
                 return scan_id, True
             if not ids:
                 without = without or scan_id
-                runs = self._store.check_runs(scan_id)
-                if asked in {(r.host, r.proto, r.port, r.plugin_id, r.status) for r in runs}:
+                answers = {
+                    r.status
+                    for r in self._store.check_runs(scan_id)
+                    if (r.host, r.proto, r.port, r.plugin_id) == asked
+                    if r.site in sites and REST not in r.moved_to
+                }
+                if answers == {"ran"}:
                     break
         return without, False
 
@@ -594,6 +626,11 @@ def _login_due(host: str, run: ScanSnapshot, due: frozenset[str]) -> bool:
     return host in due or any(host in at and name in due for name, at in names.items())
 
 
+def _same(f: Finding, new: ScanSnapshot, run: ScanSnapshot) -> list[Finding]:
+    """The findings of an earlier ``run`` that say what ``f`` says, at any name."""
+    return [g for g in run.findings if says_again(f, new, g, run) or same_weakness(f, g)]
+
+
 def _standing(
     f: Finding, new: ScanSnapshot, run: ScanSnapshot, held: set[str], due: frozenset[str]
 ) -> str:
@@ -601,11 +638,10 @@ def _standing(
     "" when an older run has to tell. A login's finding is compared with the last run that could
     tell, others with the last run. ``held``: what that run held back itself. ``due``: where
     ``new`` was to log in. Nothing is held back elsewhere: no later login would tell it."""
-    same = [g for g in run.findings if says_again(f, new, g, run) or same_weakness(f, g)]
-    if same:
+    if same := _same(f, new, run):
         if held.issuperset(g.id for g in same):
             return ""
-        return "news" if new_names(f, same) else "known"
+        return "news" if new_names(f, same, run, new) else "known"
     if f.plugin_id in MATCHED_PLUGIN_IDS and run.info.get("vulndb") is None:
         return ""  # it had no database, or the comparison with it failed
     if held_back(f, run, new) and _login_due(f.host, run, due):
@@ -784,7 +820,7 @@ def _compare(
         unfinished = _unfinished(store, eng.info.id, schedule.name, previous, scan_id)
         held: list[str] = []
         if old is not None and comparison is not None:
-            judged_by: dict[str, str] = {}
+            judged_by: dict[str, Judged] = {}
             news, held = _news(store, eng.info.id, schedule.name, comparison, new, judged_by)
             known = _known(comparison, news, held)
             notice.changes(

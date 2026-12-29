@@ -987,8 +987,32 @@ class ScanSession:
 
                 nse = run_scripts
 
-            def context(host: Host, service: Service, plugin: Plugin) -> ProbeContext:
-                names = tuple(h for h in host.hostnames if guard.listed_name((h,)))
+            def own_names(host: Host) -> tuple[str, ...]:
+                return tuple(n for n in host.hostnames if guard.listed_name((n,)))
+
+            def asked_before(host: Host) -> list[tuple[int, str]]:
+                names = own_names(host)
+                return [(p, n) for p, n in self._store.asked_sites(host.address) if n in names]
+
+            def on_site(host: Host, service: Service, name: str, why: str, skipped: str) -> None:
+                # The requests' own records do not tell why a name was asked.
+                audit.write(
+                    "check_site",
+                    {
+                        "ip": host.address,
+                        "port": service.port,
+                        "name": name,
+                        "because": why,
+                        "in_scope_as": guard.listed_name(host.hostnames),
+                        "not_asked": skipped,
+                    },
+                )
+
+            def context(
+                host: Host, service: Service, plugin: Plugin, site: str = ""
+            ) -> ProbeContext:
+                names = own_names(host)
+                known = {host.address, *host.hostnames}
                 live = LiveProbeContext(
                     net,
                     http,
@@ -997,7 +1021,9 @@ class ScanSession:
                     plugin.meta.id,
                     hostnames=names,
                     nse=nse,
-                    web_exclude=eng.web.excluded_at({host.address, *host.hostnames}, service.port),
+                    web_exclude=eng.web.excluded_at(known, service.port, site),
+                    exclude_by_name={n: eng.web.excluded_at(known, service.port, n) for n in names},
+                    site=site,
                 )
                 return live if record_dir is None else RecordingContext(live)
 
@@ -1005,6 +1031,7 @@ class ScanSession:
             # The paths of each service whose answer can hold a secret (None: any of them);
             # web-product, which says what runs there, is the first check on every service.
             secret: dict[tuple[str, int], frozenset[str] | None] = {}
+            looked: dict[tuple[str, int], set[str]] = {}  # the names it got a start page by
 
             def save(plugin: Plugin, ctx: ProbeContext) -> None:
                 if record_dir is None or not isinstance(ctx, RecordingContext):
@@ -1015,7 +1042,11 @@ class ScanSession:
                 if not request.record_secrets:
                     if plugin.meta.id == PRODUCT_CHECK:
                         secret[where] = secret_paths(ctx.visit, program_checks)
+                        looked[where] = {seen.name or "" for seen in ctx.visit.sites}
                     paths = secret.get(where, frozenset())
+                    if plugin.meta.id != PRODUCT_CHECK and where in looked:
+                        # Where web-product got no page, nobody knows what program answers.
+                        paths = paths if ctx.site in looked[where] else None
                     # A program can show such a page at any path: of the other checks'
                     # answers from its port only the status is kept.
                     ours = plugin.meta.id == PRODUCT_CHECK or not paths
@@ -1027,9 +1058,12 @@ class ScanSession:
                     ctx.service,
                     events,
                     ctx.web_exclude,
+                    ctx.site,
+                    ctx.exclude_by_name,
                 )
                 record_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-                name = f"{plugin.meta.id}__{ctx.address.replace(':', '_')}_{port}.json"
+                site = f"_{ctx.site}" if ctx.site else ""
+                name = f"{plugin.meta.id}__{ctx.address.replace(':', '_')}_{port}{site}.json"
                 (record_dir / name).unlink(missing_ok=True)  # an old one can be readable by all
                 write_private(record_dir / name, json.dumps(data, indent=1).encode())
 
@@ -1043,6 +1077,12 @@ class ScanSession:
                         return windows_findings(vdb, host, service, part, utc_now(), scanned)
                     return component_findings(vdb, host, service, part, utc_now())
 
+            async def answers(host: Host, service: Service, site: str = "") -> bool:
+                names = {host.address, *host.hostnames}
+                if site and "/" in eng.web.excluded_at(names, service.port, site):
+                    return True  # not even its start page is asked for: each check says so
+                return await port_answers(net, http, host, service, site)
+
             engine_ = CheckEngine(
                 plugins,
                 context,
@@ -1050,7 +1090,9 @@ class ScanSession:
                 clock=utc_now,
                 on_run=save,
                 on_component=components if have_vulndb else None,
-                port_answers=lambda host, service: port_answers(net, http, host, service),
+                port_answers=answers,
+                known_sites=asked_before,
+                on_site=on_site,
             )
 
             self._record_component_sources(vulndb_path)
@@ -1146,7 +1188,7 @@ def _match_versions(
                 tested=info.get("tested_guesses") or (),
                 windows_month=str(info.get("windows_month") or ""),
             )
-            steps, decided = steps_of(db, summary.hosts, derived, components)
+            steps, decided = steps_of(db, now, summary.hosts, derived, components)
         with store.whole():  # a record that names a finding goes with the finding
             store.update_scan_info(
                 scan_id,

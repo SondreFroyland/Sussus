@@ -29,6 +29,7 @@ from sussus.matching.stored import (
     Memo,
     derive,
     fingerprint,
+    listed_versions,
     match_components,
 )
 from sussus.matching.windows import EOL_PLUGIN_ID as WINDOWS_EOL_PLUGIN_ID
@@ -43,11 +44,13 @@ from sussus.matching.windows_missing import (
 )
 from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
 from sussus.matching.windows_openssh import openssh_runs
+from sussus.recognition.products import shown_by
 from sussus.report.diff import (
     HOST_KEY_RESULTS,
     Change,
     DiffEntry,
     ScanSnapshot,
+    answered_at,
     certainly_probed,
     diff_scans,
     held_back,
@@ -543,11 +546,16 @@ def _known(
     return known
 
 
+def _seen(store: EngagementStore, scan_id: str, findings: Iterable[Finding]) -> dict[str, Finding]:
+    """The findings of a scan and of its comparisons, by id."""
+    later = (row.data["finding"] for row in store.watch_findings(scan_id, ended=True))
+    return {f.id: f for f in (*(Finding.model_validate(one) for one in later), *findings)}
+
+
 def _things(store: EngagementStore, scan_id: str, findings: Iterable[Finding]) -> dict[str, str]:
     """``thing`` by finding id, for the findings of a scan and of its comparisons whose id
     can change with the data."""
-    later = (row.data["finding"] for row in store.watch_findings(scan_id, ended=True))
-    every = (*findings, *(Finding.model_validate(one) for one in later))
+    every = _seen(store, scan_id, findings).values()
     return {f.id: what for f in every if (what := thing(f)) != f.id}
 
 
@@ -617,7 +625,9 @@ def _view(
         checks=read.checks if checked else read.services,
         login=read.login if "login" not in waits else read.services,
     )
-    facts = HostFacts.of(host, derived, components)
+    facts = HostFacts.of(
+        host, derived, components, listed_versions(db, now, host, components, memo)
+    )
     return _View(snapshot, read, facts, waits, whole.info, derived.updates.get(address))
 
 
@@ -680,6 +690,52 @@ def _taken_over(entry: DiffEntry, newer: ScanSnapshot) -> bool:
     return moved or entry.reason == "found_directly"
 
 
+type _Shown = dict[tuple[int | None, str], set[str]]
+
+
+def _shown(f: Finding, scan: ScanSnapshot) -> _Shown:
+    """The programs that the check behind ``f`` saw at each port and name of the host."""
+    out: _Shown = {}
+    if f.via == PRODUCT_PLUGIN_ID and scan.programs:  # it asks by every name in one run
+        for p in scan.programs:
+            if p.proto == f.proto and p.program:
+                out.setdefault((p.port, p.site), set()).update((p.program, p.product))
+    else:
+        for c in scan.components:
+            if (c.proto, c.plugin_id) == (f.proto, f.via):
+                for site in c.sites or ("",):
+                    out.setdefault((c.port, site), set()).add(shown_by(c.product))
+    return out
+
+
+def _another_program(f: Finding, old: ScanSnapshot, new: ScanSnapshot) -> bool:
+    """Whether each name that showed the program of ``f`` (its address counts as one) showed
+    another one to the newer scan. A name that gave no answer did not, and neither did one
+    that shows only what was there before too: a WordPress whose PHP is hidden now."""
+    before, after = _shown(f, old), _shown(f, new)
+    ours = {shown_by(f.component)}  # Pi-hole's core is in no row of its own
+    at = set(f.sites) or {""}
+    if f.via == PRODUCT_PLUGIN_ID and new.programs:
+        was = [
+            p
+            for p in old.programs
+            if (p.proto, p.port) == (f.proto, f.port) and p.product and p.product in ours
+        ]
+        # By its name as well: what Jupyter answers decides which of its products it is.
+        ours |= {p.program for p in was}
+        at = {p.site for p in was}
+        if not at:  # from before the store kept them: at any name of the port
+            shown = {one for (port, _), seen in after.items() if port == f.port for one in seen}
+            return bool(shown) and ours.isdisjoint(shown)
+    earlier, later = answered_at(f, at, old), answered_at(f, at, new)
+    for site in at:
+        had = {one for place in earlier[site] for one in before.get(place, ())}
+        shown = {one for place in later[site] for one in after.get(place, ())}
+        if not shown - had or not ours.isdisjoint(shown):
+            return False
+    return True
+
+
 def _something_else(held: _Held, newer: _View) -> bool:
     """Whether a newer scan, which did not close the finding, saw another program at the port
     or another machine at the address."""
@@ -691,12 +747,7 @@ def _something_else(held: _Held, newer: _View) -> bool:
     now: dict[tuple[str, int], Service] = {(s.proto, s.port): s for s in after.services}
     if (f.proto, f.port) in now:
         if f.via:
-            there = {
-                c.product
-                for c in new.components
-                if (c.proto, c.port, c.plugin_id) == (f.proto, f.port, f.via)
-            }
-            return bool(there) and f.component not in there
+            return _another_program(f, old, new)
         first, second = was.get((f.proto, f.port)), now[f.proto, f.port]
         return first is not None and "" != second.product != first.product != ""
     asked = any(
@@ -926,32 +977,35 @@ def told_before(
     old: str,
     new: ScanSnapshot,
     untold: Mapping[str, Collection[str] | None] | None = None,
-) -> tuple[dict[str, dict[str, Step]], set[str]]:
+) -> tuple[dict[str, dict[str, Step]], dict[str, set[str]]]:
     """What was told about each finding from scan ``old`` until scan ``new``, by scans and by
-    comparisons, and the findings that a comparison told about: by ``thing``.
+    comparisons, and the findings that a comparison told about, with the names of the host it
+    told them at ("": the address): by ``thing``.
 
     What a host's package list decided was told to nobody. It counts as told only while the
     new scan has no list to go by: with one it knows better, and the program may come from
     somewhere else now. ``untold``: findings of a scan that its notice did not name, by scan;
     None: the scan never had its notice."""
     known: dict[str, dict[str, Step]] = {}
-    compared = set()
+    compared: dict[str, set[str]] = {}
     ended = {f.host for f in new.findings if f.plugin_id == OS_EOL_PLUGIN_ID}
     listed = {host for host, one in new.ssh_hosts.items() if _package_list(one)} - ended
     decides = {f.id for f in new.findings if f.host in listed}
     scans = [scan.id for scan in store.scans(engagement_id)]
     for scan_id in scans[scans.index(old) :]:
         if scan_id != new.scan.id:
-            things = _things(store, scan_id, store.findings(scan_id))
+            seen = _seen(store, scan_id, store.findings(scan_id))
             silent = (untold or {}).get(scan_id, ())
             for row in store.steps(scan_id):
                 if row.why == FIRST:  # nobody told the operator more than a number
                     continue
                 if row.why == DECIDED and row.finding_id in decides:
                     continue
-                what = things.get(row.finding_id, row.finding_id)
+                finding = seen.get(row.finding_id)
+                what = row.finding_id if finding is None else thing(finding)
                 if row.why not in (SCAN, DECIDED):
-                    compared.add(what)
+                    sites = finding.sites if finding is not None else ()
+                    compared.setdefault(what, set()).update(sites or ("",))
                 elif silent is None or row.finding_id in silent:
                     continue
                 steps = known.setdefault(what, {})

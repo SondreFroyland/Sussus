@@ -71,8 +71,8 @@ brackets):
    TLS -> not re-tested [``service_differs``]. The checks of the newer scan
    spoke another protocol to the port (the connect engine recognises TLS only
    on conventional HTTP and HTTPS ports), so their silence proves nothing.
-P. ``f.sites`` is set: a weakness of a recognised web program at the address or the names
-   it lists (docs/web-weaknesses.md, section 7). A finding of the newer scan by the same
+P. A weakness of a recognised web program (docs/web-weaknesses.md, section 7) at the
+   address or the names in ``f.sites``. A finding of the newer scan by the same
    check, on the same port and at one of those names, is the same weakness, whatever its id
    -> unchanged; but new when it lists a name that the older scan did not have it at
    [``weak_at_new_name``]: two servers of one program can share a finding, and the second
@@ -171,11 +171,21 @@ P. ``f.sites`` is set: a weakness of a recognised web program at the address or 
      ``http-insecure-cookie``, ``http-cors-misconfig``, ``web-js-libraries`` and
      the matches from its component) see less without it: the same when the name
      the older scan had is no longer the one;
+   - a finding is judged by every name of the host it was seen by (``Finding.sites``),
+     and a path of it that was redirected to a site by name (``CheckRun.moved_to``) by
+     the runs that asked there. A name nobody asked, for whatever reason -> not re-tested
+     [``name_not_checked``]. The same finding there -> [``check_not_run``]: it moved. The
+     version of a component must have been read by each of those names;
    - ``web-product`` and the matches of a version it read are about the sites (the
      address, or a name) where the older scan saw the program
      (``ScanSnapshot.programs``). The newer scan did not ask for one of them, because
      its name was taken out of the scope, say -> not re-tested [``site_not_asked``]:
-     another server of the program can be the one it did ask;
+     another server of the program can be the one it did ask. Where the address was sent
+     says nothing about a program that only a name showed. What the engagement excludes
+     at one name keeps nothing open that rests on other paths or was seen elsewhere, except
+     a page that the start page there leads to: ``web-product`` does not tell which page
+     named a program. A site that now sends everyone to a site where a version of the
+     program was read told its version;
    - ``couchdb-no-auth`` about an open database, when the newer scan found the
      list of databases closed: the check asks for no name it was not given, so
      the database may still be open -> [``check_not_run``];
@@ -291,11 +301,13 @@ When the newer scan has neither, the older one follows the rules for its own kin
 
 Findings present in both scans are unchanged (``previous`` holds the older
 copy so that a changed severity or evidence can be shown). Findings only in
-the newer scan are new. One id can be in both: that of a certificate finding
-does not say which name it is for. When the two scans asked by different names,
-and it is a mismatch or another certificate, the newer one is new and the older
-one is not re-tested [``name_not_checked``]. A new certificate finding has its
-name as detail.
+the newer scan are new, and so is one in both when it now shows at a name (or the
+address) where the older scan's check got the site's own answer to its paths and saw
+nothing [``weak_at_new_name``]: the id does not say at which name. One id can be in both:
+that of a certificate finding does not say which name it is for. When the two scans
+asked by different names, and it is a mismatch or another certificate, the newer one is
+new and the older one is not re-tested [``name_not_checked``]. A new certificate finding
+has its name as detail.
 """
 
 from __future__ import annotations
@@ -310,7 +322,14 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from sussus.discovery.models import Host, Service
-from sussus.findings.models import CheckRun, ComponentSeen, Confidence, Finding, ProgramSeen
+from sussus.findings.models import (
+    REST,
+    CheckRun,
+    ComponentSeen,
+    Confidence,
+    Finding,
+    ProgramSeen,
+)
 from sussus.findings.priority import priority, sort_key
 from sussus.matching.distro import (
     ADVISORY_SOURCES,
@@ -354,7 +373,7 @@ from sussus.matching.windows_settings import (
     subject,
     told_by_login,
 )
-from sussus.plugins.api import NOT_SERVED
+from sussus.plugins.api import EXCLUDED, NOT_SERVED, plain_path
 from sussus.plugins.programs import PRODUCT_CHECK, Outcome
 from sussus.recognition.products import shown_by
 from sussus.scan.plan import PlanError, parse_ports
@@ -471,6 +490,7 @@ class DiffResult:
 
 _ORDER = {Change.NEW: 0, Change.CLOSED: 1, Change.NOT_RETESTED: 2, Change.UNCHANGED: 3}
 
+type _Runs = dict[tuple[str, str, int | None, str, str], CheckRun]  # with the site asked
 type _RunKey = tuple[str, str, int | None, str]
 
 # The detail ``CheckEngine.check_host`` (plugins/engine.py) records for a
@@ -573,9 +593,7 @@ def diff_scans(old: ScanSnapshot, new: ScanSnapshot) -> DiffResult:
     change (new, closed, not re-tested, unchanged), then by priority."""
     old_by_id = {f.id: f for f in old.findings}
     new_by_id = {f.id: f for f in new.findings}
-    runs: dict[_RunKey, CheckRun] = {
-        (r.host, r.proto, r.port, r.plugin_id): r for r in new.check_runs
-    }
+    runs = _by_key(new.check_runs, new.programs)
     hosts = {h.address: h for h in new.hosts}
     found: set[_RunKey] = {(f.host, f.proto, f.port, f.plugin_id) for f in new.findings}
     no_check_data = "checks_enabled" not in new.info and not new.check_runs
@@ -604,9 +622,9 @@ def diff_scans(old: ScanSnapshot, new: ScanSnapshot) -> DiffResult:
         once = {previous.id, *(f.id for f in same)}
         continued |= once
         kind[:] = [f for f in kind if f.id not in once]
-        if added := new_names(finding, (previous, *same)):
-            reason, names = "weak_at_new_name", ", ".join(site or "by address" for site in added)
-            entries.append(DiffEntry(Change.NEW, finding, reason, names, previous))
+        if added := new_names(finding, (previous, *same), old, new):
+            detail = site_names(added)
+            entries.append(DiffEntry(Change.NEW, finding, "weak_at_new_name", detail, previous))
         else:
             entries.append(DiffEntry(Change.UNCHANGED, finding, previous=previous))
     for fid, finding in old_by_id.items():
@@ -614,6 +632,12 @@ def diff_scans(old: ScanSnapshot, new: ScanSnapshot) -> DiffResult:
             entries.append(_gone(finding, old, new, hosts, runs, found, no_check_data))
     entries.sort(key=lambda e: (_ORDER[e.change], sort_key(e.finding)))
     return DiffResult(old=old.scan, new=new.scan, entries=entries)
+
+
+def _of_a_program(f: Finding) -> bool:
+    """Whether a check of a recognised web program made ``f`` (``plugins/programs.py``). The
+    version matches of the program have no ``sites``."""
+    return f.via == PRODUCT_CHECK and bool(f.sites)
 
 
 def _by_kind(findings: Iterable[Finding]) -> dict[tuple[str, str], list[Finding]]:
@@ -706,16 +730,32 @@ def _returned(f: Finding, old: ScanSnapshot, new: ScanSnapshot) -> str:
 
 def same_weakness(f: Finding, g: Finding) -> bool:
     """One weakness of a web program that two scans tell by different names of the host."""
-    return (f.host, f.proto, f.port, f.plugin_id) == (
-        *(g.host, g.proto, g.port, g.plugin_id),
-    ) and bool(set(f.sites) & set(g.sites))
+    return (
+        _of_a_program(f)
+        and (f.host, f.proto, f.port, f.plugin_id) == (g.host, g.proto, g.port, g.plugin_id)
+        and bool(set(f.sites) & set(g.sites))
+    )
 
 
-def new_names(f: Finding, earlier: Iterable[Finding]) -> list[str]:
-    """The names of the host where a program is weak now, and was not in ``earlier`` findings of
-    the same weakness."""
-    before = {site for g in earlier for site in g.sites}
-    return [site for site in f.sites if site not in before]
+def new_names(
+    f: Finding, earlier: Iterable[Finding], old: ScanSnapshot, new: ScanSnapshot
+) -> list[str]:
+    """The names of the host at which ``f`` of ``new`` is new, though ``earlier`` findings of
+    ``old`` say the same. A name of any other check than those of a web program counts only when
+    the older scan looked there and found nothing."""
+    known = {site for g in earlier for site in g.sites or ("",)}
+    added = [site for site in f.sites or ("",) if site not in known]
+    if not added or _of_a_program(f):
+        return added
+    asked, paths = (f.host, f.port, f.via or f.plugin_id), _paths_of(f, new)
+    clean = {
+        r.site
+        for r in old.check_runs
+        if (r.host, r.port, r.plugin_id) == asked
+        and (r.status == "ran" or _asked_for(r, paths))
+        and (not r.moved_to or (paths and paths.isdisjoint(r.moved_to) and REST not in r.moved_to))
+    }
+    return [site for site in added if site in clean]
 
 
 def _gone(
@@ -723,7 +763,7 @@ def _gone(
     old: ScanSnapshot,
     new: ScanSnapshot,
     hosts: dict[str, Host],
-    runs: dict[_RunKey, CheckRun],
+    runs: _Runs,
     found: set[_RunKey],
     no_check_data: bool,
 ) -> DiffEntry:
@@ -781,7 +821,7 @@ def _gone(
         # that proves nothing about what is behind the TLS.
         if before is not None and after is not None and before.tls != after.tls:
             return not_retested("service_differs", f"tls {before.tls} -> {after.tls}")
-    if f.sites:
+    if _of_a_program(f):
         return _program_gone(f, old, new, runs, not_retested)
     if f.plugin_id == WINDOWS_KEV_PLUGIN_ID and f.cve:
         summary = next(
@@ -800,13 +840,41 @@ def _gone(
         checked: tuple[str, ...] = (MATCH_PLUGIN_ID, f.via)
     else:
         checked = (f.plugin_id, f.via) if f.via else (f.plugin_id,)
+    sites, paths = f.sites or ("",), _paths_of(f, old)
+    shown_at = _sites_seen(f, old) if PRODUCT_CHECK in checked else set[str]()
+    asked_again: list[tuple[str, str, CheckRun | None]] = []
+    read_again = _version_read_again(f, old, new)
     for plugin_id in checked:
-        run = runs.get((f.host, f.proto, f.port, plugin_id))
+        prefix = "" if plugin_id == f.plugin_id else f"{plugin_id}: "
+        for site in sites:
+            # The database lookup of an address's service is not asked by any name.
+            by = "" if plugin_id in _VERSION_PLUGINS else site
+            run = runs.get((f.host, f.proto, f.port, plugin_id, by))
+            if run is None and by:
+                if any((r.host, r.port, r.site) == (f.host, f.port, by) for r in new.check_runs):
+                    return not_retested("check_not_run", f"{prefix}no run recorded as {by}")
+                return not_retested("name_not_checked", f"{prefix}{_not_asked(by, f, new)}")
+            if run is None or (plugin_id == f.via and read_again):
+                asked_again.append((plugin_id, by, run))
+                continue
+            if plugin_id == PRODUCT_CHECK and shown_at and "" not in shown_at:
+                # Its redirects are the address's, and the program was at a name.
+                run = run.model_copy(update={"moved_to": {}})
+            there = _follow(run, runs, paths)
+            if isinstance(there, str):
+                if plugin_id == PRODUCT_CHECK and run.status != "ran":  # its detail names the site
+                    return not_retested("check_not_run", f"{prefix}{run.status}: {run.detail}")
+                return not_retested("name_not_checked", f"{prefix}sent to {there}, not asked there")
+            asked_again += [(plugin_id, by, r) for r in there]
+            if elsewhere := _still_shown(f, [r for r in there if r is not run], new):
+                return not_retested("check_not_run", f"{prefix}still reported at {elsewhere}")
+    for plugin_id, _, run in asked_again:
         prefix = "" if plugin_id == f.plugin_id else f"{plugin_id}: "
         if run is None:
             return not_retested("check_not_run", prefix + "no run recorded")
         if run.status != "ran" and not (
-            run.status == "no_result" and plugin_id == f.via and _version_read_again(f, old, new)
+            _asked_for(run, paths)
+            or (run.status == "no_result" and plugin_id == f.via and read_again)
         ):
             what = f"{run.status}: {run.detail}" if run.detail else run.status
             return not_retested("check_not_run", prefix + what)
@@ -827,13 +895,13 @@ def _gone(
             and run.detail == _COUCHDB_LIST_CLOSED
         ):
             return not_retested("check_not_run", run.detail)
-    names = _other_name(f, host, old, new)
+    names = _other_name(f, host, old, new) if "" in sites else ""
     if names:
         return not_retested("name_not_checked", names)
     if f.plugin_id in _BY_EVERY_NAME or f.via in _BY_EVERY_NAME:
         left_out = (_sites_seen(f, old) or _sites_asked(f, old)) - _sites_asked(f, new)
         if left_out:
-            return not_retested("site_not_asked", _sites_text(left_out))
+            return not_retested("site_not_asked", site_names(left_out))
     if (missing := _missing_source(f, old, new)) is not None:
         return not_retested("no_database", missing)
     if (f.plugin_id in _VERSION_PLUGINS or f.via == _WINDOWS_VIA) and f.via:
@@ -841,22 +909,11 @@ def _gone(
         # version of the product means none was matched this time (unless the
         # silence of the check shows the component itself is gone).
         if f.component and f.via != _WINDOWS_VIA:
-            place = (f.host, f.proto, f.port, f.component)
-            by_check: dict[str, list[str]] = {}
-            for c in new.components:
-                if (c.host, c.proto, c.port, c.product) == place:
-                    by_check.setdefault(c.plugin_id, []).append(c.version)
-            # Two sites on the port can show the product; one may hide its version.
-            read = any(all(versions) for versions in by_check.values())
-            missing = f"{f.via}: no version of {f.component} read"
-            if read and f.via in _BY_EVERY_NAME and new.programs:
-                # Read at one site, while another that showed the product does not any more.
-                hidden = _sites_seen(f, old) - _sites_seen(f, new, versioned=True)
-                read, missing = not hidden, f"{missing} ({_sites_text(hidden)})"
+            missing = _version_not_read(f, asked_again, old, new)
         else:
             read = (f.host, f.proto, f.port, f.via) in found
-            missing = f"{f.via}: no version reported"
-        if not read and f.via not in _SILENCE_MEANS_GONE:
+            missing = "" if read else f"{f.via}: no version reported"
+        if missing and f.via not in _SILENCE_MEANS_GONE:
             return not_retested("check_not_run", missing)
     elif f.plugin_id in _VERSION_PLUGINS:
         service = next((s for s in host.services if (s.proto, s.port) == (f.proto, f.port)), None)
@@ -865,6 +922,210 @@ def _gone(
         if (less := _less_of_the_version(f, _service(old.hosts, f), service)) is not None:
             return not_retested("check_not_run", less)
     return DiffEntry(Change.CLOSED, f, reason="check_ran")
+
+
+def _by_key(runs: Iterable[CheckRun], programs: Iterable[ProgramSeen] = ()) -> _Runs:
+    """``programs``: the names that ``web-product`` asked by in its one run on a service."""
+    out: _Runs = {(r.host, r.proto, r.port, r.plugin_id, r.site): r for r in runs}
+    for seen in programs:
+        run = out.get((seen.host, seen.proto, seen.port, PRODUCT_CHECK, ""))
+        if run is not None and seen.site:
+            by_name = run.model_copy(update={"site": seen.site, "moved_to": {}})
+            out[seen.host, seen.proto, seen.port, PRODUCT_CHECK, seen.site] = by_name
+    return out
+
+
+def gaps_of(runs: list[CheckRun]) -> list[CheckRun]:
+    """The runs without an answer, less those whose site was asked by its name instead: the
+    run for that name has its own answer, or is a gap itself."""
+    by_key = _by_key(runs)
+    return [
+        r
+        for r in runs
+        if r.status != "ran" and not (REST in r.moved_to and isinstance(_follow(r, by_key), list))
+    ]
+
+
+# "GET / ; GET /login" of most checks, "GET /, GET /health" of ``web-product``.
+_REQUEST_PATH = re.compile(r"\b(?:GET|HEAD|OPTIONS) (/\S*?),?(?=\s|$)")
+
+
+def sites_not_asked(
+    runs: list[CheckRun], programs: Iterable[ProgramSeen] = ()
+) -> list[tuple[str, int, str]]:
+    """(host, port, URL) for each site that a port sent checks to and no check asked.
+    ``programs``: the sites that ``web-product`` asked in its one run on a service."""
+    asked = {(r.host, r.port, r.site) for r in runs}
+    by_product = asked | {(p.host, p.port, p.site) for p in programs}
+    return sorted(
+        {
+            (r.host, r.port, "/".join(url.split("/")[:3]))
+            for r in runs
+            for url in r.moved_to.values()
+            if r.port
+            and (r.host, *_place(url))
+            not in (by_product if r.plugin_id == PRODUCT_CHECK else asked)
+        }
+    )
+
+
+def _place(url: str) -> tuple[int, str]:
+    """The port and the name of a ``CheckRun.moved_to`` URL."""
+    name, _, port = url.split("/")[2].rpartition(":")
+    return int(port), name
+
+
+def _paths_of(f: Finding, old: ScanSnapshot) -> set[str]:
+    """The paths a finding rests on, from the request its check wrote down ("GET / ; GET
+    /login"). A version's CVE has none of its own: those of the check that saw the version."""
+    source = (f.host, f.port, f.via, f.component)
+    seen = [
+        g.evidence.request
+        for g in (f, *old.findings)
+        if g is f or (g.host, g.port, g.plugin_id, g.component) == source
+    ]
+    return {plain_path(path) for request in seen for path in _REQUEST_PATH.findall(request)}
+
+
+def _asked_for(run: CheckRun, paths: set[str]) -> bool:
+    """Whether a check asked for ``paths``, when it is a gap only because the engagement
+    excludes others. An exclusion stays, so this must not keep a finding open for good."""
+    held_back = run.detail.removesuffix(EXCLUDED)
+    if held_back == run.detail:
+        return False
+    left_out = set(held_back.split(" ; "))
+    if run.plugin_id == PRODUCT_CHECK:
+        # At one of the names, which it did not ask then. ``site_not_asked`` tells whether
+        # the program was there.
+        left_out.discard("/")
+    return not left_out or (bool(paths) and paths.isdisjoint(left_out))
+
+
+def _follow(
+    run: CheckRun, runs: _Runs, paths: Collection[str] | None = None
+) -> list[CheckRun] | str:
+    """The runs that answered for ``run``: itself, unless it was sent on for every path, and
+    those where it was sent for one of ``paths`` (empty: for any path). Those are the runs
+    for the name on the port the redirect named, and on the port that sent it. The site when
+    nobody asked there, or the page of it. Without ``paths`` only the sites matter."""
+    out: list[CheckRun] = []
+    seen, todo = {(run.port, run.site)}, [run]
+    while todo:
+        here = todo.pop()
+        to = here.moved_to
+        if REST not in to:
+            out.append(here)
+        for url in sorted({to.get(p, to.get(REST, "")) for p in paths or to} - {""}):
+            to_port, name = _place(url)
+            if paths is not None and url.count("/") > 2:
+                return url  # a page there that no check asks for
+            for port in (to_port, here.port):
+                there = runs.get((run.host, run.proto, port, run.plugin_id, name))
+                if there is None:  # not in scope or not scanned; or more than MAX_SITES
+                    return url if port == to_port else f"{name}:{port}"
+                if (port, name) not in seen:
+                    seen.add((port, name))
+                    todo.append(there)
+    return out or run.moved_to[REST]  # a loop of redirects answers nothing
+
+
+def answered_at(
+    f: Finding, sites: Iterable[str], scan: ScanSnapshot
+) -> dict[str, set[tuple[int | None, str]]]:
+    """For each of ``sites``, the ports and names whose answers the check behind ``f`` got for
+    it in ``scan``: its own, and where the server sends every path of it."""
+    runs = _by_key((r for r in scan.check_runs if r.plugin_id == f.via), scan.programs)
+    out: dict[str, set[tuple[int | None, str]]] = {}
+    for site in sites:
+        out[site] = {(f.port, site)}
+        run = runs.get((f.host, f.proto, f.port, f.via, site))
+        if run is not None and REST in run.moved_to:
+            there = _follow(run, runs)
+            out[site] |= set() if isinstance(there, str) else {(r.port, r.site) for r in there}
+    return out
+
+
+def _places(f: Finding | ComponentSeen) -> set[tuple[int | None, str]]:
+    """The port and each name that showed ``f`` ("" for the address)."""
+    return {(f.port, site) for site in f.sites or ("",)}
+
+
+def _version_not_read(
+    f: Finding,
+    asked_again: list[tuple[str, str, CheckRun | None]],
+    old: ScanSnapshot,
+    new: ScanSnapshot,
+) -> str:
+    """Why the newer scan does not know the version of the product ``f`` is about; empty when
+    it read one everywhere that ``f`` was seen."""
+    missing = f"{f.via}: no version of {f.component} read"
+    here = [
+        c for c in new.components if (c.host, c.proto, c.product) == (f.host, f.proto, f.component)
+    ]
+
+    def read(at: Callable[[ComponentSeen], bool]) -> bool:
+        """Whether some check read a version each time it saw the product there."""
+        by_check: dict[str, list[str]] = {}
+        for c in here:
+            if at(c):
+                by_check.setdefault(c.plugin_id, []).append(c.version)
+        return any(all(versions) for versions in by_check.values())
+
+    if f.via in _BY_EVERY_NAME:
+        ports, hidden = set[int | None](), set[str]()
+        for site, places in answered_at(f, _sites_seen(f, old), new).items():
+            shown = {(p, name) for p, name in places if name in _sites_seen(f, new, p)}
+            told = {(p, name) for p, name in shown if name in _sites_seen(f, new, p, True)}
+            if told and told == shown:
+                ports |= {port for port, _ in told}
+            else:  # read at one site, while another that showed the product does not any more
+                hidden.add(site)
+        for port in ports or {f.port}:
+            if not read(lambda c, port=port: c.port == port):  # type: ignore[misc]
+                return missing
+        return f"{missing} ({site_names(hidden)})" if hidden and new.programs else ""
+    for plugin_id, site, run in asked_again:
+        if plugin_id != f.via or run is None:
+            continue
+        # Where the check was sent, or on the redirect itself (``X-Powered-By``).
+        places = {(run.port, run.site), (f.port, site)}
+
+        def there(c: ComponentSeen, places: Collection[tuple[int | None, str]] = places) -> bool:
+            if c.plugin_id not in _BY_EVERY_NAME:
+                return not _places(c).isdisjoint(places)
+            by = {
+                (p.port, p.site)
+                for p in new.programs
+                if (p.host, p.port, p.product, p.version) == (c.host, c.port, c.product, c.version)
+            }
+            return not by.isdisjoint(places) if by else c.port in {port for port, _ in places}
+
+        if not read(there):
+            return f"{missing} as {run.site}" if run.site else missing
+    return ""
+
+
+def _still_shown(f: Finding, there: list[CheckRun], new: ScanSnapshot) -> str:
+    """Where a check that was sent on found what ``f`` says: it has moved, it is not gone."""
+
+    def what(g: Finding) -> tuple[str, str, str, str]:
+        # Of the paths only the first: "/" can lead to "/login" on the one site alone.
+        first = _REQUEST_PATH.search(g.evidence.request)
+        return g.host, g.plugin_id, g.title, first[1] if first else g.evidence.request
+
+    for g in new.findings if there else ():
+        if what(g) == what(f):
+            by_us = PRODUCT_CHECK in (g.plugin_id, g.via)
+            at = {(g.port, site) for site in _sites_seen(g, new)} if by_us else _places(g)
+            for run in there:
+                if (run.port, run.site) in at:
+                    return f"{run.site or run.host}:{run.port}"
+    return ""
+
+
+def _not_asked(site: str, f: Finding, new: ScanSnapshot) -> str:
+    asked = sorted({r.site for r in new.check_runs if (r.host, r.port) == (f.host, f.port)})
+    return f"{site}; checked: {', '.join(name or f.host for name in asked) or 'no name'}"
 
 
 def about_another_name(before: Finding, after: Finding) -> str:
@@ -937,13 +1198,16 @@ def _sites_asked(f: Finding, scan: ScanSnapshot) -> set[str]:
     return {"", *(name for one in names for name in one if resolved is None or name in resolved)}
 
 
-def _sites_seen(f: Finding, scan: ScanSnapshot, *, versioned: bool = False) -> set[str]:
+def _sites_seen(
+    f: Finding, scan: ScanSnapshot, port: int | None = None, versioned: bool = False
+) -> set[str]:
     """The sites where the scan saw the program that ``f`` is about, or about a part of, or
-    read its version. None for a scan from before schema 8, which did not keep them."""
+    read its version, on ``port`` (that of ``f`` by default). None for a scan from before
+    schema 8, which did not keep them."""
     return {
         p.site
         for p in scan.programs
-        if (p.host, p.proto, p.port) == (f.host, f.proto, f.port)
+        if (p.host, p.proto, p.port) == (f.host, f.proto, port or f.port)
         and p.program
         and (p.product == shown_by(f.component) != "" or f.title.startswith(f"{p.program} "))
         and (p.version or not versioned)
@@ -957,7 +1221,8 @@ def _version_read_again(f: Finding, old: ScanSnapshot, new: ScanSnapshot) -> boo
     return bool(before) and before <= _sites_seen(f, new, versioned=True)
 
 
-def _sites_text(sites: Collection[str]) -> str:
+def site_names(sites: Collection[str]) -> str:
+    """The names of a host that something was seen at, as text."""
     return ", ".join(site or "by address" for site in sorted(sites))
 
 
@@ -1066,7 +1331,7 @@ def _program_gone(
     f: Finding,
     old: ScanSnapshot,
     new: ScanSnapshot,
-    runs: dict[_RunKey, CheckRun],
+    runs: _Runs,
     not_retested: Callable[..., DiffEntry],
 ) -> DiffEntry:
     """Rule P: a weakness of a recognised web program at one or more names of a service."""
@@ -1075,7 +1340,7 @@ def _program_gone(
         place = (f.host, f.proto, f.port, site)
         return [p for p in snapshot.programs if (p.host, p.proto, p.port, p.site) == place]
 
-    looked = runs.get((f.host, f.proto, f.port, PRODUCT_CHECK))
+    looked = runs.get((f.host, f.proto, f.port, PRODUCT_CHECK, ""))
     reason = "check_ran"
     for site in f.sites:
         where = site or "by address"

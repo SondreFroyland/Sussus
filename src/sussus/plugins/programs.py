@@ -55,6 +55,8 @@ from sussus.plugins.api import (
     SiteSeen,
     Url,
     WebVisit,
+    excluded_gap,
+    path_refusal,
 )
 from sussus.plugins.context import check_path
 from sussus.plugins.yaml_plugin import safe_regex
@@ -550,8 +552,10 @@ async def _judge_one(
         if why:
             return said(Outcome.UNCLEAR, f"not asked: {why}")
         needs = view.needs or closed.needs
-        asked.add(needs)
         method, path = ("HEAD", needs[5:]) if needs.startswith("HEAD ") else ("GET", needs)
+        if site.name and path_refusal(ctx, _path(needs), site.name) == "excluded":
+            return said(Outcome.UNCLEAR, f"not asked: {excluded_gap([path])}")
+        asked.add(needs)
         try:
             site.answers[needs] = await visit.ask(
                 ctx, path, site.name, cast(Literal["GET", "HEAD"], method)

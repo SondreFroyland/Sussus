@@ -200,7 +200,8 @@ added first, and the weekly real-world check now looks for the next such move
   left out.
 
 **A scheduled scan** ([`scheduled-scans.md`](scheduled-scans.md)) uses the same rule for news: a known finding whose CVE
-enters KEV is told, a package that gets a second, exploited CVE is told, and what `watch` has told is not told again.
+enters KEV is told, a package that gets a second, exploited CVE is told, and what `watch` has told is not told again,
+except at a name of the host where it was not then.
 The schedule's own `min_severity` still holds for the rest. What a run holds back, because its login told less than an
 earlier one, is in no notice of the schedule until a login can judge it ([`scheduled-scans.md`](scheduled-scans.md),
 section 3). `watch` does not bring back a guess that a login had answered either. It does tell what follows from the

@@ -62,6 +62,7 @@ class FakeContext:
 
     def __init__(self, answer: HttpResponse, *, tls: bool = False, port: int = 80) -> None:
         self.answer = answer
+        self.site = ""
         self.asked: list[tuple[str, str, dict[str, str]]] = []
         self._service = Service(port=port, proto="tcp", state="open", name="http", tls=tls)
 

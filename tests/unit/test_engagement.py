@@ -504,3 +504,9 @@ def test_the_excluded_paths_of_a_service_follow_its_address_names_and_port() -> 
     assert web.excluded_at(known, 443) == ("/tls/",)
     assert web.excluded_at(known, 8080) == ()
     assert web.excluded_at({"192.0.2.5"}, 80) == ("/old/",)
+    # By name the application on 80 often answers on 443 as well, and the other way round.
+    everything = ("/old/", "/app/fragile/", "/tls/")
+    assert web.excluded_at(known, 80, "www.example.test") == everything
+    assert web.excluded_at(known, 443, "www.example.test") == everything
+    assert web.excluded_at(known, 8080, "www.example.test") == ()
+    assert web.excluded_at(known, 8080, "shop.example.test") == ("/app/fragile/", "/old/")

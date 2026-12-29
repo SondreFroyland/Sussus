@@ -24,7 +24,7 @@ from sussus.findings.priority import priority, sort_key
 from sussus.findings.verdict import StageGap
 from sussus.matching.windows_settings import TRANSLATIONS as SETTINGS_TEXTS
 from sussus.plugins.api import PluginMeta
-from sussus.report.diff import DiffResult, about_another_name
+from sussus.report.diff import DiffResult, about_another_name, sites_not_asked
 from sussus.report.since import SinceScan, since_scan
 from sussus.report.verdict import (
     HostVerdict,
@@ -151,6 +151,8 @@ class ReportData:
     # Set when the profile turned off or lowered the web testing the engagement asks
     # for: ``web_targets`` shows what was crawled, not what the engagement wanted.
     web_reduced: WebReduced | None = None
+    # (host, port, URL): sites that a port sends visitors to and the checks did not ask.
+    sites_not_asked: list[tuple[str, int, str]] = field(default_factory=list)
     # Every decision that held when the report was built, also on findings this
     # scan does not have (a baseline's closed or not re-tested ones), for ``diff``.
     triage: dict[str, TriageRecord] = field(default_factory=dict)
@@ -382,6 +384,7 @@ def _gather(
         stage_gaps=stages,
         ssh_not_run=_ssh_not_run(engagement, info, hosts),
         web_reduced=_web_reduced(engagement, info),
+        sites_not_asked=sites_not_asked(runs, store.programs(scan_id)),
         verdicts=verdicts,
         programs=[seen for seen in store.programs(scan_id) if seen.program],
         components=store.components(scan_id),

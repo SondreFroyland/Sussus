@@ -275,6 +275,7 @@ class FakeContext:
         self.service = service
         self.address = "10.20.0.5"
         self.hostname: str | None = None
+        self.site = ""
         self.hostnames: tuple[str, ...] = ()
         self._responses = responses
         self.requests: list[tuple[str, str]] = []

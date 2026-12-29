@@ -54,6 +54,9 @@ class Reference(_Model):
 type CheckStatus = Literal["ran", "no_result", "error", "not_run"]
 
 
+REST = "*"  # in ``CheckRun.moved_to``
+
+
 class CheckRun(_Model):
     """One check against one service, and whether it gave an answer.
 
@@ -67,6 +70,13 @@ class CheckRun(_Model):
     plugin_id: str
     status: CheckStatus
     detail: str = ""
+    # The name the service was asked by; empty: its address (``plugins/engine.py``).
+    site: str = ""
+    # Where answers sent the check instead, when the site itself is there: path asked for ->
+    # "https://www.example.org:443", with ``REST`` for every path not named. The run for that
+    # name and port, if there is one, tells what this one could not. ``status`` is this
+    # service's own answer, so it stands for the paths that were not sent on.
+    moved_to: dict[str, str] = Field(default_factory=dict)
 
 
 type Condition = Literal["", "platform", "edition"]
@@ -95,6 +105,9 @@ class ComponentSeen(_Model):
     label: str = ""  # the product for people, "" when the check gave none
     edition: str = ""  # its CPE sw_edition, when the check knew it
     seen_at: str = ""  # where the version stood
+    # The names by which the check saw it, as in ``Finding.sites``. Not kept for ``web-product``,
+    # which asks by every name itself: ``ProgramSeen`` has them.
+    sites: tuple[str, ...] = ()
 
 
 def finding_id(host: str, proto: str, port: int | None, plugin_id: str, discriminator: str) -> str:
@@ -160,8 +173,10 @@ class Finding(_Model):
     condition: Condition = ""
     # A program whose version nobody read: its vulnerabilities in CISA's KEV.
     exploited_versions: tuple[str, ...] = ()
-    # A weakness of a recognised web program only (``plugins/programs.py``): the names it was
-    # seen at, "" for the address. One port can show another program under each name.
+    # The names of the host by which the service showed this, "" among them when its address
+    # did too: one port can show another site under each name. Empty: at the address only, but
+    # a weakness of a recognised web program (``plugins/programs.py``) says "" then. Always
+    # empty for ``web-product`` and the matches of a version it read: ``ProgramSeen`` has them.
     sites: tuple[str, ...] = ()
     # Web findings only: the web target (origin and base path) and the page or
     # form the finding is about, query values masked. ``diff`` uses both.
@@ -172,6 +187,11 @@ class Finding(_Model):
     first_seen: AwareDatetime
     last_seen: AwareDatetime
 
+    @property
+    def shown_as(self) -> str:
+        """``sites`` for a report, with the address itself for ""; empty: at the address."""
+        return ", ".join(name or self.host for name in self.sites)
+
     @classmethod
     def new_id(
         cls, host: str, proto: str, port: int | None, plugin_id: str, discriminator: str = ""
@@ -180,7 +200,7 @@ class Finding(_Model):
 
     @property
     def only_at(self) -> str:
-        """ " (a.test)" after the address, for a program that is weak under a name only."""
+        """ " (a.test)" after the address, for what is there under a name only."""
         if not self.sites or "" in self.sites:
             return ""
         return f" ({', '.join(self.sites[:3])}{', ...' if len(self.sites) > 3 else ''})"

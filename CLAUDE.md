@@ -475,7 +475,7 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   (since 2026-12-07: only on PRs touching src/, lab/, tests/integration|fixtures, pyproject, uv.lock,
   or by hand; runner from the repo variable `LAB_RUNNER`, default ubuntu-latest; WSL runner guide
   `docs/self-hosted-runner.md`; runner `wsl-lab` set up 2026-12-07 on the owner's laptop, WSL Ubuntu 26.04 with
-  `docker.io` + `docker-compose-v2` + `docker-buildx`, `LAB_RUNNER=sussus-lab`; since 2026-12-26 `ci.yml`'s
+  `docker.io` + `docker-compose-v2` + `docker-buildx`, `LAB_RUNNER=sussus-lab`; second runner `wsl-desktop` with the same label since 2026-12-29 (the owner's desktop PC, in its own WSL distribution; lab green there at d950b16: 34 passed, 4 skipped, pytest 25 minutes); since 2026-12-26 `ci.yml`'s
   `quality` and `package` run on GitHub's runners unless `CI_RUNNER` names another; before, they followed `LAB_RUNNER` (Chromium's libraries installed once by hand; without them the browser tests hang until the job timeout; green there at a849b7a, PR #18); lab green there at 8820a38 (PR #14: 28 passed, 4 skipped, pytest 25 minutes,
   job 25, lab start-up 110 s; every SSH test S1-S4 included); the Actions
   quota ran out on 2026-12-07 at about 3000 minutes) with job `lab` (integration tests, timeout 90 minutes since 2026-12-09, before 60; 37 minutes
@@ -554,6 +554,9 @@ wsl -d Debian -e bash -lc 'export PATH="$HOME/.local/bin:$PATH" \
 - Docker 29 has no `.NetworkSettings.IPAddress`; use `{{range .NetworkSettings.Networks}}`.
 - WSL shuts the distro down when idle, which stops the lab containers. Start the lab and use
   it in the same `wsl` invocation, or run `docker compose up -d` again first.
+- WSL distributions share one network namespace. On the desktop PC Docker belongs to the runner's
+  distribution (`sussus-runner`), and Debian's no longer starts by itself: before a lab run by hand in
+  Debian, stop the runner's distribution (`docs/self-hosted-runner.md`, section 7).
 - Refused connections on Windows loopback take about 2 s; on Linux they are instant.
 - `.gitattributes` forces LF line endings.
 - Lab IPv6: most services have only a fixed IPv4 address; dynamic IPv6 comes from `fd00:28::1:0/112`.

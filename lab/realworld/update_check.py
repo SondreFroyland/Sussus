@@ -1,0 +1,83 @@
+"""Try the report's own command for a host's updates (docs/realworld-check.md).
+
+usage: update_check.py command REPORT.json
+       update_check.py after REPORT.json APT_LIST
+
+``command`` prints the command that the report gives the host, as a reader finds it: the list of
+actions and the host's package summary must say the same.
+
+``after`` reads the report of the scan after the command and a restart, and ``apt list
+--upgradable`` from then. Exit 1 when the restart is still asked for, or when a package finding is
+left that apt can still update: then the command did not do what the report says it does. A
+finding that apt has nothing for is the advisory data's, and is only printed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+from compare import all_updates
+
+from sussus.matching.distro import finding_package
+
+
+def command(report: dict[str, Any]) -> str:
+    (host,) = report["ssh_hosts"]
+    groups = [
+        group
+        for action in report["action_list"]["actions"]
+        if action["key"] == "packages"
+        for group in action["groups"]
+    ]
+    said = {str(group["command"]) for group in groups}
+    said.add(str(host["package_summary"]["command"]))
+    (one,) = said  # else the report gives two commands for one host
+    return one
+
+
+def left(report: dict[str, Any], listing: str) -> list[str]:
+    """What the command and the restart should have taken care of, and did not."""
+    if not listing.startswith("Listing"):
+        return ["apt did not answer: its list has no first line"]
+    (host,) = report["ssh_hosts"]
+    if host.get("status") != "ok" or not host.get("inventory_complete"):
+        return ["the scan after the restart did not read the packages"]
+    offered = all_updates("apt", listing)
+    names = set(offered)
+    for name, _version, _arch, source, _source_version in host.get("packages") or []:
+        if name in offered:
+            names.add(source or name)
+    problems = []
+    for finding in report.get("findings") or []:
+        if finding["plugin_id"] == "kernel-reboot-pending":
+            problems.append(finding["title"])
+        elif finding["plugin_id"] == "ssh-package-update":
+            if finding_package(finding["title"]) in names:
+                problems.append(f"apt still offers it: {finding['title']}")
+            else:
+                print(f"apt has nothing for it: {finding['title']}")  # noqa: T201
+    return problems
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("mode", choices=("command", "after"))
+    parser.add_argument("report", type=Path)
+    parser.add_argument("apt_list", type=Path, nargs="?")
+    args = parser.parse_args()
+    report = json.loads(args.report.read_text(encoding="utf-8"))
+    if args.mode == "command":
+        print(command(report))  # noqa: T201
+        return 0
+    problems = left(report, args.apt_list.read_text(encoding="utf-8"))
+    for problem in problems:
+        print(problem, file=sys.stderr)  # noqa: T201
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

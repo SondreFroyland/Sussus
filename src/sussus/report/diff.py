@@ -2147,9 +2147,13 @@ def _installed_gone(
 
     before = old.ssh_hosts.get(f.host) or {}
     unsure, now = _program_unsure(f, record, before)
-    if now.here and f.plugin_id != PROGRAM_EOL_PLUGIN_ID and any(
-        g.component == f.component and g.plugin_id in _FLAWS_OF_PROGRAMS
-        for g in new.found_on(f.host)
+    if (
+        now.here
+        and f.plugin_id != PROGRAM_EOL_PLUGIN_ID
+        and any(
+            g.component == f.component and g.plugin_id in _FLAWS_OF_PROGRAMS
+            for g in new.found_on(f.host)
+        )
     ):
         return closed("replaced")
     if unsure:

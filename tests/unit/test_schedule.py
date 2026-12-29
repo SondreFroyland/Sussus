@@ -34,7 +34,6 @@ from sussus.service import schedule as schedule_service
 from sussus.service.scan import (
     NOT_COMPARED,
     FindingsResult,
-    outdated_text,
     ssh_confirmation_lines,
     ssh_plan,
 )
@@ -50,6 +49,7 @@ from sussus.service.schedule import (
 )
 from sussus.store.db import EngagementStore, ScanRecord
 from sussus.vulndb.db import VulnDb
+from sussus.vulndb.sync import outdated_text
 from tests.helpers import LOOPBACK_LIMITS, SERVER_POLL_S, engagement_dict
 
 ENGAGEMENT_ID = "LAB-2026-001"

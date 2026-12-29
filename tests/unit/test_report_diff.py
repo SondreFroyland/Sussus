@@ -2568,7 +2568,8 @@ POSTGRESQL = "postgresql:postgresql"
 def compared(
     code: str | None = "one", *outdated: str, nvd: str = "2026-11-30", **synced: str
 ) -> dict[str, Any]:
-    """``scan_info`` of a scan that was matched by ``code``, with sources synced on these days."""
+    """``scan_info`` of a scan that was matched by ``code``, with sources synced on these days.
+    ``outdated``: those that an older Sussus had read. No ``code``: it made the scan too."""
     states = [
         {"source": source, "last_success": f"{at}T06:00:00+00:00", "records": 1}
         for source, at in ({"nvd": nvd, "cvelist": "2026-11-30", "eol": nvd} | synced).items()
@@ -2576,8 +2577,10 @@ def compared(
     ]
     info = {"checks_enabled": True, "ports": "1-65535", "vulndb": states}
     info |= {"component_sources": {s["source"]: s["last_success"] for s in states}}
-    info |= {"matched_at": "2026-12-01T10:05:00+00:00", "vulndb_outdated": [*outdated]}
-    return info if code is None else info | {"matching": code}
+    if code is None:
+        return info
+    readers = {s: "" if s in outdated else "1" for s in ("nvd", "cvelist")}
+    return info | {"matching": code, "vulndb_outdated": [*outdated], "vulndb_readers": readers}
 
 
 def postgresql(version: str, *more: str) -> Host:
@@ -2591,11 +2594,11 @@ def of_version(
     port: int = 5432,
     via: str = "",
     sites: tuple[str, ...] = (),
-    published: str = "2024-11-14",
+    changed: str = "2024-11-14",
 ) -> Finding:
     """CVE-2024-10979 in PostgreSQL 14.10, which its own record marks as ``rpm``."""
     matched = Matched(name="PostgreSQL", version=version)
-    more = {"matched": matched, "published": published, "sites": sites}
+    more = {"matched": matched, "changed": changed, "sites": sites}
     f = finding(MATCH_PLUGIN_ID, port=port, via=via, component=product)
     return f.model_copy(update=more)
 
@@ -2605,6 +2608,7 @@ def of_version(
     [
         (compared("one"), compared("two"), "compared_anew"),
         (compared(None), compared("two"), "compared_anew"),  # from before it was kept
+        (compared(None), compared(None), "compared_anew"),  # both are
         (compared("one"), compared("one"), "data_changed"),
         # The same Sussus: "sussus db sync" read the sources again in between.
         (compared("one", "nvd", "cvelist"), compared("one"), "compared_anew"),
@@ -2661,6 +2665,8 @@ def test_an_edition_that_was_read_later_is_another_answer() -> None:
 
 
 NEW_WAY = compared("two")
+NEWER = compared("two", nvd="2026-12-05")
+HALF_READ = compared("two", "cvelist", nvd="2026-12-05", cvelist="2026-12-05")
 
 
 @pytest.mark.parametrize(
@@ -2673,18 +2679,31 @@ NEW_WAY = compared("two")
         # The host has changed, or the older scan did not read the version.
         (of_version("14.10"), compared("one"), "14.9", NEW_WAY, False),
         (of_version("14.10"), compared("one"), "*", NEW_WAY, False),
-        # Published on the day of the older scan's data, or on none that is known.
-        (of_version("14.10", published="2026-11-30"), compared("one"), "14.10", NEW_WAY, False),
-        (of_version("14.10", published="2026-11-29"), compared("one"), "14.10", NEW_WAY, True),
-        (of_version("14.10", published=""), compared("one"), "14.10", NEW_WAY, False),
-        # The older scan's data was from before the CVE, though the scan was not.
+        # Changed the day before the older scan's data, which can lack it, or on none known.
+        (of_version("14.10", changed="2026-11-29"), compared("one"), "14.10", NEWER, False),
+        (of_version("14.10", changed="2026-11-28"), compared("one"), "14.10", NEWER, True),
+        (of_version("14.10", changed=""), compared("one"), "14.10", NEWER, False),
+        # The same data in both, as after an update of Sussus alone.
+        (of_version("14.10", changed="2026-11-30"), compared("one"), "14.10", NEW_WAY, True),
+        # The older scan's data was from before the change, though the scan was not.
         (
-            of_version("14.10", published="2026-11-20"),
+            of_version("14.10", changed="2026-11-20"),
             compared("one", nvd="2026-11-10"),
             "14.10",
             NEW_WAY,
             False,
         ),
+        # A source that was synced once, long before, and not since, has changed nothing.
+        (
+            of_version("14.10", changed="2026-11-20"),
+            compared("one", osv="2026-10-01"),
+            "14.10",
+            compared("two", nvd="2026-12-05", osv="2026-10-01"),
+            True,
+        ),
+        # The CVE List was synced, and has not been read again: when it changed is not known.
+        (of_version("14.10"), compared("one"), "14.10", HALF_READ, False),
+        (of_version("14.10"), compared("one", cvelist="2026-12-05"), "14.10", HALF_READ, True),
         # Its database lacked a source, or there was none.
         (of_version("14.10"), compared("one", cvelist=""), "14.10", NEW_WAY, False),
         (of_version("14.10"), compared("one") | {"vulndb": None}, "14.10", NEW_WAY, False),
@@ -2708,6 +2727,103 @@ def test_a_new_match_on_the_same_version(
     assert (entry.change, entry.reason) == (Change.NEW, "compared_anew" if anew else "")
     elsewhere = dataclasses.replace(old, hosts=[host(22)])  # the port is new
     assert only(diff_scans(elsewhere, new).entries).reason == ""
+
+
+def test_an_upgrade_of_another_product_on_the_port_does_not_make_old_flaws_news() -> None:
+    """Nmap named two products there. The one the finding is about is as it was."""
+    php = "cpe:2.3:a:php:php:{}:*:*:*:*:*:*:*"
+
+    def on(name: str, version: str, found: tuple[Finding, ...]) -> ScanSnapshot:
+        (service,) = postgresql("14.10").services
+        both = service.model_copy(update={"cpe23": (*service.cpe23, php.format(version))})
+        return snapshot(name, findings=[*found], hosts=[host(both)], info=compared(name))
+
+    entry = only(diff_scans(on("old", "8.1", ()), on("new", "8.2", (of_version("14.10"),))).entries)
+    assert (entry.change, entry.reason) == (Change.NEW, "compared_anew")
+
+
+BUILD = "11.6.1+security-01"
+
+
+@pytest.mark.parametrize(
+    ("was", "now", "code", "reasons"),
+    [
+        # The Sussus of 2026-12-29 reads the build, the one before did not.
+        ("11.6.1", BUILD, None, ("compared_anew", "compared_anew")),
+        ("11.6.1", "11.6.2+security-01", None, ("check_ran", "")),
+        # Both do: the host has got the build with the fixes.
+        ("11.6.1", BUILD, "one", ("check_ran", "")),
+        ("11.6.1", BUILD, "two", ("check_ran", "")),
+    ],
+)
+def test_a_security_build_that_was_not_read_before(
+    was: str, now: str, code: str | None, reasons: tuple[str, str]
+) -> None:
+    check, grafana = "web-product", "grafana:grafana"
+    runs = [run(MATCH_PLUGIN_ID, port=3000), run(check, port=3000)]
+
+    def page(name: str, version: str, found: Finding) -> ScanSnapshot:
+        info = compared(code if name == "old" else "two")
+        scan = snapshot(name, findings=[found], hosts=[host(3000)], runs=runs, info=info)
+        return dataclasses.replace(scan, components=[component(grafana, version, 3000, check)])
+
+    gone_one = of_version(was, grafana, 3000, check).model_copy(update={"id": "gone"})
+    old, new = page("old", was, gone_one), page("new", now, of_version(now, grafana, 3000, check))
+    said = {e.change: e.reason for e in diff_scans(old, new).entries}
+    assert (said[Change.CLOSED], said[Change.NEW]) == reasons
+
+
+@pytest.mark.parametrize(
+    ("then", "reason"),
+    [
+        ({"component_matching": "one"}, "compared_anew"),
+        ({"component_matching": ""}, "compared_anew"),  # its first part did not keep it
+        ({"component_readers": {"nvd": "", "cvelist": ""}}, "compared_anew"),
+        ({"component_matching": "two", "component_readers": {"nvd": "1", "cvelist": "1"}}, ""),
+    ],
+)
+def test_a_check_compared_its_component_in_the_way_of_then(
+    then: dict[str, Any], reason: str
+) -> None:
+    """A newer Sussus resumed the older scan, or a sync read the sources again before it ended:
+    its services were compared as in the newer scan, what its checks read was not."""
+    check, jquery = "web-js-libraries", "npm:jquery"
+    part = component(jquery, "3.4.1", 80, check)
+    for f in (of_version("3.4.1", jquery, 80, check), of_version("14.10")):
+        both = [host(Service(port=80, name="http"), *postgresql("14.10").services)]
+        old = snapshot("old", hosts=both, info=compared("two") | then)
+        new = snapshot("new", findings=[f], hosts=both, info=compared("two"))
+        before, after = (dataclasses.replace(scan, components=[part]) for scan in (old, new))
+        said = only(diff_scans(before, after).entries).reason
+        assert said == (reason if f.via else ""), f.component
+
+
+def test_a_component_that_was_compared_before_the_sources_were_read_again() -> None:
+    """The newer scan's checks ran first: the data of then did not say when it changed."""
+    check, jquery = "web-js-libraries", "npm:jquery"
+    f, part = of_version("3.4.1", jquery, 80, check), component(jquery, "3.4.1", 80, check)
+    old = snapshot("old", hosts=[host(80)], info=compared("one"))
+    late = NEWER | {"component_readers": {"nvd": "", "cvelist": ""}}
+    for info, reason in ((NEWER, "compared_anew"), (late, "")):
+        new = snapshot("new", findings=[f], hosts=[host(80)], info=info)
+        before, after = (dataclasses.replace(scan, components=[part]) for scan in (old, new))
+        assert only(diff_scans(before, after).entries).reason == reason
+
+
+@pytest.mark.parametrize(
+    ("ended", "reason"), [("2026-11-30T06:00:00+00:00", "compared_anew"), ("2026-12-02", "")]
+)
+def test_a_sync_that_ended_while_the_checks_ran_brought_new_data(ended: str, reason: str) -> None:
+    check, jquery = "web-js-libraries", "npm:jquery"
+    f = of_version("3.4.1", jquery, 80, check, changed="2026-12-01")
+    part = component(jquery, "3.4.1", 80, check)
+    old = snapshot("old", hosts=[host(80)], info=compared("one"))
+    info = compared("two")
+    for state in info["vulndb"]:
+        state["last_success"] = ended if state["source"] == "nvd" else state["last_success"]
+    new = snapshot("new", findings=[f], hosts=[host(80)], info=info)
+    before, after = (dataclasses.replace(scan, components=[part]) for scan in (old, new))
+    assert only(diff_scans(before, after).entries).reason == reason
 
 
 def test_a_second_version_on_the_port_is_news() -> None:

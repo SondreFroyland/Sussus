@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from typing import Any, Literal
 
@@ -17,6 +17,7 @@ from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV_PLUGIN_ID
 from sussus.matching.windows_missing import DOTNET_PLUGIN_ID, UPDATE_PLUGIN_ID
 from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
 from sussus.report.i18n import format_date, t
+from sussus.vulndb.sync import outdated_text
 from sussus.watch.compare import Comparison, Found, Told
 from sussus.watch.steps import END_OF_LIFE, Doubt, Step
 
@@ -66,8 +67,7 @@ class Line:
 
     @property
     def reads_more(self) -> bool:
-        fresh = [one for one in self.told if one.new]
-        return all(one.reads_more for one in fresh or self.told)
+        return all(one.reads_more for one in self.told)
 
     @property
     def urgent(self) -> bool:
@@ -88,9 +88,14 @@ class Line:
 
 
 def lines(found: Iterable[Found]) -> list[Line]:
+    """What Sussus reads more than before has a line of its own: behind years of old
+    vulnerabilities nobody would see the one from today."""
     groups: dict[tuple[object, ...], list[Found]] = {}
     for one in found:
-        groups.setdefault(_group(one.finding), []).append(one)
+        for more in (False, True):
+            if some := tuple(t for t in one.told if t.reads_more is more):
+                part = replace(one, told=some)
+                groups.setdefault((*_group(one.finding), more), []).append(part)
     out = []
     for group in groups.values():
         by_cve: dict[str, Told] = {}
@@ -304,6 +309,8 @@ def summary(comparison: Comparison) -> str:
         parts.append(told)
     if c.stale:
         parts.append(f"old data from {len(c.stale)} source(s)")
+    if c.outdated:
+        parts.append(f"{len(c.outdated)} source(s) to be read again: sussus db sync")
     if c.unwritten:
         parts.append("the notice could not be written")
     return f"{sanitize_text(c.engagement_id, 64)}: {'; '.join(parts)}. See: sussus notices"
@@ -321,6 +328,8 @@ def render(comparison: Comparison, *, everything: bool = False) -> str:
     out = [f"{sanitize_text(c.engagement_id, 64)}  data synced {synced or 'never'} UTC  {scans}"]
     if c.stale:
         out.append(f"OLD DATA: {', '.join(c.stale)}. Nothing new is then not known: sussus db sync")
+    if c.outdated:
+        out.append(f"TO BE READ AGAIN: {outdated_text(c.outdated)}.")
     all_lines = lines(c.found)
     ordinary = [line for line in all_lines if not line.reads_more]
     shown = [line for line in ordinary if everything or line.step > Step.LISTED]
@@ -337,7 +346,7 @@ def render(comparison: Comparison, *, everything: bool = False) -> str:
         out.append("Nothing new since the scans.")
     more = [line for line in all_lines if line.reads_more]
     if more:
-        out += ["", "Sussus reads more than before (the program is newer, not the data):"]
+        out += ["", "Sussus reads more than before (the program is newer, not the flaws):"]
         for line in more if everything else [one for one in more if one.step > Step.LISTED]:
             out += _line_text(line, c.at, everything)
         if not everything and (rest := sum(one.step is Step.LISTED for one in more)):
@@ -415,7 +424,7 @@ def table(found: Iterable[Found], lang: Lang) -> list[dict[str, Any]]:
         if len(line.told) > _NAMED:
             what.append(t(lang, "since_more", n=len(line.told) - _NAMED))
         notes = [t(lang, f"doubt_{doubt.value}") for doubt in line.doubts]
-        if all(one.reads_more for one in line.told):
+        if line.reads_more:
             notes.append(t(lang, "since_reads_more"))
         rows.append(
             {
@@ -465,6 +474,7 @@ def to_dict(comparison: Comparison) -> dict[str, Any]:
         "at": c.at.isoformat(),
         "sources": c.sources,
         "stale": c.stale,
+        "outdated": c.outdated,
         "never_synced": c.never_synced,
         "scans": {key: start.isoformat() for key, (start, _) in c.scans.items()},
         "hosts": c.hosts,

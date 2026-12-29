@@ -179,7 +179,8 @@ def _compare(
     *,
     old_data: bool = False,
 ) -> Comparison:
-    """``old_data``: new data is about to be fetched, so nothing is said about its age."""
+    """``old_data``: new data is about to be fetched, so nothing is said about its age, nor
+    that a source must be read again."""
     path = notices.notices_path(store_path.parent.parent, engagement_id)
     with VulnDb(vulndb_path, read_only=True) as db:
         while True:
@@ -191,7 +192,7 @@ def _compare(
                 before = {} if last is None else last[1]
                 told_stale = before.get("stale") or []
                 if old_data:
-                    result.stale = []
+                    result.stale, result.outdated = [], []
                 item = _notice(result, before, now, engagement_id)
                 try:
                     # Before the comparison is marked as told: if the run is killed between

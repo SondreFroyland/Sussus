@@ -55,7 +55,6 @@ from sussus.service.scan import (
     confirm,
     finalize_findings,
     open_scan,
-    outdated_text,
     plan_scan,
     ssh_confirmation_lines,
     ssh_credential_names,
@@ -68,7 +67,7 @@ from sussus.ssh.inventory import LOGGED_IN, SshGap
 from sussus.ssh.windows import NEEDED
 from sussus.store.db import EngagementStore
 from sussus.vulndb.db import VulnDb
-from sussus.vulndb.sync import stale_sources
+from sussus.vulndb.sync import outdated_text, stale_sources
 from sussus.watch.compare import decided_by, told_before, told_by
 from sussus.watch.steps import Step, thing
 

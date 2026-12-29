@@ -193,8 +193,9 @@ V. Rule 6 closes a match on a version (``cve-version-match``), but the version i
    was read there again: ``Finding.matched``, or for an older finding every version of the
    product. The host is as it was, so this is no fix. Closed [``compared_anew``] when the two
    scans were not compared in the same way: Sussus itself (``scan_info["matching"]``), or how
-   the sources had been read (``vulndb_outdated``), is another, or the older scan kept
-   neither. Else closed [``data_changed``]: only the data can have changed.
+   the sources had been read (``vulndb_readers``), is another, or the older scan kept
+   neither. (For what a check read: ``component_matching`` and ``component_readers``.)
+   Else closed [``data_changed``]: only the data can have changed.
 7. Otherwise -> not re-tested [``check_not_run``]; ``detail`` carries the
    newer check run's status and detail when there is one (for example
    ``not_run: needs Nmap``).
@@ -320,11 +321,12 @@ new and the older one is not re-tested [``name_not_checked``]. A new certificate
 has its name as detail.
 
 A match on a version that only the newer scan has is still new, but with the reason
-[``compared_anew``], when nothing on the host explains it: the older scan read every version
-of the product that the newer one read there, the two were not compared in the same way
-(rule V), and the older scan's database could have known the CVE: it had every CVE source
-that the newer one had, each synced after the day the CVE was published
-(``Finding.published``). A CVE from that day or later is news like any other.
+[``compared_anew``], when neither the host nor the data explains it: the older scan read every
+version of the product that the newer one read there, the two were not compared in the same way
+(rule V), the older scan's database had every CVE source that the newer one had, and none of
+those that were synced since has changed what it says of the CVE since then
+(``Finding.changed``, with a day between: ``unchanged_since``). The day the CVE was published
+says too little: NVD can name the product weeks later, and that is news like any other.
 """
 
 from __future__ import annotations
@@ -332,7 +334,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from enum import StrEnum
 from functools import lru_cache
 from typing import Any
@@ -747,12 +749,35 @@ def _returned(f: Finding, old: ScanSnapshot, new: ScanSnapshot) -> str:
     return "answered_before" if answered else ""
 
 
-def _another_way(old: ScanSnapshot, new: ScanSnapshot) -> bool:
-    """Whether the two scans' versions were compared in different ways, or may have been."""
-    before, now = (
-        (scan.info.get("matching"), scan.info.get("vulndb_outdated") or []) for scan in (old, new)
-    )
-    return before[0] is None or before != now
+def _another_way(f: Finding, old: ScanSnapshot, new: ScanSnapshot) -> bool:
+    """Whether the two scans compared the version ``f`` rests on in different ways, or may
+    have."""
+    before, now = _way(old.info, f), _way(new.info, f)
+    return not before[0] or before != now
+
+
+def _way(info: dict[str, Any], f: Finding) -> tuple[str, dict[str, str]]:
+    """Which Sussus compared the version ``f`` rests on ("" when the scan did not keep it),
+    and by which reader each source had been read. A check's component is compared while the
+    checks run: an update or a sync can come before the scan ends."""
+    code, readers = info.get("matching"), info.get("vulndb_readers")
+    if f.via and not f.via.startswith("ssh:"):
+        code = info.get("component_matching", code)
+        readers = info.get("component_readers", readers)
+    return str(code or ""), dict(readers or {})
+
+
+def unchanged_since(changed: str, synced: Iterable[str]) -> bool:
+    """Whether data from these syncs had a record as it is now, which a source last changed on
+    the day ``changed``. A day between, because what a source gives is some hours old: NVD
+    makes its feeds every two hours, and after midnight the CVE List gives the day before."""
+    days = [str(at)[:10] for at in synced]
+    if not days:
+        return True
+    try:
+        return date.fromisoformat(changed) < date.fromisoformat(min(days)) - timedelta(days=1)
+    except ValueError:
+        return False
 
 
 def _versions_read(f: Finding, scan: ScanSnapshot) -> dict[tuple[str, ...], str]:
@@ -773,24 +798,52 @@ def _versions_read(f: Finding, scan: ScanSnapshot) -> dict[tuple[str, ...], str]
     }
 
 
+_SECURITY_BUILD = re.compile(r"\+security-[0-9]+")
+
+
+def _versions_as(old: ScanSnapshot, f: Finding, new: ScanSnapshot) -> dict[tuple[str, ...], str]:
+    """What ``new`` read of the product, as the Sussus that made ``old`` would have read it.
+    Until 2026-12-29, when it did not keep ``vulndb_readers``, that read Grafana's
+    "11.6.1+security-01" as "11.6.1"."""
+    versions = _versions_read(f, new)
+    if "vulndb_readers" in old.info:
+        return versions
+    return {
+        tuple(_SECURITY_BUILD.sub("", part) for part in what): _SECURITY_BUILD.sub("", version)
+        for what, version in versions.items()
+    }
+
+
 def _same_version(f: Finding, old: ScanSnapshot, new: ScanSnapshot) -> bool:
     """Whether ``new``, which lacks ``f``, read the version again that ``f`` rests on. With two
     versions of a product on a port (two sites, two copies of a library) that is the one the
     finding names: the other can be gone, and says nothing of this one."""
     before = _versions_read(f, old)
     named = {what for what, v in before.items() if f.matched is not None and v == f.matched.version}
-    return bool(before) and (named or before.keys()) <= _versions_read(f, new).keys()
+    return bool(before) and (named or before.keys()) <= _versions_as(old, f, new).keys()
 
 
 def compared_anew(f: Finding, old: ScanSnapshot, new: ScanSnapshot) -> bool:
     """Whether ``f`` of ``new``, which ``old`` lacks, is a match on a version that ``old`` read
     too, and is there because Sussus now compares in another way."""
-    if f.plugin_id != MATCH_PLUGIN_ID or not f.published or not _another_way(old, new):
+    if f.plugin_id != MATCH_PLUGIN_ID or not _another_way(f, old, new):
         return False
     has, had = _synced(new.info, f), _synced(old.info, f)
     if not has or not had or not CVE_SOURCES & has.keys() <= had.keys():
         return False
-    now, before = _versions_read(f, new), _versions_read(f, old)
+    # A sync that ended while the checks ran is only in the state at the end.
+    ended = _synced(new.info) or {}
+    moved = {
+        s: had[s] for s in CVE_SOURCES & has.keys() if not had[s] == has[s] == ended.get(s, has[s])
+    }
+    read, at_end = _way(new.info, f)[1], new.info.get("vulndb_readers") or {}
+    unread = {
+        *(new.info.get("vulndb_outdated") or ()),
+        *(s for s in read if read[s] != at_end.get(s)),
+    }
+    if not moved.keys().isdisjoint(unread):
+        return False  # one that had not said yet when it changed the record
+    now, before = _versions_as(old, f, new), _versions_read(f, old)
     if not now or not now.keys() <= before.keys():
         return False
     if f.via:
@@ -804,8 +857,7 @@ def compared_anew(f: Finding, old: ScanSnapshot, new: ScanSnapshot) -> bool:
         }
         if new_names(f, (f.model_copy(update={"sites": tuple(shown)}),), old, new):
             return False
-    compared = str(old.info.get("matched_at") or old.scan.started_at)
-    return f.published < min(compared, *(had[s] for s in CVE_SOURCES & had.keys()))[:10]
+    return unchanged_since(f.changed, moved.values())
 
 
 def same_weakness(f: Finding, g: Finding) -> bool:
@@ -1002,7 +1054,7 @@ def _gone(
         if (less := _less_of_the_version(f, _service(old.hosts, f), service)) is not None:
             return not_retested("check_not_run", less)
     if f.plugin_id == MATCH_PLUGIN_ID and _same_version(f, old, new):
-        reason = "compared_anew" if _another_way(old, new) else "data_changed"
+        reason = "compared_anew" if _another_way(f, old, new) else "data_changed"
         return DiffEntry(Change.CLOSED, f, reason=reason)
     return DiffEntry(Change.CLOSED, f, reason="check_ran")
 
@@ -1309,10 +1361,11 @@ def site_names(sites: Collection[str]) -> str:
     return ", ".join(site or "by address" for site in sorted(sites))
 
 
-def _synced(info: dict[str, Any], f: Finding) -> dict[str, str] | None:
+def _synced(info: dict[str, Any], f: Finding | None = None) -> dict[str, str] | None:
     """The database sources ``f`` was looked up in, and when each was synced; None when the
-    scan did not record them. A check's component is looked up while the checks run."""
-    if f.via and not f.via.startswith("ssh:"):
+    scan did not record them. A check's component is looked up while the checks run. Without
+    ``f``: as they were at the scan's end."""
+    if f is not None and f.via and not f.via.startswith("ssh:"):
         during = info.get("component_sources")
         if isinstance(during, dict):
             return {str(source): str(at) for source, at in during.items() if at}

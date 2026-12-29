@@ -331,6 +331,11 @@ class Judge:
         record = self._db.cve(cve)
         return _day(record.published) if record is not None else None
 
+    def changed(self, cve: str) -> str:
+        """The day a source last changed what it says of the CVE, "" when none says."""
+        record = self._db.cve(cve)
+        return record.modified[:10] if record is not None else ""
+
     def came_after(self, cve: str, read: date, month: str, had: str, monthly: bool = False) -> bool:
         """Whether Microsoft's update against a flaw came out on the day a Windows host was
         read, or later. ``month``: the one that update belongs to. ``had``: the month of the

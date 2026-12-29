@@ -83,7 +83,6 @@ from sussus.service.scan import (
     dry_run_record,
     finalize_findings,
     load_checks,
-    outdated_text,
     plan_scan,
     ssh_confirmation_lines,
     ssh_credential_names,
@@ -112,7 +111,14 @@ from sussus.store.db import EngagementStore, TriageRecord, TriageState, VerdictR
 from sussus.ui.app import UiApp, UiConfig
 from sussus.ui.security import Gate
 from sussus.vulndb.db import VulnDb
-from sussus.vulndb.sync import SOURCE_ORDER, SyncFailure, default_sources, run_sync, stale_sources
+from sussus.vulndb.sync import (
+    SOURCE_ORDER,
+    SyncFailure,
+    default_sources,
+    outdated_text,
+    run_sync,
+    stale_sources,
+)
 from sussus.watch import text as watch_text
 from sussus.web.session import SessionCookie, SessionFileError, read_session_file
 from sussus.web.urls import AUDITED_SKIPS

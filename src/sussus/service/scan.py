@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
-from collections.abc import Callable, Collection
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -1135,21 +1135,34 @@ class ScanSession:
 
         That happens during the scan, not at its end as for ``vulndb``: an interrupted
         scan may have checked hosts before there was a database. On a resume the oldest
-        state of each source stands, and a source one part lacked is left out.
+        state of each source stands, and a source one part lacked is left out. So does the
+        way each was read, because a sync can end while the checks run, and the Sussus that
+        compared, because a newer one can resume the scan.
         """
         now: dict[str, str] = {}
+        readers: dict[str, str] = {}
+        code = fingerprint()
         if vulndb_path.is_file():
             try:
                 with VulnDb(vulndb_path, read_only=True) as db:
                     now = {s.source: s.last_success for s in db.all_sync_states()}
+                    readers = db.readers()
             except (sqlite3.Error, OSError, ValueError):
                 now = {}  # unreadable: the scan says so when it matches versions
         if self.request.resume is not None:
-            before = self._store.scan_info(self.scan_id).get("component_sources")
+            info = self._store.scan_info(self.scan_id)
+            before = info.get("component_sources")
             if not isinstance(before, dict):
                 return  # the first part ran before this was recorded
             now = {s: min(at, before[s]) for s, at in now.items() if s in before}
-        self._store.update_scan_info(self.scan_id, component_sources=now)
+            readers |= info.get("component_readers") or {}
+            code = info.get("component_matching") or ""
+        self._store.update_scan_info(
+            self.scan_id,
+            component_sources=now,
+            component_readers=readers,
+            component_matching=code,
+        )
 
 
 # -- after the scan: version matching (local database only) ------------------------
@@ -1162,16 +1175,6 @@ class FindingsResult:
     outdated: list[str] = field(default_factory=list)  # sources read by an older Sussus
     vulndb_missing: bool = False
     error: str | None = None
-
-
-def outdated_text(sources: Collection[str]) -> str:
-    """What it means for a scan that ``sources`` were read by an older version of Sussus."""
-    was, them = ("was", "it") if len(sources) == 1 else ("were", "them")
-    return (
-        f"{' and '.join(sources)} {was} read by an older version of Sussus. Run: sussus db sync "
-        f"(it reads {them} again in full, once). Until then servers such as PostgreSQL, MySQL and "
-        "nginx are compared as before, with known flaws missing and some false ones"
-    )
 
 
 def _match_versions(
@@ -1190,7 +1193,7 @@ def _match_versions(
         with VulnDb(vulndb_path, read_only=True) as db:
             result.stale = stale_sources(db, now)
             result.outdated = list(db.outdated_sources())
-            states = db.all_sync_states()
+            states, readers = db.all_sync_states(), db.readers()
             components = store.components(scan_id)
             # A resumed scan is matched again, perhaps against newer data, or older.
             info = store.scan_info(scan_id)
@@ -1253,6 +1256,7 @@ def _match_versions(
                 ],
                 vulndb_stale=result.stale,
                 vulndb_outdated=result.outdated,
+                vulndb_readers=readers,
                 matching=fingerprint(),
                 matched_at=now.isoformat(),
             )
@@ -1262,6 +1266,7 @@ def _match_versions(
             vulndb=None,
             vulndb_stale=[],
             vulndb_outdated=[],
+            vulndb_readers={},
             matched_at=now.isoformat(),
         )
         result.vulndb_missing = True

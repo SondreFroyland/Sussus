@@ -20,7 +20,7 @@ from sussus.findings.models import ComponentSeen
 from sussus.net.sync_client import SyncClient
 from sussus.service.watch import watch_folder
 from sussus.store.db import EngagementStore
-from sussus.vulndb.db import VulnDb
+from sussus.vulndb.db import READERS, VulnDb
 from sussus.vulndb.models import KevEntry, Metric
 from sussus.vulndb.source import SyncResult
 from sussus.vulndb.sync import SOURCE_ORDER
@@ -66,7 +66,7 @@ def prepared(tmp_path: Path, basis: str = "own_system", ended: bool = False) -> 
         metric = Metric("nvd", "3.1", V31, 9.8)
         add(db, "CVE-2026-1001", nvd("grafana", "grafana", end_excl="9.5.4"), metrics=(metric,))
         with db.transaction():
-            db.set_sync_state("nvd", cursor={}, records=1)
+            db.set_sync_state("nvd", cursor={"reader": READERS["nvd"]}, records=1)
     data_dir = str(tmp_path / "engagements")
     return ["watch", str(file), "--db", str(tmp_path / "v.sqlite"), "--data-dir", data_dir]
 
@@ -144,7 +144,7 @@ class Feed:
         with db.transaction():
             if self.name == "kev":
                 db.replace_kev([KevEntry(cve, "2026-12-01")])
-            db.set_sync_state(self.name, cursor={}, records=1)
+            db.set_sync_state(self.name, cursor={"reader": READERS.get(self.name, "")}, records=1)
         return SyncResult(self.name, True, 1, "")
 
 
@@ -287,6 +287,20 @@ def test_old_data_is_said_once_although_sussus_changed(
     list(watch_folder(data_dir, db, now + timedelta(days=9, minutes=1)))
     (path,) = data_dir.glob("*/notices.jsonl")
     assert path.read_text("utf-8").count("old data from nvd") == 1
+
+
+def test_before_a_sync_nobody_is_told_to_sync(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    command = prepared(tmp_path)
+    data_dir, db, now = Path(command[-1]), tmp_path / "v.sqlite", datetime.now(UTC)
+    list(watch_folder(data_dir, db, now))
+    monkeypatch.setitem(READERS, "nvd", "of a newer Sussus")
+    monkeypatch.setattr("sussus.service.watch.fingerprint", lambda: "newer")
+    (before,) = watch_folder(data_dir, db, now, code_changed_only=True)
+    assert before.comparison is not None and before.comparison.outdated == []
+    (after,) = watch_folder(data_dir, db, now)
+    assert after.comparison is not None and after.comparison.outdated == ["nvd"]
 
 
 @pytest.mark.usefixtures("feeds")

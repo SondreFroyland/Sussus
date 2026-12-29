@@ -199,7 +199,10 @@ def changes(
             told = what in urgency.compared and not worse
             urgent = Step.EXPLOITED in worse.values() or at_least(finding.severity, floor)
             if urgent and not told:
-                if finding.id in urgency.compared_anew and not finding.kev:
+                # One that was told since and is more urgent now has its name: here is the
+                # only place that says so.
+                anew = finding.id in urgency.compared_anew and what not in urgency.compared
+                if anew and not finding.kev:
                     notice.compared_anew += 1
                 else:
                     notice.new_findings.append(row)

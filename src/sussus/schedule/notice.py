@@ -197,6 +197,10 @@ def changes(
             "where": f"{where} ({name})" if name and not where.endswith(f"({name})") else where,
         }
         exploited = [cve for cve, step in worse.items() if step is Step.EXPLOITED]
+        # A program's finding does not name these when it also has flaws that are sure.
+        maybe = [cve for cve in exploited if cve not in finding.cve]
+        if maybe and finding.plugin_id in PROGRAM_FLAWS:
+            row["title"] += f"; possible, and used in attacks: {', '.join(maybe)}"
         urgent = bool(exploited) or (
             at_least(finding.severity, floor) and not updates_itself(finding)
         )
@@ -209,7 +213,7 @@ def changes(
                 # One that was told since and is more urgent now has its name: here is the
                 # only place that says so.
                 anew = finding.id in urgency.compared_anew and what not in urgency.compared
-                if anew and not finding.kev:
+                if anew and not (finding.kev or exploited):
                     notice.compared_anew += 1
                 else:
                     notice.new_findings.append(row)

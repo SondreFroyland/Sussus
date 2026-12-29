@@ -2829,3 +2829,26 @@ def test_what_watch_told_and_is_worse_now_has_its_name(world: World, newer_sussu
     item = notice_of(world, first, second)
     assert [f["id"] for f in item.new_findings] == [ids_of(world, second)["CVE-2020-1001"]]
     assert item.compared_anew == 0
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_a_risk_that_was_accepted_after_a_scan_by_hand_is_not_told(
+    world: World, known: bool
+) -> None:
+    # The operator reads there that the flaw is exploited, and accepts it.
+    nightly: dict[str, Any] = {"info": {"schedule": "nightly"}}
+    if known:
+        world.cve("CVE-2026-1001", BEFORE_954, score=8.0)
+    first = grafana_scan(world, 0, **nightly)
+    if not known:
+        world.cve("CVE-2026-1001", BEFORE_954, score=8.0)
+    world.exploited("CVE-2026-1001")
+    by_hand = grafana_scan(world, 0.5)
+    store = world.store()
+    (finding,) = (f for f in store.findings(by_hand) if f.cve == ("CVE-2026-1001",))
+    store.close()
+    world.now = day(0.6)
+    world.triage(finding.id, "accepted_risk")
+    second = grafana_scan(world, 1, **nightly)
+    told = notice_of(world, first, second)
+    assert (told.new_findings, told.worse_findings) == ([], [])

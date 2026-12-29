@@ -68,7 +68,7 @@ from sussus.ssh.credentials import CredentialsFileError, load_credentials, read_
 from sussus.ssh.inventory import LOGGED_IN, SshGap
 from sussus.ssh.windows import NEEDED
 from sussus.ssh.windows_programs import PROGRAM_COMMANDS, list_of
-from sussus.store.db import EngagementStore
+from sussus.store.db import EngagementStore, decision_on
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.sync import outdated_text, stale_sources
 from sussus.watch.compare import decided_by, told_before, told_by
@@ -539,6 +539,16 @@ def _urgency(
         more = finding.plugin_id in PROGRAM_FLAWS and notice.Urgency(before, now).worse(what)
         if more and compared_anew(finding, ScanSnapshot.from_store(store, run), new):
             anew.add(finding.id)
+    # The operator accepted what the scans until then showed, also those outside this schedule.
+    triage = store.active_triage(datetime.fromisoformat(new.scan.started_at).date())
+    for finding in (*news, *(entry.finding for entry in known)):
+        if (decision := decision_on(finding, triage)) is not None:
+            what = thing(finding)
+            seen = history.seen_until(decision.decided_at).get(what, {})
+            told = before.get(what, {})
+            before[what] = {
+                cve: max(seen.get(cve, Step.NONE), told.get(cve, Step.NONE)) for cve in seen | told
+            }
     decided = decided_by(store, new.scan.id)
     return notice.Urgency(before, now, compared, decided, kept, new_at, anew)
 
@@ -559,6 +569,7 @@ class _History:
         mine = new.info.get("schedule")
         self._untold |= {i: None for i, one in self._infos.items() if one.get("schedule") != mine}
         self._told: dict[str, tuple[dict[str, dict[str, Step]], dict[str, set[str]]]] = {}
+        self._seen: dict[str, dict[str, dict[str, Step]]] = {}
         self._had: dict[str, dict[str, set[str]]] = {}
         self._programs: dict[str, dict[str, dict[str, Any]]] = {}
 
@@ -568,6 +579,20 @@ class _History:
                 self._store, self._engagement_id, run, self._new, self._untold
             )
         return self._told[run]
+
+    def seen_until(self, moment: str) -> dict[str, dict[str, Step]]:
+        """What the scans that started before ``moment`` said, whether told or not."""
+        if moment not in self._seen:
+            until = datetime.fromisoformat(moment)
+            later = {
+                scan.id: None
+                for scan in self._store.scans(self._engagement_id)
+                if datetime.fromisoformat(scan.started_at) > until
+            }
+            self._seen[moment], _ = told_before(
+                self._store, self._engagement_id, self.scans[0], self._new, later
+            )
+        return self._seen[moment]
 
     def kept_steps(self, run: str) -> bool:
         return "matching" in self._infos[run]

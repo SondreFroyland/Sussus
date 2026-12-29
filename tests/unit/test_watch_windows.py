@@ -1881,6 +1881,9 @@ def test_an_exploited_flaw_that_is_only_possible_is_told_beside_a_sure_one(
     second = program_night(world, 1, PUTTY)
     told = noted(world, first, second, floor=Severity.CRITICAL)
     assert told == ([] if watched else [TWO])
+    if not watched:  # the title counts what is sure, so the row says what is not
+        (row,) = notice_of(world, first, second).worse_findings
+        assert row["title"].endswith(f"; possible, and used in attacks: {TWO}")
     third = program_night(world, 2, PUTTY)
     assert noted(world, second, third, floor=Severity.LOW) == []
 
@@ -1926,3 +1929,22 @@ def test_a_flaw_that_comes_back_with_the_old_version_is_news(world: World) -> No
     world.cve(TWO, IN_PUTTY, score=9.8)
     assert flaws(world.look(2.5)) == [(TWO, Step.SERIOUS, "new", None)]
     assert len(noted(world, between, program_night(world, 3, PUTTY))) == 1
+
+
+def test_an_exploited_flaw_that_only_a_new_comparison_calls_possible_has_its_name(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(scan_service, "fingerprint", lambda: "one")
+    exploited(world, TWO)
+    world.synced("cvelist")
+    before = program_night(world, 1, PUTTY, VLC)
+    monkeypatch.setattr(scan_service, "fingerprint", lambda: "two")
+    world.cve(ONE, IN_PUTTY, score=9.8, changed=OLD_FLAW)
+    world.cve(TWO, UP_TO_IT, score=9.8, changed=OLD_FLAW)
+    fixed = CveRecord(TWO, affected=(VENDOR_FIXED_IT,), modified=OLD_FLAW)
+    with world.db.transaction():
+        world.db.upsert_cves("cvelist", [fixed])
+    world.synced("cvelist")
+    told = notice_of(world, before, program_night(world, 2, PUTTY, VLC))
+    (row,) = told.new_findings
+    assert TWO in row["title"] and told.compared_anew == 0

@@ -181,6 +181,14 @@ PRODUCT_PLUGIN_ID = "web-product"
 _PRODUCT_TITLE = " recognised"
 
 
+def kev_known(report: ReportData) -> bool:
+    """Whether CISA's catalogue was in the database that the scan was compared with."""
+    sources = report.info.get("vulndb") or []
+    return any(
+        isinstance(s, dict) and s.get("source") == "kev" and s.get("last_success") for s in sources
+    )
+
+
 def with_product(finding: Finding, name: str) -> str:
     """``name``, the check's name in the report's language, with the program a
     ``web-product`` finding is about: "Webprogram gjenkjent" says nothing alone."""
@@ -272,6 +280,19 @@ def build_report(
     """Gather the report for ``scan_id``. ``plugins`` maps plugin id to metadata
     (for translated text); ``engagement_file`` is used only for a scan that has
     no stored copy (made before schema 2)."""
+    with store.snapshot():
+        return _gather(store, scan_id, lang, plugins, now, engagement_file, diff)
+
+
+def _gather(
+    store: EngagementStore,
+    scan_id: str,
+    lang: Lang,
+    plugins: Mapping[str, PluginMeta],
+    now: datetime,
+    engagement_file: bytes | None,
+    diff: DiffResult | None,
+) -> ReportData:
     scan = store.get_scan(scan_id)
     if scan is None:
         raise KeyError(scan_id)
@@ -332,7 +353,9 @@ def build_report(
     overrides = store.verdicts(scan_id)
     counted = counted_runs(runs, info)
     since = since_scan(store, scan_id, decisions)
-    verdicts = assess_hosts(hosts, findings, counted, stages, gaps, decisions, overrides, since)
+    verdicts = assess_hosts(
+        hosts, findings, counted, stages, gaps, decisions, overrides, ssh_hosts, since
+    )
     return ReportData(
         lang=lang,
         generated_at=now,

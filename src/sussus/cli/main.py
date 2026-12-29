@@ -1032,7 +1032,7 @@ def db_sync(
     """Download public vulnerability data into the local database.
 
     Whole datasets only: nothing about any scanned target is ever sent. The
-    first run downloads about 1 GB.
+    first run downloads about 1.8 GB.
     """
     names = _sources_or_fail(source)
     if compare and db_path.is_file():
@@ -2007,8 +2007,9 @@ def _install_watch(
     _install_task("Sussus\\watch", (), at, run, apply)
     typer.echo(
         "Each day it fetches what has changed. NVD, the CVE List, KEV, EPSS, end of life and "
-        "JavaScript are about 10 MB a day; the Linux distributions publish whole files, up to "
-        "310 MB on a day when all of them have changed. --source limits it."
+        "JavaScript are about 10 MB a day. Microsoft changes older documents too: 177 MB in one "
+        "week. The Linux distributions publish whole files, up to 310 MB on a day when all of "
+        "them have changed. --source limits it."
     )
 
 
@@ -2090,5 +2091,7 @@ def notices(
             typer.echo(f"    new host: {host}")
         for problem in item.get("problems") or []:
             typer.echo(f"    {problem}")
+        if item.get("previous_at"):
+            typer.echo(f"    compared with the run of {item['previous_at']}")
         if item.get("report"):
             typer.echo(f"    report: {item['report']}")

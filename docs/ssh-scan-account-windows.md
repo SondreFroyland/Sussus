@@ -104,7 +104,8 @@ was fully updated a minute ago. Open **Settings > Windows Update** (on Server Co
 | Server 2019, Server 2022, Windows 10 | 9.5.5.4 |
 | Server 2025, Windows 11 | 9.5.6.5 |
 
-A later month can give a higher number. **If the number is lower than in the table, the update has not
+If the server was running while the update was installed, restart the machine first: the old version stays
+until then. A later month can give a higher number. **If the number is lower than in the table, the update has not
 reached the server: do not go on.** That includes Windows 10 22H2 without Extended Security Updates. Only
 a machine with hotpatching can show a lower number and still have the fix; check there that the month's
 hotpatch is installed.
@@ -262,7 +263,7 @@ made. Make the image first.
 
 ## 10. Log in once now, and tell those who watch the logs
 
-Ask the operator for one scan at set-up. The first command the account runs takes 13 to 20 seconds,
+Ask the operator for one scan at set-up. The first command the account runs takes 12 to 20 seconds,
 because Windows makes the profile folder then. After that each takes a fraction of a second, and a scan
 creates nothing. The server does not unload the account's profile after a login, so Windows keeps its
 registry file (`NTUSER.DAT`) open until the machine restarts. That does no harm, but the account can only
@@ -403,6 +404,8 @@ run in order, with the machine itself as the scanner:
 - a disabled account gave "Windows dropped the login";
 - members that the four `Deny` rights had before were still there after step 5 and after step 12, and a
   `Match` block of somebody else below ours survived step 12;
+- on 2026-12-27, the month's update was installed on Windows Server 2022 while the SSH server ran:
+  `sshd.exe` was still 8.1.0.1, and a restart was pending;
 - another administrator could log in with a password, and could not with `AllowUsers sussus-scan`;
 - with PowerShell's module logging on, the account's password was not in the log;
 - on the two servers, a second machine (a virtual one on the same computer) got no connection while the
@@ -412,5 +415,5 @@ run in order, with the machine itself as the scanner:
   in the profile list, and steps 0 to 9 could then be run again.
 
 Not checked: a domain member, a policy that sets the four rights, WSUS, Windows Server 2019, Windows 10,
-Windows in other languages than English, and the restart in step 12 itself, because GitHub's machines
-cannot be restarted in the middle of a job.
+Windows in other languages than English, the restart in step 12 itself, and the SSH server's version after
+a restart, because GitHub's machines cannot be restarted in the middle of a job.

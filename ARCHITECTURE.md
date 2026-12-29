@@ -3574,7 +3574,7 @@ MSYS2's SSH server on the same machines (`uname` answers `MSYS_NT-10.0-20348` an
 **What was built.** `ssh.inventory.ssh_gaps` gives at most one gap per host, from the scan's SSH records and the hosts it was to log in to: those queued for the SSH stage and those the stored SSH plan names. The assessment and the Coverage gaps section both use it.
 
 - **`ssh_no_login`:** the record's status is not `ok`. A status that a later version adds counts too. Also a listed host the scan has no result for (down, not resolved, port scan failed): it has no level, but Coverage gaps names it. Of a listed network only the addresses discovery found up count, since most are unused. Of a name each address counts, except an unreachable one of the other IP version: that is normally the machine already read.
-- **`ssh_incomplete`:** the host was scanned, but its SSH run did not finish or was never started. Four cases (a fifth, a Windows host after a whole login, is in the entry above):
+- **`ssh_incomplete`:** the host was scanned, but its SSH run did not finish or was never started. Four cases:
   - a command failed, and the ones after it were skipped;
   - the package list was not read, or only in part (operating system not known, a Windows host behind another SSH server, output cut, non-zero exit);
   - the module streams were not read (`rpm-modules` cut or non-zero exit), so no module package was matched;
@@ -3989,6 +3989,142 @@ A third run had `smb-ms17-010` and the Windows data of the lab test (`_windows_v
 
 The lab job passed on `wsl-lab` (75de5e9: 30 passed, 4 skipped), but none of its hosts is silent. Not verified: a Windows host.
 
+### Windows hosts over SSH: missing updates, .NET Framework, outdated OpenSSH (2026-12-26)
+
+**Why.** Phase W2 of `docs/ssh-windows.md`. The network gives a guess per exploited CVE that names the Windows release (109 for Server 2022); the update revision and the list of update packages, which W1 reads, answer nearly all of them.
+
+**Decided.**
+
+- **Source `msrc`**: Microsoft's own monthly documents, the 132 for Windows, read whole (371 MB the first time, afterwards only the documents whose date in Microsoft's list has moved). The Linux documents are left out. One row per CVE, release, processor and update goes into `windows_fix` (schema 4).
+- **The rule is `matching/windows_update.py`**, and it answers `fixed`, `missing` or `undecided` with a reason. A hotpatched host is judged by its baseline and its hotpatch. An update that Microsoft ships beside the monthly one is never called installed, because how it looks in the package list is not known.
+- **One finding per host for Windows and one for .NET Framework**, with the exploited CVEs in the id: another exploited CVE makes another finding, so an accepted risk does not hide it. The CVEs are stored exploited ones first, then by EPSS, and the HTML report cuts the list.
+- **`windows-openssh-outdated` needs no login.** A server name below 9.5 is Windows' server without an update since October 2024, or an old build from GitHub. The connect engine now calls the product "OpenSSH for Windows", so it is no longer matched against the OpenSSH project's version ranges.
+- **A login answers the network's guesses**, but only when both can be one machine, and never for the five CVEs where Microsoft asks for more than the update. A direct test that disagrees with the login keeps its finding, and the finding says so.
+- **Extended Security Updates** show in the build: a host with a monthly update from after the end of support has them.
+- **A diff closes these findings only when the newer scan judged the same question**, and says "replaced" when another finding of the same kind took over. A scheduled scan reports a failed login as a problem.
+- **What a login could not tell counts in the host's assessment** (`matching/windows_gaps.py`). A login removes the network's guesses, so a host whose updates were not judged would otherwise look clean. This takes the place of phase W1's `windows_updates`, and Coverage gaps names the host too; `windows_inventory` stays for a login that did not read everything.
+
+**Reviewed adversarially** (four reviewers, each checked by another who had to reproduce every finding; all but one held). The faults that gave a wrong answer, all fixed:
+
+- A client product without a processor in its name, a .NET name without one (Microsoft writes some so since August 2026) and a build with an odd ending were dropped without a word, so a missing fix was not seen. The reader now reads them, and `db sync` counts the rows whose product looks like a Windows release but is spelled in a way it does not know.
+- An update that has no build in one row and one in another gave "missing" on a host that had it. The build is now taken from the release's other rows with the same KB, when they agree.
+- A host without a readable package list, or with a release Sussus does not know, was called "most likely not vulnerable". The gaps above came of that.
+- The build cannot show that an OpenSSH server for Windows is updated (a feature added later starts at its first version), so a guess about it is never "fixed" by the build alone.
+- With two .NET Framework updates in the list and a restart pending, the older one was judged and a fixed CVE called missing; it is undecided now.
+- In a diff, a guess could close as "replaced" without any finding that names the CVE, and a scan with older Microsoft data could close a finding. A resumed scan dropped findings before the new ones were saved.
+- A shrunken list or document from Microsoft could empty the table. Both are refused, and the stored rows stay. A single document that disappears from the list is kept.
+
+**Reviewed a second time**, the fixes above and the rule, three reviewers and a verifier each: 24 of 25 findings held. The ones that gave a wrong answer, all fixed:
+
+- A hotpatched host newer than the data was judged by the update its image was made with, which stays in the package list: 628 false "missing". Its baseline is now "not known".
+- One separate update (KB5123607) is called a hotpatch in Microsoft's rows, so an up-to-date Windows 11 host of August 2026 lacked it for good.
+- On Server 2016 the .NET Framework fixes that come with Windows itself were in no finding, CVE-2026-142748 among them, though the report said that Windows' update covers them.
+- A hotpatched host just after a new baseline was said to have an older month than it had.
+- A scheduled scan called old findings new when a login broke off after the build was read, and a scan resumed against an older database lost findings.
+
+One was a fault in Microsoft's rows (May 2026, two releases), and is documented instead: the fix that was proposed would have given a false "fixed" elsewhere. One was not taken: refusing a document that renames a release would keep every other release's new months out too.
+
+**Reviewed a third time**, the fixes of the second review, in the same way: all 16 findings held. The ones that gave a wrong answer, all fixed:
+
+- A hotpatched host of late 2025 was put on the month's extra update for WSUS, which it had not installed, so the exploited CVE-2025-59287 counted as fixed.
+- When a login read less than the one before, the finding's id lost a CVE, and the diff and the schedule's notice called an old finding new. A finding that disappeared and came back was not told, though every login could see it.
+- On Server 2016 a login that did not read the version of .NET Framework was said to have checked all of Windows' updates, and an update to .NET Framework 4.8 closed the finding without a word about the .NET flaw in it.
+- A host without a login lost its OpenSSH flaws when a scan was matched again with older data.
+
+**Reviewed a fourth time**, the fixes of the third review, two reviewers and a verifier each: 10 of 11 findings held. Fixed:
+
+- The first fault above was only half gone: a hotpatched host that had downloaded the extra update for WSUS still counted CVE-2025-59287 as fixed. Microsoft says that a host which installs that update gets no hotpatches until the next baseline, so it is never the baseline of one.
+- Server 2025 on its first two hotpatches (November and December 2024) was told that the hotpatch's own CVEs are missing, because the rows know no baseline before them. They are undecided now.
+- When the login broke off before `win-restart`, a .NET Framework update that waits for a restart counted as installed.
+- **The notice of a scheduled scan** compared with the last login through a rule of its own, which knew Windows only. A Linux login that broke off for one night made all the host's old findings look new, and an update rolled back after an incomplete login was not told. It now asks the diff's rules backwards, and compares builds first.
+- Rarer cases of old findings told as new: Extended Security Updates that a broken-off login did not see, older data or no catalogue from CISA for one night, and a GitHub build of OpenSSH after CISA adds a flaw of Windows' own server. (The fifth review found that these were not all of them.)
+
+One is a gap in Microsoft's rows (the hotpatch of February 2024) and is documented: naming it in the code would leave the same 40 CVEs open on hosts that have the fix. One was not taken: judging a server's OpenSSH anew with older data would lose its newest flaws.
+
+**Reviewed a fifth time**, the fixes of the fourth review, one reviewer and a verifier: all five findings held. The first three had one cause: the notice of a scheduled scan did not remember what it had left out.
+
+- Support that ended on a night when the login failed was never told: that night the finding was left out, and the next night it was no longer new. The same with Extended Security Updates that a host lost. A run now stores what it held back (`held_back` in its `scan_info`), and a finding that was held back does not count as known.
+- A flaw of Windows' own OpenSSH server that CISA adds on such a night was never told either, because the finding's id named the exploited flaws of the whole database. It names the finding's own now, and a finding that names fewer of them is the same finding.
+- One night with poorer data still made old findings look new when the finding was there that night too: older data from Microsoft, an OpenSSH server without CISA's catalogue, and an unchanged .NET Framework on a host whose Windows was updated.
+- A test of the fourth review's fix could not fail.
+- Older than this phase: `os-eol` of a Linux host closed as fixed when the database had no dates for the release. It is "not re-tested" now.
+
+The reviewer's and the verifier's random sequences of nights (whole, broken-off and failed logins, hosts away, older or missing data; about 2,500 of them after the fixes) lose no finding any more. A new finding can still be told twice: when it appears on a night with poorer data, and again when more exploited flaws are known.
+
+**Reviewed a sixth time**, the fixes of the fifth review, one reviewer and a verifier: all four findings held, two of them made by those fixes. All are about the notice of a scheduled scan:
+
+- An old OpenSSH server for Windows that came back after its port had been closed was not told. A run that found the port closed now shows that the server was gone.
+- The notice kept every earlier run in memory (878 MB for ten hosts and 90 nights). It reads one at a time now (112 MB).
+- Older than this phase: what a run found that was killed before its notice (a restart at night, a full disk) was never told, because the next run compared with it. Only a run whose notice was made counts as the previous one now.
+- No test saw a scheduled run tell a finding, or store what it held back. Three live tests do.
+
+A last reader of these fixes found two smaller faults, both reproduced: a run that died was mentioned nowhere, and when the first run of a schedule died, the next one had nothing to compare with and did not say so. The notice now counts the runs that did not finish and says when the run it compares with started, and a run that fails with an error leaves a notice itself.
+
+**Merged with main's coverage gaps** (the entries above on a missing SSH login and unfinished checks), and that merge reviewed:
+
+- The notice of a scheduled scan had a rule of its own for logins, from the stored records only. A host without a record, a listed name that no host has and a Linux login that read half the package list were gaps in the report and not in the notice, while their findings were held back. It takes them from the report's own rule now (`scan_ssh_gaps`), and unfinished checks and web applications from `scan_stage_gaps`.
+- An OpenSSH server for Windows below 9.5 looked better than a newer one when the scan had no vulnerability database: its finding is only made with one, and no gap said so.
+
+**Merged with the resume after DNS has changed and the silent SMB servers** (the entries above of those names), and that merge reviewed by three reviewers, with a verifier for the findings of each: all seven findings held. Fixed:
+
+- A scheduled scan held back a host's guesses for ever, without a word, when no login was due at the host any more: its name led to another address, or the engagement no longer listed it. A finding is now held back only where the scan was to log in (`_login_due` in `service/schedule.py`). Elsewhere it is news, told once.
+- A guess that a clean direct test had removed left no trace of the login's answer. On a night when the test got no answer and the login failed, a fixed flaw was then told as new. The answer is recorded now, except for a flaw that the direct test found.
+- Older than this phase: a diff said "the check ran and no longer reports the finding" of an MS17-010 guess when the direct test had just confirmed the flaw. It says "replaced" now.
+- The live tests of scheduled scans gave their port back to the system between two servers, so another test process could take it.
+- Three statements in the documents. One said that the rule had been tested on Windows 11 23H2 and 26H1 and Windows 10 LTSC. It had not, and has been now (below).
+
+Those fixes reviewed again, by two reviewers and two verifiers: all nine findings held, five of them inexact statements in the documents. Fixed:
+
+- A finding was still held back for ever when the name now led to a host that was down, or to an address out of scope. Only a name that DNS gave no answer for can still lead where it did.
+- The login's answer beside a clean direct test was lost when the scan had been stopped between the two and resumed. Which guesses the direct tests removed is stored now (`tested_guesses` in `scan_info`).
+- With a restart pending, the advice for an old OpenSSH server said that a newer package was installed. The package list cannot show that. The advice names the updates first and adds that one of them may be waiting for the restart.
+- Three conditions could be removed without a failing test.
+
+**Merged with `sussus watch`** (2026-12-28; the entries on P4 above). Main had moved all matching of a stored scan into `matching/stored.py`, which a scan's end and `watch` share. The Windows matching went with it, so `watch` tells of updates that came out after a scan. What the merge decided:
+
+- **An update from after the login is only listed**, also against an exploited flaw, and counts in the host's assessment as possible (`Doubt.LATER_UPDATE`). The owner approved for P4 that Windows is only listed, because a PC that updates itself would give a notice about once a month. A flaw that the scan had named, or an update that was out before the login, is told like any other.
+- **What was told is remembered by host and check** for the three findings whose ids name the exploited flaws (`thing` in `watch/steps.py`). By id, one more exploited flaw would have made all the host's missing updates news, in `watch` and in the schedule's notice, and have counted them twice in the assessment.
+- **A guess that a login answered stays answered in `watch` too**, also when a newer scan did not log in: by the diff's own rule (`held_back`). Data that is older than the scan's, or that lacks Microsoft's, takes nothing back.
+- **A login from before the first Extended Security Updates came out does not show that a host lacks them**, when its scan is matched again later (`read` in `has_esu`).
+- **The schedule's notice uses both rules.** First what is held back is left out, in every form. Of the rest, what `watch` told since the last run that could judge the finding is not told again, unless it is worse now. A run that died before its notice, and what a run held back, do not count as told.
+
+**The merge reviewed** (2026-12-28 and 29) by six readers, two of them from the session that built `watch`, with every finding run on the merge and on both parents. What mattered most, and what was decided:
+
+- **The report said "most likely not vulnerable" of a host that lacked updates** when the disk was full, or the process was killed, between the host's record and its findings. What matching stores is one transaction now (`EngagementStore.whole`).
+- **An update belongs to its own month, not to that of the document that names the flaw** (`ReleaseData.came_in`). October 2026's document names CVE-2026-111497, which only November's update fixes: it was told as exploited to hosts that updated themselves. December's names two flaws that November's update had fixed: they were only listed for hosts that had lacked it for weeks. In Microsoft's data since 2025, 482 pairs of a flaw and a release are of the first kind and 2,382 of the second. The day of an update beside the monthly one is in no data. That one still counts as later than the login when the host had the month's own: a KEV entry before the login does not show that the update was out, since such updates come against flaws that are exploited already.
+- **The OpenSSH server for Windows was told again** by the schedule each time a login failed or worked again, and `watch` was silent when one of its flaws was exploited after a failed login. The server's finding from the last login that could tell stands now, also when it says that the server is a build from GitHub, without known flaws. The finding without flaws is no news once they were named (`told_step`).
+- **Flaws that one night did not name were told again**, after a login that did not read .NET Framework for example. For a host with the same build, all that was told since it got that build counts.
+- **The host's assessment** weighs the flaws whose update came after the login apart from the others (`Found.sure`), and counts what `watch` found on a Windows host once.
+- **A login of a resumed scan** answers the guesses of a newer scan too.
+- **A weakness at one more name of the host, a package rated Low, and support that has ended** were lost or told twice in the schedule's notice.
+- **A decision on one of the three Windows findings ends when another flaw is exploited**, a false positive too. That follows from the id, as the owner chose for W2, and `docs/new-cves.md` says so now.
+
+**Merged with the gap for packages that were compared with nothing** (the entry of that name above). It stays a gap of Linux hosts: what a login to a Windows host left unjudged is `matching/windows_gaps.py`, so the reason `windows_updates` is gone. A scheduled scan does not name such a host in its notice. Nothing went wrong that night, and a host whose distribution no source covers would have given a notice every night. The same goes for a host without a package database that Sussus knows, such as Arch.
+
+**The fixes reviewed** (2026-12-29) by three readers, with every finding run by another one on the code before and after. Seventeen held, and two of them mattered:
+
+- **A run without a database hid a flaw that had entered KEV.** Its findings have no steps, and the next run took everything as told. The next run now compares with the last one before it that kept its steps. A finding that was new in the run without a database is told as exploited by the next one, because that run could not know it.
+  The first version of this fix told an accepted risk as exploited again after such a night. A run without a database, or whose comparison failed, had also always been taken as proof that matches by version were gone, so the next run told every one as new. It now says nothing about findings that only the database makes (`_standing`). A scan of another host does not say that a finding was gone either (`last_that_kept`).
+- **A login that could not name the flaws of an OpenSSH server for Windows silenced them in `watch`**: a login to another port of the host, or one that did not read whether it is a server or a client. A finding without flaws now stands only for the login's own port, and only when the login shows a build from GitHub.
+
+The others: a flaw is news again when the host lacks it again after a newer build, .NET Framework or OpenSSH server; a new flaw that the network names of a server from GitHub is held back also when the finding is known; another host key ends what the old login said of the server; an ordinary host's update is not dated by a hotpatch, and an update that two months name as often is of the later one; a High flaw stays sure when NVD is missing; `diff` finds when `watch` told of an update also when the login did not read the package list. A report and a diff read one state of the store (`EngagementStore.snapshot`): they could take a host's record from before the matching and its findings from after it.
+
+Checked with random nights and random `watch` runs on the old and the new code: the only differences were fewer repeats and the news that had been lost. In 110 random sequences where a quarter of the runs had no database, the notices told 362 things instead of 577, and nothing was lost.
+
+**Merged with "No answer is not nothing found"** (2026-12-29; the entries below). Both sides had new rules for `diff`. Where they met:
+
+- **A guess that a direct test confirmed** is "not re-tested" with `found_directly`, as `main` has it. This entry had closed it as `replaced`.
+- **A database that lacks a source, or has an older copy of it,** closes nothing that rests on it. `windows-openssh-outdated` rests on none: the server's own version makes the finding, and Microsoft's data only names its flaws. (The merge first said `msrc` there, so a server that had been updated was "not re-tested". Three readers of the merge found it.) The findings about missing updates keep their own rule, which goes by Microsoft's month. The rule is left out where a scheduled run looks back (`shown_gone`): the data of an earlier scan is always older.
+- **A certificate finding for another name** has the id of the old one. The schedule's notice compares findings by id, so it would have left the new one out (`says_again`).
+
+Left as they are: a flaw that enters KEV on a night without a login is told from the network although the last login's build has the fix (`docs/scheduled-scans.md`), and a database that has lost one of Microsoft's months can tell a flaw of the OpenSSH server once more.
+
+The tests are `tests/unit/test_watch_windows.py`. Nothing of the merge was run on a real Windows host.
+
+**Run.** A real sync of `msrc` with the reviewed code took 101 s and gave 157,440 rows; a second one read only the list (0.4 s). The rule, run over the synced rows, was compared with Microsoft's release calendars: 4,549,933 answers for eight releases, none wrong, and 6,681,643 for Windows 11 23H2 and 26H1 and Windows 10 LTSC 2016, 2019 and 2021, none wrong (ordinary updates; 7,395 more are undecided, and 5,793 were left out: `docs/data-sources.md`). Two of the first differ from the first version of the rule, both the separate update KB5123607 above. Every hotpatch since January 2026 was also replayed on its own baseline with an old package left in the list, against the whole data and against data cut at nine months: 288 hosts, no false "missing" and no false "fixed". It went through a cloud session's proxy, with a transport made for that run: `sussus db sync` itself uses no proxy.
+
+**On Windows** (2026-12-27, GitHub's Server 2022, Server 2025 and Windows 11 25H2 on ARM64; the account made with the guide's own blocks): `sussus db sync --source msrc,eol,kev,epss` took 89 to 91 s, and a second one read only the list. The first login on each machine took 12 to 17 s, because Windows creates the account's profile then; each scan's login ran its eight commands in under half a second. Sussus found no missing update of Windows or .NET Framework. Microsoft's update agent agreed: nothing to offer on Server 2025, only Defender's own updates on Windows 11. On Server 2022 it offered the month's update again, because the OpenSSH server had been added after it, and there Sussus reported `windows-openssh-outdated`. After that update was installed with the server running, `sshd.exe` was still 8.1.0.1, a restart was pending, and the finding rightly stayed. Its advice said to restart the service, and now says to restart the host. **Not run:** a real host that lacks updates (all three machines were up to date), a hotpatched host, a domain member, a real login on Windows 10, Server 2016 or Server 2019, and the guesses' answers on a real machine (the CVE sources were not synced there).
+
 ### A silent RDP server is no proof of NLA (2026-12-26)
 
 **Why.** `rdp-no-nla` returned "no finding" for every answer it did not understand: no script output, a table without protocols, a closed connection, bytes that are not an X.224 confirm, every failure code except 2 (standard RDP security only, a finding). The engine records that as `ran`. The coverage section then showed no gap, and `matching.windows` wrote "RDP requires NLA (rdp-no-nla ran and found it enforced)" on the BlueKeep guess (CVE-2019-0708). Reproduced with real scans of stand-in servers on loopback: one that closes the connection, one that never answers, one that sends an SSH banner and one that refuses every protocol were all said to require NLA.
@@ -4315,7 +4451,7 @@ Random servers with a known truth were scanned twice and compared (2 ports, 4 na
 - **An exclusion is for the name it was written for**, also in `web-product` (`exclude_by_name`, the third argument of `path_refusal`). One list for all names lost the programs of the address and of the other names. A program that only an excluded icon could name is a gap, and a finding that rests on an icon has its path in `evidence.request`.
 - **A name whose `/` is excluded keeps nothing open elsewhere**: `web-product` then ends with just that text, which `diff` knows. A silent name or one that answers 503 still does.
 - **The address's redirect says nothing about a program that only a name showed**, so a version updated at www closes although the address leads to a name nobody asks.
-- **By address is a place like any name.** `sites` is empty there, which `TriageRecord.covers` and `_new_sites` took for "nowhere": a decision made for www hid the same weakness when it opened at the address, and `diff` called it unchanged. A decision about a finding that only `sussus watch` has gets its names too.
+- **By address is a place like any name.** `sites` is empty there, which `TriageRecord.covers` and `new_names` took for "nowhere": a decision made for www hid the same weakness when it opened at the address, and `diff` called it unchanged. A decision about a finding that only `sussus watch` has gets its names too.
 - **New at a name is judged by the paths of the finding**, as closing is: another page of the site that is excluded or leads to a CDN no longer hides it.
 - **`sussus watch` keeps names apart.** Two versions of one product at two names are one finding with both names, as in the scan (`match_components`; only the copies of one check, since a list of names on a finding from `web-product` would make it a program's weakness). Another program at the address does not mean that the one at www is gone. A distribution's package decides only when every name shows its version.
 - **The table of programs** asks the older checks (Jenkins and four more) for their run at the program's own name. The last run on the port used to win.
@@ -4337,3 +4473,11 @@ One last reviewer read these, and found four errors. Three are fixed:
 - **A program that was updated where its address now leads** kept its matches open for good: `diff` wanted a version by address, where there is only a redirect. It follows the redirect, as `watch` does. The same version there is still reported, so it is not closed.
 
 The fourth is a limit: when the start page at one name leads to a page that the engagement excludes, what `web-product` found at other names stays "not re-tested". `evidence.request` does not say which page named a program, so closing it could be wrong.
+
+**The merge with the updates of Windows (2026-12-29).** Four reviewers read where the two meet (`diff`, the notices of scheduled scans, `sussus watch`, the store and the reports), and one ran their findings again: four, all in the notices, three of them real. A notice compares a finding with the last run that could tell of it, which may be older than the previous one, and that knew nothing of names:
+
+- **What is new at a name is taken from the run that judged the finding** (`Judged`). After a night without a database, a version that had come to www was told as new at the address, where it was old.
+- **What `sussus watch` told of a program at one name says nothing about another** (`told_before` gives the names). An exploited vulnerability that reached www after `watch` had told of the address was never in a notice. Without the merge this was so only when no night lacked its database.
+- **A check that was sent on to a silent site did not look** (`last_that_kept`). The address's own "ran" made a known, exploited finding "more urgent" once more.
+
+A limit: a version that comes to a name which was asked for the first time on a night without a database, and was clean then, is in the report but not in the notice. The run that judges it never asked by that name, so nothing there says that it is new. 150 random series of nights without names gave the same notices as `main` did; in 150 with names, nothing new was left out and nothing was told twice.

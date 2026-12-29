@@ -5,9 +5,7 @@ edition, which the network does not show. So one release is known, not two that
 share a build (Windows Server 2025 and Windows 11 version 24H2 are both 26100),
 and the end of support is that of the edition: Windows 11 version 24H2 ended on
 2026-10-13 for Home and Pro and runs to 2027-10-12 for Enterprise. Design:
-``docs/ssh-windows.md`` 6.4.
-
-Missing updates are not judged yet (phase W2 of the note).
+``docs/ssh-windows.md`` 6.4. Missing updates are ``matching/windows_missing.py``.
 """
 
 from __future__ import annotations
@@ -20,10 +18,12 @@ from typing import Literal
 
 from sussus.findings.models import Confidence, Evidence, Finding, Severity
 from sussus.matching.distro import HostMatch
-from sussus.matching.eol import _is_eol
+from sussus.matching.eol import _date, _is_eol
 from sussus.matching.windows import (
     EOL_PLUGIN_ID,
     EOL_SEVERITY_SOURCE,
+    KEV_OTHER_PLUGIN_ID,
+    KEV_PLUGIN_ID,
     RELEASES,
     VIA_PLUGIN_ID,
     Release,
@@ -31,6 +31,7 @@ from sussus.matching.windows import (
     eol_text,
     same_files,
 )
+from sussus.matching.windows_update import UpdateLine
 from sussus.ssh.inventory import SshHostResult
 from sussus.ssh.windows import WindowsInfo
 from sussus.vulndb.db import VulnDb
@@ -187,8 +188,33 @@ def support_cycles(product: EolProduct, release: Release, edition: str) -> list[
     return []
 
 
-def host_findings(db: VulnDb, result: SshHostResult, now: datetime) -> HostMatch:
-    """End of support for one logged-in Windows host."""
+def has_esu(
+    line: UpdateLine, cycle: EolRelease, revision: int, read: datetime | None = None
+) -> bool | None:
+    """Whether a host has a monthly update from after the end of support: only Extended
+    Security Updates bring one. None when the data has no such update, or none from before
+    the month the host was ``read`` in: it could not have one then."""
+    ended = cycle.eol_from[:7]
+    last = max((m.revision for m in line.ordinary if m.month <= ended), default=0)
+    later = [m for m in line.ordinary if m.month > ended and m.revision > last]
+    if later and revision >= min(m.revision for m in later):
+        return True
+    if read is not None:
+        month = f"{read.astimezone(UTC):%Y-%m}"
+        later = [m for m in later if m.month < month]
+    return False if later else None
+
+
+def host_findings(
+    db: VulnDb,
+    result: SshHostResult,
+    now: datetime,
+    line: UpdateLine | None = None,
+    read: datetime | None = None,
+) -> HostMatch:
+    """End of support for one logged-in Windows host. ``line``: Microsoft's updates of the
+    release, when the database has them, which show whether the host has ESU. ``read``: when
+    the host was logged in to, for a scan that is matched long afterwards."""
     match = HostMatch(eol_checked=False)
     info = result.windows
     if info is None:
@@ -222,7 +248,18 @@ def host_findings(db: VulnDb, result: SshHostResult, now: datetime) -> HostMatch
         return match
     cycle = max(cycles, key=lambda c: c.eol_from)
     name = edition_name(info)
-    text = eol_text(product, cycle, name, today)
+    extended = _date(cycle.eoes_from)
+    sold = extended is not None and extended >= today
+    esu = has_esu(line, cycle, info.revision, read) if sold and line and info.revision else None
+    match.esu = esu if sold else False
+    if esu:
+        match.notes.append(
+            f"{name}: support ended {cycle.eol_from}. The host has a later monthly update, so it"
+            f" gets Extended Security Updates, which end {cycle.eoes_from}"
+        )
+        return match
+    match.support_ended = "esu" if sold else "upgrade"
+    text = eol_text(product, cycle, name, today, no_esu_seen=esu is False)
     match.findings.append(
         Finding(
             # The release, not the edition's cycle: a scan that could not read the edition
@@ -256,14 +293,17 @@ def host_findings(db: VulnDb, result: SshHostResult, now: datetime) -> HostMatch
     return match
 
 
+# The findings about the Windows that the network showed.
+_NAMES_A_BUILD = frozenset({VIA_PLUGIN_ID, EOL_PLUGIN_ID, KEV_PLUGIN_ID, KEV_OTHER_PLUGIN_ID})
 _FINDING_BUILD = re.compile(
-    r" reports Windows [0-9]+\.[0-9]+\.([0-9]+) \(|^The host's registry says build ([0-9]+)"
+    r" reports Windows (?:version )?[0-9]+\.[0-9]+\.([0-9]+)\b"
+    r"|^The host's registry says build ([0-9]+)"
 )
 
 
-def _finding_build(f: Finding) -> int | None:
-    """The Windows build an end-of-life finding was made from (20348), None when it does
-    not say: from the evidence the network check or the login wrote."""
+def finding_build(f: Finding) -> int | None:
+    """The Windows build a finding was made from (20348), None when it does not say: from
+    the evidence the network check or the login wrote."""
     found = _FINDING_BUILD.search(f.evidence.summary)
     return int(found[1] or found[2]) if found else None
 
@@ -271,7 +311,7 @@ def _finding_build(f: Finding) -> int | None:
 def same_windows(f: Finding, other: Finding) -> bool:
     """Whether two end-of-life findings of one address, one from the network and one from
     a login, can be about the same Windows."""
-    build, other_build = _finding_build(f), _finding_build(other)
+    build, other_build = finding_build(f), finding_build(other)
     if f.via == other.via or build is None or other_build is None:
         return False
     return same_files(build, other_build)
@@ -279,7 +319,7 @@ def same_windows(f: Finding, other: Finding) -> bool:
 
 def can_be_build(f: Finding, build: int | None) -> bool:
     """Whether an end-of-life finding can be about a machine whose registry says ``build``."""
-    seen = _finding_build(f)
+    seen = finding_build(f)
     return seen is not None and build is not None and same_files(seen, build)
 
 
@@ -288,19 +328,23 @@ def replaced_by_login(
 ) -> list[str]:
     """The ids of the host's end-of-life findings from the network that the login
     answers. They stay when the two show builds that cannot be one machine: the SSH
-    port then leads to another one, and ``match`` gets a note."""
-    if result.windows is None or not match.release:
+    port then leads to another one, and ``match`` gets the build and a note."""
+    if result.windows is None:
         return []
     dropped = []
     for f in network:
-        if (f.host, f.plugin_id, f.via) != (result.host, EOL_PLUGIN_ID, VIA_PLUGIN_ID):
+        if f.host != result.host or f.plugin_id not in _NAMES_A_BUILD or f.via.startswith("ssh:"):
             continue
-        seen = _finding_build(f)
+        seen = finding_build(f)
         if seen is not None and not same_files(seen, result.windows.build):
-            match.notes.append(
-                f"port {f.port} shows Windows build {seen}, the login build"
-                f" {result.windows.build}: the SSH port may lead to another machine"
-            )
+            if match.other_build is None:
+                match.other_build = seen
+                match.notes.append(
+                    f"port {f.port} shows Windows build {seen}, the login build"
+                    f" {result.windows.build}: the SSH port may lead to another machine"
+                )
+            continue
+        if f.plugin_id != EOL_PLUGIN_ID or not match.release:
             continue
         # The login knows which release it is. When it could not judge that release's
         # support, it still answers a finding about another one.

@@ -185,6 +185,24 @@ _SUSE_ANNOUNCEMENT = re.compile(r"SUSE-(SU|RU|FU|OU)-([0-9]{4}):([0-9]{1,6})-([0
 
 
 @dataclass(frozen=True, slots=True)
+class WindowsFix:
+    """One row of Microsoft's Security Update Guide: this CVE is fixed for this Windows
+    release by this update (``vulndb/sources/msrc.py``)."""
+
+    document: str  # Microsoft's id of the monthly document, "2026-Dec"
+    month: str  # "2026-12"
+    release: str  # key of matching/windows.py: "server-2022", "11-24h2"
+    arch: str  # "x64", "arm64", "x86"; "" for Windows Server
+    cve_id: str
+    # "ordinary", "hotpatch", "standalone", "servicing"; .NET Framework's rows are
+    # "dotnet-4.8" (with the update's own revision) or "dotnet" when no version is named
+    kind: str
+    revision: int  # 6019 in 10.0.20348.6019; 0 when the row names no build
+    kb: str  # "5143584"; "" when the row names none
+    component: str  # Microsoft's name of the part, "OpenSSH for Windows"
+
+
+@dataclass(frozen=True, slots=True)
 class SyncState:
     source: str
     last_success: str = ""

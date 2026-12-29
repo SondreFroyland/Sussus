@@ -473,7 +473,7 @@ class EngagementStore:
                 for f in findings
             ],
         )
-        self._db.commit()
+        self._commit()
 
     def delete_findings(self, scan_id: str, finding_ids: Iterable[str]) -> None:
         """Remove findings of one scan that a later step replaced (``windows.correlate``)."""
@@ -481,7 +481,7 @@ class EngagementStore:
             "DELETE FROM findings WHERE scan_id = ? AND id = ?",
             [(scan_id, key) for key in finding_ids],
         )
-        self._db.commit()
+        self._commit()
 
     def findings(self, scan_id: str) -> list[Finding]:
         rows = self._db.execute(
@@ -511,7 +511,7 @@ class EngagementStore:
             "INSERT OR REPLACE INTO scan_info(scan_id, data) VALUES (?, ?)",
             (scan_id, json.dumps(info, sort_keys=True)),
         )
-        self._db.commit()
+        self._commit()
 
     def scan_info(self, scan_id: str) -> dict[str, Any]:
         """The scan's info object; empty for a scan made before schema 2."""
@@ -547,7 +547,7 @@ class EngagementStore:
                 if r.site or r.moved_to
             ],
         )
-        self._db.commit()
+        self._commit()
 
     def asked_sites(self, host: str) -> list[tuple[int, str]]:
         """The (port, name) pairs by which any scan of this store asked ``host``."""
@@ -772,7 +772,8 @@ class EngagementStore:
 
     @contextlib.contextmanager
     def whole(self) -> Iterator[None]:
-        """What a comparison keeps, all of it or nothing, while no other process writes."""
+        """What matching or a comparison keeps, all of it or nothing: a host's record says what
+        its findings say. No other process writes meanwhile."""
         self._db.execute("BEGIN IMMEDIATE")
         self._in_whole = True
         try:
@@ -784,6 +785,19 @@ class EngagementStore:
             self._db.commit()
         finally:
             self._in_whole = False
+
+    @contextlib.contextmanager
+    def snapshot(self) -> Iterator[None]:
+        """One state for all reads inside, whatever another process stores meanwhile: a host's
+        record and its findings are of the same matching. Nothing inside may write."""
+        if self._db.in_transaction:  # nested, or inside ``whole()``
+            yield
+            return
+        self._db.execute("BEGIN")
+        try:
+            yield
+        finally:
+            self._db.rollback()
 
     def _commit(self) -> None:
         if not self._in_whole:
@@ -832,13 +846,13 @@ class EngagementStore:
         )
         self._commit()
 
-    def watch_findings(self, scan_id: str) -> list[WatchFinding]:
-        """Those that still hold; empty before schema 9."""
+    def watch_findings(self, scan_id: str, *, ended: bool = False) -> list[WatchFinding]:
+        """Those that still hold, and with ``ended`` the others too; empty before schema 9."""
         try:
             rows = self._db.execute(
                 "SELECT finding_id, found_at, updated_at, data FROM watch_findings "
-                "WHERE scan_id = ? AND gone_at IS NULL ORDER BY finding_id",
-                (scan_id,),
+                "WHERE scan_id = ? AND (gone_at IS NULL OR ?) ORDER BY finding_id",
+                (scan_id, ended),
             ).fetchall()
         except sqlite3.OperationalError:
             return []
@@ -855,6 +869,13 @@ class EngagementStore:
             ):
                 told.setdefault(finding_id, []).append(at)
         return told
+
+    def watch_made(self) -> list[dict[str, Any]]:
+        """Every finding that ``sussus watch`` made after a scan, once, as JSON."""
+        query = "SELECT data FROM watch_findings GROUP BY finding_id"
+        with contextlib.suppress(sqlite3.OperationalError):  # read-only, before schema 9
+            return [json.loads(data)["finding"] for (data,) in self._db.execute(query)]
+        return []
 
     def watch_found(self, finding_id: str) -> bool:
         """Whether ``sussus watch`` found this one after a scan."""
@@ -981,11 +1002,11 @@ class EngagementStore:
 
     def save_ssh_host(self, scan_id: str, host: str, data: dict[str, object]) -> None:
         """Store what the SSH stage learned about one host, replacing an earlier run."""
-        with self._db:
-            self._db.execute(
-                "INSERT OR REPLACE INTO ssh_hosts(scan_id, host, data) VALUES (?, ?, ?)",
-                (scan_id, host, json.dumps(data, sort_keys=True)),
-            )
+        self._db.execute(
+            "INSERT OR REPLACE INTO ssh_hosts(scan_id, host, data) VALUES (?, ?, ?)",
+            (scan_id, host, json.dumps(data, sort_keys=True)),
+        )
+        self._commit()
 
     def ssh_hosts(self, scan_id: str) -> list[dict[str, Any]]:
         """The SSH stage's host records; empty for a scan or store before schema 5."""

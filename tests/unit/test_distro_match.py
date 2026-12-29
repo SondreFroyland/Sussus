@@ -209,7 +209,7 @@ class TestHost:
             "modules_not_checked": 0,
             "unchecked_sources": [],
             "upstream_fixes": None,
-            "eol_checked": None,  # Windows only
+            "eol_checked": False,  # no endoflife.date data here
             "notes": [],
         }
         # The id is stable per host and source package.

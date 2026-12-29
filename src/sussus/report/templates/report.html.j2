@@ -373,6 +373,9 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
     </tbody>
   </table>
   {% endif %}
+  {% for why, servers in gaps.openssh.items() %}
+  <p>{{ t('gaps_openssh_' ~ why) }} <span class="mono">{{ servers }}</span></p>
+  {% endfor %}
 
   <h3>{{ t('vulndb_heading') }}</h3>
   <p>{{ vulndb.text }}</p>
@@ -440,7 +443,7 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
         <dt>{{ t('f_priority') }}</dt><dd><strong>{{ f.priority }}</strong></dd>
         <dt>{{ t('f_severity') }}</dt><dd><span class="badge {{ f.css }}">{{ f.severity }}</span>{% if f.severity_source %} <span class="muted small">{{ f.severity_source }}</span>{% endif %}</dd>
         <dt>{{ t('f_confidence') }}</dt><dd>{{ f.confidence }}</dd>
-        <dt>{{ t('f_kev') }}</dt><dd>{% if f.kev %}<span class="badge sev-critical">{{ t('kev_yes') }}</span>{% else %}{{ t('no') }}{% endif %}</dd>
+        <dt>{{ t('f_kev') }}</dt><dd>{% if f.kev %}<span class="badge sev-critical">{{ t('kev_yes') }}</span>{% else %}{{ f.no_kev }}{% endif %}</dd>
         <dt>{{ t('f_target') }}</dt><dd class="mono">{{ f.target }}</dd>
         <dt>{{ t('f_epss') }}</dt><dd>{{ f.epss if f.epss else '–' }}</dd>
         {% if f.hostname %}<dt>{{ t('f_hostname') }}</dt><dd class="mono">{{ f.hostname }}</dd>{% endif %}
@@ -611,7 +614,7 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
         <td>{{ s.os }}</td>
         <td class="mono small">{{ s.kernel }}{% if s.kernel_package %}<br><span class="muted">{{ s.kernel_package }}</span>{% endif %}</td>
         <td class="num">{% if s.logged_in %}{% if not s.windows %}{{ s.packages }}{% endif %}{% if not s.complete %} <span class="flag">{{ t('ssh_incomplete') }}</span>{% endif %}{% endif %}</td>
-        <td class="small">{% if s.advisory_data %}{{ s.missing }} {{ t('ssh_missing') }}<br><span class="muted">{{ s.no_fix }} {{ t('ssh_no_fix') }} ({{ s.release }})</span>{% if s.upstream is not none %}<br><span class="muted">{{ s.upstream }} {{ t('ssh_upstream') }}</span>{% endif %}{% elif s.logged_in and s.windows %}<span class="flag">{{ t('ssh_windows_updates') }}</span>{% elif s.logged_in %}<span class="flag">{{ s.unmatched }}</span>{% endif %}</td>
+        <td class="small">{% if s.windows %}{% for line in s.windows_updates %}<span class="{{ 'flag' if line.flag else 'muted' }}">{{ line.text }}</span>{% if not loop.last %}<br>{% endif %}{% endfor %}{% elif s.advisory_data %}{{ s.missing }} {{ t('ssh_missing') }}<br><span class="muted">{{ s.no_fix }} {{ t('ssh_no_fix') }} ({{ s.release }})</span>{% if s.upstream is not none %}<br><span class="muted">{{ s.upstream }} {{ t('ssh_upstream') }}</span>{% endif %}{% elif s.logged_in %}<span class="flag">{{ s.unmatched }}</span>{% endif %}</td>
         {% if ssh_config %}<td class="small">{% if s.config %}{% if s.sshd_checked %}{{ t('ssh_sshd_checked') }}{% else %}<span class="flag">sshd_config: {{ t('ssh_not_checked') }}</span> <span class="muted">({{ s.sshd_reason }})</span>{% endif %}<br>{% if s.ww_checked %}{% if s.ww_at_least %}&ge; {% endif %}{{ s.ww_count }} {{ t('ssh_ww_paths') }}{% if s.ww_partial %} <span class="flag">{{ t('ssh_partial') }}</span>{% endif %}{% else %}<span class="flag">find: {{ t('ssh_not_checked') }}</span> <span class="muted">({{ s.ww_reason }})</span>{% endif %}{% if s.sudo %}<br>{% if s.sudo_checked %}{{ t('ssh_sudo_used') }}{% else %}<span class="flag">sudo: {{ t('ssh_not_checked') }}</span> <span class="muted">({{ s.sudo_reason }})</span>{% endif %}{% endif %}{% endif %}</td>{% endif %}
         <td class="mono small">{{ s.commands }}</td>
       </tr>
@@ -620,7 +623,7 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
     </tbody>
   </table>
   {% if ssh_matching %}<p class="muted small">{{ t('ssh_matching') }}</p>{% endif %}
-  {% if ssh_windows %}<p class="muted small">{{ t('ssh_windows_text') }}{% if ssh_windows_eol %} {{ t('ssh_windows_eol') }}{% endif %}</p>{% endif %}
+  {% if ssh_windows %}<p class="muted small">{{ t('ssh_windows_text') }} {{ t('ssh_windows_compared' if ssh_windows_compared else 'ssh_windows_not_compared') }}{% if ssh_windows_eol %} {{ t('ssh_windows_eol') }}{% endif %}</p>{% endif %}
   {% if ssh_config_text %}<p class="muted small">{{ t('ssh_config_text') }}</p>{% endif %}
   {% if ssh_sudo_text %}<p class="muted small">{{ t('ssh_sudo_text') }}</p>{% endif %}
   <p class="muted small">{{ t('ssh_traces') }}</p>

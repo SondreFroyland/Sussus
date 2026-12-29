@@ -119,6 +119,19 @@ def test_summary_and_folded_matches(tmp_path: Path, lang: Lang, texts: tuple[str
     assert shown.count("<article") + folded.count("<article") == len(MATCHES)
 
 
+@pytest.mark.parametrize("source", ["kev", "nvd"])
+def test_no_kev_match_is_said_only_with_the_catalogue(tmp_path: Path, source: str) -> None:
+    store, scan = _store(tmp_path, *(m for m in MATCHES if not m.kev))
+    store.update_scan_info(
+        scan, vulndb=[{"source": source, "last_success": NOW.isoformat(), "records": 1}]
+    )
+    report = build_report(store, scan, lang="en", plugins={}, now=NOW)
+    teamcity = report_to_dict(report)["programs"][0]
+    assert teamcity["kev"] == (0 if source == "kev" else None)
+    table = render_html(report).partition('<h3 id="programs">')[2].partition("</table>")[0]
+    assert ('<td class="num">–</td>' in table) is (source != "kev")  # noqa: RUF001
+
+
 def test_json_has_the_programs_and_every_finding(tmp_path: Path) -> None:
     store, scan = _store(tmp_path, *MATCHES)
     report = build_report(store, scan, lang="en", plugins={}, now=NOW)

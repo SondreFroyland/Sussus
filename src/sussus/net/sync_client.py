@@ -40,6 +40,8 @@ ALLOWED_HOSTS: Mapping[str, frozenset[str]] = {
     "storage.googleapis.com": frozenset(),
     # Canonical's Ubuntu OSV tarball (docs/data-sources.md, "OSV (distribution advisories)").
     "security-metadata.canonical.com": frozenset(),
+    # Microsoft's Security Update Guide (docs/data-sources.md, "MSRC (Windows updates)").
+    "api.msrc.microsoft.com": frozenset(),
 }
 
 MAX_REDIRECTS = 3

@@ -31,6 +31,8 @@ from sussus.matching.stored import Derived, listed_versions
 from sussus.matching.windows import EOL_PLUGIN_ID as WINDOWS_EOL_PLUGIN_ID
 from sussus.matching.windows import KEV_OTHER_PLUGIN_ID
 from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV_PLUGIN_ID
+from sussus.matching.windows_missing import DOTNET_PLUGIN_ID, UPDATE_PLUGIN_ID
+from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
 from sussus.ssh.inventory import SshHostResult
 from sussus.vulndb.db import VulnDb
 
@@ -52,6 +54,7 @@ class Doubt(StrEnum):
     VERSION_UNREAD = "version_unread"
     REBUILD = "rebuild"  # Red Hat has the fix, the host's own distribution names none
     SELF_UPDATING = "self_updating"
+    LATER_UPDATE = "later_update"  # Windows may have installed it by itself since the login
     NOT_SEEN = "not_seen"  # a newer scan saw something else at the address
 
 
@@ -60,6 +63,13 @@ SERIOUS_EPSS = 0.1
 LONG_FIXED = timedelta(days=90)
 END_OF_LIFE = frozenset({EOL_PLUGIN_ID, OS_EOL_PLUGIN_ID, WINDOWS_EOL_PLUGIN_ID})
 FROM_PACKAGES = frozenset({PACKAGE_PLUGIN_ID, UPSTREAM_PLUGIN_ID, NO_UPDATE_PLUGIN_ID})
+# What Windows Update installs, on a host that was logged in to.
+WINDOWS_UPDATES = frozenset({UPDATE_PLUGIN_ID, DOTNET_PLUGIN_ID})
+# Findings that can be there without a CVE: then the finding itself is what is told.
+_WITHOUT_CVE = FROM_PACKAGES | {OPENSSH_PLUGIN_ID}
+# Their ids name the build or the version, and the exploited flaws: one more of those makes
+# another finding of the same thing.
+_RENAMED = WINDOWS_UPDATES | {OPENSSH_PLUGIN_ID}
 _NOT_NEWS = frozenset({KEV_OTHER_PLUGIN_ID, REBOOT_PLUGIN_ID})
 _BY_SEVERITY = {
     Severity.CRITICAL: Step.SERIOUS,
@@ -102,6 +112,33 @@ _FOREIGN_RELEASE = re.compile(
     re.IGNORECASE,
 )
 _ENDED = re.compile(r"\bend-of-life since ([0-9]{4}-[0-9]{2}-[0-9]{2})\b")
+
+
+def thing(finding: Finding) -> str:
+    """What a finding is about, as what was told is remembered: its id, and for those whose
+    ids change with the data the place and the check. Otherwise the day one of the updates a
+    Windows host lacks starts to be exploited, all of them would be news."""
+    if finding.plugin_id not in _RENAMED:
+        return finding.id
+    return f"{finding.host}/{finding.proto}/{finding.port}/{finding.plugin_id}"
+
+
+def is_openssh_server(what: str) -> bool:
+    """Whether the thing is an OpenSSH server for Windows without its updates. Only a login
+    tells which flaws it has: without one the finding names none, and is of the same thing."""
+    return what.endswith(f"/{OPENSSH_PLUGIN_ID}")
+
+
+def told_step(what: str, told: Mapping[str, Step], cve: str) -> Step:
+    """The step at which a vulnerability of a ``thing`` was told. An OpenSSH server for Windows
+    can have been told as a whole (""): naming its flaws for the first time is no news at the same
+    step, and the finding without them is none after they were named."""
+    if is_openssh_server(what):
+        if not cve:
+            return Step.EXPLOITED if told else Step.NONE
+        if told.keys() == {""}:
+            return told[""]
+    return told.get(cve, Step.NONE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -269,6 +306,12 @@ def _day(text: str) -> date | None:
         return None
 
 
+def _patch_day(day: date) -> date:
+    """The second Tuesday of a month, when Microsoft's updates come."""
+    first = day.replace(day=1)
+    return first + timedelta(days=(1 - first.weekday()) % 7 + 7)
+
+
 class Judge:
     """Rates findings with one database, and remembers each CVE."""
 
@@ -283,6 +326,27 @@ class Judge:
             # An entry with an unreadable date is still an entry: it was always there.
             self._added[cve] = None if entry is None else _day(entry.date_added) or date.min
         return self._added[cve]
+
+    def came_after(self, cve: str, read: date, month: str, had: str, monthly: bool = False) -> bool:
+        """Whether Microsoft's update against a flaw came out on the day a Windows host was
+        read, or later. ``month``: the one that update belongs to. ``had``: the month of the
+        update the host had. ``monthly``: it is the month's own update, whose day is known."""
+        if month and month != f"{read:%Y-%m}":
+            return month > f"{read:%Y-%m}"
+        if monthly:
+            return read <= _patch_day(read)
+        # In the month itself: before the day the updates come, or one beside them that a
+        # host with the month's own update lacked. No document tells the day of that one.
+        if month and (month == had or read <= _patch_day(read)):
+            return True
+        record = self._db.cve(cve)
+        published = _day(record.published) if record is not None else None
+        return published >= read if published is not None else not month
+
+    def rating(self, cves: Iterable[str]) -> tuple[Severity, bool]:
+        """Of several together: the severity, and whether any of them is in KEV."""
+        rating = rate(self._db, cves)
+        return rating.severity, rating.kev
 
     def rated(self, cve: str) -> Step:
         """By its score and its EPSS, whether it is exploited or not."""
@@ -304,7 +368,7 @@ class Judge:
             return [Item("", Step.LISTED, Doubt.PACKAGED) if packaged else Item("", Step.SERIOUS)]
         if not finding.cve:
             step = _BY_SEVERITY[finding.severity]
-            return [Item("", step)] if step and finding.plugin_id in FROM_PACKAGES else []
+            return [Item("", step)] if step and finding.plugin_id in _WITHOUT_CVE else []
         found = []
         for cve in dict.fromkeys(finding.cve):
             if self.in_kev_since(cve) is not None:

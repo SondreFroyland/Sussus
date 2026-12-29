@@ -18,10 +18,10 @@ The suggestion, first rule that applies:
    or failed (``error``), the checks or a web application's tests did not run to
    their end or the checks were turned off (``report.verdict.scan_stage_gaps``), or
    the engagement's ``ssh`` section names the host and the login did not happen,
-   the run did not finish, the packages read were compared with nothing (no
-   vulnerability database, or no advisories for the distribution), or the host
-   runs Windows, where nothing judges yet which updates are missing
-   (``ssh.inventory.ssh_gaps``).
+   the run did not finish or the packages read were compared with nothing (no
+   vulnerability database, or no advisories for the distribution;
+   ``ssh.inventory.ssh_gaps``), or the updates of a Windows host are not known
+   (``matching/windows_gaps.py``).
    A host that could not be fully checked is never called "most likely not
    vulnerable".
 3. **likely_not_vulnerable**: nothing above; only low and informational
@@ -150,13 +150,15 @@ def assess(
     runs: Iterable[CheckRun],
     stages: Iterable[StageGap],
     ssh: Iterable[SshGap],
+    untold: Iterable[str] = (),
 ) -> Assessment:
     """The suggested level for ``host``.
 
     ``findings`` are the scan's open findings (false positives already left
     out); only those on ``host`` are read, and the same for ``runs``,
     ``stages`` (checks and web applications not run to the end) and ``ssh``
-    (the scan's SSH gaps)."""
+    (the scan's SSH gaps). ``untold``: checks of ``host`` without a check run that could
+    not tell."""
     mine = [f for f in findings if f.host == host.address]
     serious_firm, kev_firm = _firm(mine)
     if serious_firm or kev_firm:
@@ -178,9 +180,10 @@ def assess(
         reasons.append(Reason("notable", len(notable), _examples(notable)))
     if not host.complete:
         reasons.append(Reason("host_incomplete", 1, (host.note,) if host.note else ()))
-    if gaps:
-        named = tuple(dict.fromkeys(f"{r.plugin_id} ({r.port})" for r in gaps))
-        reasons.append(Reason("check_gaps", len(gaps), named[:MAX_EXAMPLES]))
+    named = [f"{r.plugin_id} ({r.port})" for r in gaps] + list(untold)
+    if named:
+        examples = tuple(dict.fromkeys(named))[:MAX_EXAMPLES]
+        reasons.append(Reason("check_gaps", len(named), examples))
     reasons += _stage_reasons([gap for gap in stages if host.address in gap.hosts])
     reasons += [ssh_reason(gap) for gap in ssh if gap.host == host.address]
     if reasons:

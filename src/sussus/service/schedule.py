@@ -10,20 +10,39 @@ A run never asks anything: every secret it needs is in a file the operator chose
 
 from __future__ import annotations
 
+import dataclasses
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Set
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from sussus.audit.log import AuditError, AuditLog
 from sussus.engagement.models import EngagementError, LoadedEngagement, load_engagement
-from sussus.findings.models import Severity
-from sussus.report.diff import ScanSnapshot, diff_scans
+from sussus.findings.models import REST, Finding, Severity
+from sussus.matching.stored import MATCHED_PLUGIN_IDS
+from sussus.matching.windows_gaps import read_another
+from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
+from sussus.plugins.programs import PRODUCT_CHECK
+from sussus.report.diff import (
+    Change,
+    DiffEntry,
+    DiffResult,
+    ScanSnapshot,
+    diff_scans,
+    held_back,
+    new_names,
+    same_weakness,
+    says_again,
+    shown_gone,
+    site_names,
+)
+from sussus.report.verdict import scan_ssh_gaps, scan_stage_gaps
 from sussus.scan.profiles import ProfileError, ScanProfile, get_profile, load_profiles
 from sussus.schedule import model, notice
 from sussus.schedule.model import Schedule, ScheduleError
+from sussus.scope.targets import normalize_hostname
 from sussus.service.report import ReportError, write_reports
 from sussus.service.scan import (
     ScanAborted,
@@ -41,10 +60,13 @@ from sussus.service.scan import (
     web_plan,
 )
 from sussus.ssh.credentials import CredentialsFileError, load_credentials, read_credentials_file
+from sussus.ssh.inventory import LOGGED_IN, SshGap
+from sussus.ssh.windows import NEEDED
 from sussus.store.db import EngagementStore
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.sync import stale_sources
 from sussus.watch.compare import decided_by, told_before, told_by
+from sussus.watch.steps import Step, thing
 
 Prompt = Callable[[str], str]
 # Sends the counts-only headline to the desktop; True when it was shown. Given by the
@@ -236,6 +258,7 @@ class RunResult:
     shown: bool | None = None  # the desktop notification; None: none was to be shown
     written: bool = False  # the notice was written to notices.jsonl
     lines: list[str] = field(default_factory=list)
+    held_back: list[str] | None = None  # None: the run did not get as far as its notice
 
 
 def _refuse(schedule: Schedule, result: RunResult, reason: str, identity: dict[str, str]) -> None:
@@ -257,11 +280,367 @@ def _refuse(schedule: Schedule, result: RunResult, reason: str, identity: dict[s
 def _previous_scan(
     store: EngagementStore, engagement_id: str, name: str, current: str
 ) -> str | None:
-    found = None
-    for scan in store.scans(engagement_id):
-        if scan.id != current and store.scan_info(scan.id).get("schedule") == name:
-            found = scan.id
-    return found
+    return next(iter(_earlier_runs(store, engagement_id, name, current)), None)
+
+
+# How a notice words the reasons of ``SshGap`` that are no login result.
+_GAP_REASONS = {
+    "not_in_scan": "not among the scanned hosts",
+    "no_result": "no result",
+    "package_list": "package list not read to its end",
+    "module_streams": "module streams not read",
+}
+
+
+def _no_list_to_read(gap: SshGap, scan: ScanSnapshot) -> bool:
+    """The host answered, and Sussus knows no package database for its system."""
+    record = scan.ssh_hosts.get(gap.host) or {}
+    return (
+        gap.reason == "package_list"
+        and record.get("package_format") is None
+        and bool(record.get("os") or record.get("kernel"))
+    )
+
+
+def _login_problems(store: EngagementStore, scan: ScanSnapshot) -> dict[str, str]:
+    """Hosts the scan was to log in to and did not read to the end, with the reason: those the
+    report names under Coverage gaps, and on Windows also what gave no answer. Not a host that
+    was read, and whose packages no source of advisories covers, or whose system has no package
+    database that Sussus knows: that is the same every night."""
+    records = list(scan.ssh_hosts.values())
+    gaps = scan_ssh_gaps(records, store.tasks(scan.scan.id), scan.hosts, scan.info)
+    problems = {
+        gap.host: _GAP_REASONS.get(gap.reason, gap.reason)
+        for gap in gaps
+        if gap.key != "ssh_not_matched" and not _no_list_to_read(gap, scan)
+    }
+    for host, record in scan.ssh_hosts.items():
+        if record.get("status") != LOGGED_IN or record.get("platform") != "windows":
+            continue
+        if any(c.get("error") for c in record.get("commands") or []):
+            continue  # the gap names the command
+        info = record.get("windows") or {}
+        unread = [command for command, name in NEEDED.items() if info.get(name) is None]
+        dotnet = (record.get("matching") or {}).get("dotnet") or {}
+        if not unread and dotnet.get("reason") == "not_read":
+            unread = ["win-dotnet"]
+        if unread:
+            problems[host] = f"no answer from {', '.join(unread)}"
+    return problems
+
+
+def _not_to_the_end(store: EngagementStore, scan: ScanSnapshot) -> list[str]:
+    """Hosts whose port scan, checks or web application tests did not finish, as the report
+    names them under Coverage gaps. A web application no host was found for is named itself."""
+    names = [h.address for h in scan.hosts if not h.complete]
+    records = list(scan.ssh_hosts.values())
+    completed = scan.scan.status == "completed"
+    tasks = store.tasks(scan.scan.id)
+    for gap in scan_stage_gaps(tasks, scan.hosts, scan.info, records, completed=completed):
+        if gap.key != "checks_off":  # the operator's choice, and the same every night
+            names += gap.hosts or (gap.web_target,)
+    return list(dict.fromkeys(names))
+
+
+# In a run's scan_info: the ids of the findings its notice left open; None until it was made.
+HELD_BACK = "held_back"
+
+
+def _earlier_runs(store: EngagementStore, engagement_id: str, name: str, current: str) -> list[str]:
+    """The schedule's runs before ``current`` whose notice was made, the newest first. One that
+    died before that told nobody what it found. (Runs from before this was recorded count.)"""
+    scans = [s.id for s in store.scans(engagement_id)]
+    if current in scans:
+        scans = scans[: scans.index(current)]
+    infos = [(scan_id, store.scan_info(scan_id)) for scan_id in reversed(scans)]
+    return [
+        scan_id
+        for scan_id, info in infos
+        if info.get("schedule") == name and info.get(HELD_BACK, []) is not None
+    ]
+
+
+def _unfinished(
+    store: EngagementStore, engagement_id: str, name: str, previous: str | None, current: str
+) -> int:
+    """How many of the schedule's runs since ``previous``, the last one whose notice was made,
+    ended before theirs."""
+    scans = [s.id for s in store.scans(engagement_id)]
+    start = 0 if previous is None else scans.index(previous) + 1
+    between = scans[start : scans.index(current)]
+    return sum(store.scan_info(scan_id).get("schedule") == name for scan_id in between)
+
+
+class Judged(NamedTuple):
+    """What the earlier run that could tell of a finding said."""
+
+    run: str
+    had_it: bool
+    new_at: tuple[str, ...]  # the names where it looked, and did not have it
+
+
+def _news(
+    store: EngagementStore,
+    engagement_id: str,
+    name: str,
+    diff: DiffResult,
+    new: ScanSnapshot,
+    judged_by: dict[str, Judged] | None = None,
+) -> tuple[list[Finding], list[str]]:
+    """The findings to tell, and the ids of those held back: a login that read less than an
+    earlier one makes findings appear that may not be news. They are asked about again in the
+    next run, against the last run that did not hold them back, so that a poor night delays
+    news and does not lose it. ``judged_by`` gets what the run that had the answer said, by
+    finding id."""
+    again = set(store.scan_info(diff.old.id).get(HELD_BACK) or ())
+    asked = [
+        e.finding
+        for e in diff.entries
+        if e.change is Change.NEW
+        or (e.change is Change.UNCHANGED and e.previous is not None and e.previous.id in again)
+    ]
+    standing: dict[str, str] = {}
+    due = _logins_due(store, new)
+    # One earlier run in memory at a time: there can be hundreds.
+    for scan_id in _earlier_runs(store, engagement_id, name, new.scan.id):
+        left = [f for f in asked if f.id not in standing]
+        if not left:
+            break
+        run = ScanSnapshot.from_store(store, scan_id)
+        held = set(run.info.get(HELD_BACK) or ())
+        on_host: dict[str, list[Finding]] = {f.host: [] for f in left}
+        for g in run.findings:
+            if g.host in on_host:
+                on_host[g.host].append(g)
+        views = {host: dataclasses.replace(run, findings=found) for host, found in on_host.items()}
+        for f in left:
+            view = views[f.host]
+            if answer := _standing(f, new, view, held, due):
+                standing[f.id] = answer
+                if judged_by is not None:
+                    same = _same(f, new, view)
+                    new_at = tuple(new_names(f, same, view, new))
+                    judged_by[f.id] = Judged(scan_id, bool(same), new_at)
+    told = [f for f in asked if standing.get(f.id, "news") == "news"]
+    other = {f.id for f in told}
+    servers = [f for f in new.findings if f.plugin_id == OPENSSH_PLUGIN_ID and f.host in due]
+    for f in servers:
+        if f.cve and f.id not in other and _answered_by_login(store, engagement_id, name, new, f):
+            standing[f.id] = "held"
+    return told, [f.id for f in new.findings if standing.get(f.id) == "held"]
+
+
+def _answered_by_login(
+    store: EngagementStore, engagement_id: str, name: str, new: ScanSnapshot, f: Finding
+) -> bool:
+    """Whether the last login that read the host's OpenSSH packages answered what this scan
+    says of the server from the network: it is a build from GitHub."""
+    for scan_id in _earlier_runs(store, engagement_id, name, new.scan.id):
+        windows = _login_of(store, scan_id, f.host).get("windows") or {}
+        if windows.get("openssh_packages") is not None:
+            return held_back(f, ScanSnapshot.from_store(store, scan_id), new)
+    return False
+
+
+def _known(diff: DiffResult, news: list[Finding], held: list[str]) -> list[DiffEntry]:
+    """The new scan's findings that are no news, and not held back either."""
+    other = {f.id for f in news} | set(held)
+    return [
+        entry
+        for entry in diff.entries
+        if entry.change in (Change.NEW, Change.UNCHANGED) and entry.finding.id not in other
+    ]
+
+
+def _urgency(
+    store: EngagementStore,
+    engagement_id: str,
+    diff: DiffResult,
+    new: ScanSnapshot,
+    news: list[Finding],
+    known: list[DiffEntry],
+    judged_by: Mapping[str, Judged],
+) -> notice.Urgency:
+    """What was told of the new scan's findings until now (docs/new-cves.md section 5)."""
+    history = _History(store, engagement_id, new)
+    first, last = history.scans[0], diff.old.id
+    now = told_by(store, new.scan.id)
+    steps, by_watch = history.told_since(last)
+    before, compared, kept = dict(steps), set(by_watch), {thing(f) for f in news}
+    new_at: dict[str, str] = {}
+
+    def count_from(run: str, what: str, *names: str) -> dict[str, Step]:
+        """What was told of ``what`` since ``run``, also under other ``names``."""
+        steps, by_watch = history.told_since(run)
+        if what in by_watch:
+            compared.add(what)
+        told: dict[str, Step] = {}
+        for name in (*names, what):
+            told |= steps.get(name, {})
+        return told
+
+    for finding in news:
+        what = thing(finding)
+        judged = judged_by.get(finding.id, Judged(first, False, ()))
+        if judged.run != last:
+            before[what] = count_from(judged.run, what)
+        # What was told of it at one name says nothing about another.
+        told_at = history.told_since(judged.run)[1].get(what, set())
+        if (judged.had_it or told_at) and (added := set(judged.new_at) - told_at):
+            compared.discard(what)
+            new_at[finding.id] = site_names(added)
+    for entry in known:
+        finding, previous, what = entry.finding, entry.previous, thing(entry.finding)
+        names = () if previous is None else (thing(previous),)  # it may have got another id
+        # The last run cannot tell when its login failed, for example.
+        judged = judged_by.get(finding.id, Judged(first, False, ()))
+        run = last if previous is not None else judged.run
+        told = count_from(run, what, *names)
+        if not history.kept_steps(run):
+            # Made without a database, or before the steps were kept (store schema 9).
+            earlier, had = history.last_that_kept(run, finding, {what, *names})
+            if earlier is None:
+                told = now.get(what, {}) | told  # told, unless something says at which step
+            elif had:
+                told = count_from(earlier, what, *names)
+            else:  # it was new in a run that could not know whether it is exploited
+                told = {c: min(s, Step.SERIOUS) for c, s in now.get(what, {}).items()} | told
+        before[what] = told
+        kept.add(what)
+        # One login names fewer flaws of the same Windows than another, and older data does.
+        # A finding without flaws that was told is not worse whatever that walk finds.
+        unnamed = bool(finding.cve) and told.keys() == {""}
+        if what != finding.id and (unnamed or notice.Urgency(before, now).worse(what)):
+            before[what] = count_from(history.same_since(finding), what)
+    return notice.Urgency(before, now, compared, decided_by(store, new.scan.id), kept, new_at)
+
+
+class _History:
+    """The engagement's scans before ``new``, asked for what they told and what they saw."""
+
+    def __init__(self, store: EngagementStore, engagement_id: str, new: ScanSnapshot) -> None:
+        self._store, self._engagement_id, self._new = store, engagement_id, new
+        scans = [scan.id for scan in store.scans(engagement_id)]
+        self.scans = scans[: scans.index(new.scan.id)]
+        self._infos = {scan_id: store.scan_info(scan_id) for scan_id in self.scans}
+        # A run that died before its notice told nobody anything, and no run told what it
+        # held back.
+        self._untold = {i: one[HELD_BACK] for i, one in self._infos.items() if HELD_BACK in one}
+        self._told: dict[str, tuple[dict[str, dict[str, Step]], dict[str, set[str]]]] = {}
+        self._had: dict[str, dict[str, set[str]]] = {}
+
+    def told_since(self, run: str) -> tuple[dict[str, dict[str, Step]], dict[str, set[str]]]:
+        if run not in self._told:
+            self._told[run] = told_before(
+                self._store, self._engagement_id, run, self._new, self._untold
+            )
+        return self._told[run]
+
+    def kept_steps(self, run: str) -> bool:
+        return "matching" in self._infos[run]
+
+    def last_that_kept(
+        self, run: str, finding: Finding, names: Set[str]
+    ) -> tuple[str | None, bool]:
+        """The last scan before ``run`` that kept its steps and could tell of ``finding``, and
+        whether it had it, also under other ``names``. Not one that held it back, or that died
+        before its notice. One without it can tell only when the check ran there, by every name
+        of the finding that it asked by: a scan of another host cannot, nor a check that was
+        sent on to a site that gave no answer."""
+        asked = (finding.host, finding.proto, finding.port, finding.plugin_id)
+        # The checks of a web program and the matching have one run for all names.
+        whole = finding.via == PRODUCT_CHECK or finding.plugin_id in MATCHED_PLUGIN_IDS
+        sites = {""} if whole else set(finding.sites or ("",))
+        without = None
+        for scan_id in reversed(self.scans[: self.scans.index(run)]):
+            held = self._untold.get(scan_id, ())
+            if held is None or not self.kept_steps(scan_id):
+                continue
+            if scan_id not in self._had:
+                had = self._had[scan_id] = {}
+                for f in self._store.findings(scan_id):
+                    had.setdefault(thing(f), set()).add(f.id)
+            ids = {one for name in names for one in self._had[scan_id].get(name, ())}
+            if ids and not ids <= set(held):
+                return scan_id, True
+            if not ids:
+                without = without or scan_id
+                answers = {
+                    r.status
+                    for r in self._store.check_runs(scan_id)
+                    if (r.host, r.proto, r.port, r.plugin_id) == asked
+                    if r.site in sites and REST not in r.moved_to
+                }
+                if answers == {"ran"}:
+                    break
+        return without, False
+
+    def same_since(self, finding: Finding) -> str:
+        """The first scan after the last one that showed another build of the Windows host,
+        another .NET Framework or another OpenSSH server. What was told before that is of
+        something else: a flaw that comes back is news."""
+        record = self._new.ssh_hosts.get(finding.host) or {}
+        first = self._new.scan.id
+        for scan_id in reversed(self.scans):
+            if finding.plugin_id == OPENSSH_PLUGIN_ID:
+                then = ScanSnapshot.from_store(self._store, scan_id)
+                other = shown_gone(finding, self._new, then)
+            else:
+                other = read_another(finding, record, _login_of(self._store, scan_id, finding.host))
+            if other:
+                break
+            first = scan_id
+        return first
+
+
+def _login_of(store: EngagementStore, scan_id: str, host: str) -> dict[str, Any]:
+    return next((one for one in store.ssh_hosts(scan_id) if one.get("host") == host), {})
+
+
+def _logins_due(store: EngagementStore, new: ScanSnapshot) -> frozenset[str]:
+    """Where the scan was to log in: the hosts with a login result, and the hosts that the
+    report names as gaps. A name counts only when DNS gave no answer for it: another one is a gap
+    of the place it leads to, which may be a host that is down or an address out of scope."""
+    gaps = scan_ssh_gaps(
+        list(new.ssh_hosts.values()), store.tasks(new.scan.id), new.hosts, new.info
+    )
+    answered: dict[str, list[str]] = new.info.get("resolved_names") or {}
+    return frozenset(new.ssh_hosts) | (
+        {normalize_hostname(gap.host) for gap in gaps} - answered.keys()
+    )
+
+
+def _login_due(host: str, run: ScanSnapshot, due: frozenset[str]) -> bool:
+    """Whether a login was to tell of ``host``, so that a later one may. ``run`` is an earlier
+    scan: a listed name without an answer from DNS may still lead where it did then. One that
+    leads elsewhere now does not, and the host may be another machine."""
+    names: dict[str, list[str]] = run.info.get("resolved_names") or {}
+    return host in due or any(host in at and name in due for name, at in names.items())
+
+
+def _same(f: Finding, new: ScanSnapshot, run: ScanSnapshot) -> list[Finding]:
+    """The findings of an earlier ``run`` that say what ``f`` says, at any name."""
+    return [g for g in run.findings if says_again(f, new, g, run) or same_weakness(f, g)]
+
+
+def _standing(
+    f: Finding, new: ScanSnapshot, run: ScanSnapshot, held: set[str], due: frozenset[str]
+) -> str:
+    """What an earlier ``run`` says of ``f``: that it is "news", "known" or to be "held" back, or
+    "" when an older run has to tell. A login's finding is compared with the last run that could
+    tell, others with the last run. ``held``: what that run held back itself. ``due``: where
+    ``new`` was to log in. Nothing is held back elsewhere: no later login would tell it."""
+    if same := _same(f, new, run):
+        if held.issuperset(g.id for g in same):
+            return ""
+        return "news" if new_names(f, same, run, new) else "known"
+    if f.plugin_id in MATCHED_PLUGIN_IDS and run.info.get("vulndb") is None:
+        return ""  # it had no database, or the comparison with it failed
+    if held_back(f, run, new) and _login_due(f.host, run, due):
+        return "held"
+    if not f.via.startswith("ssh:") and f.plugin_id != OPENSSH_PLUGIN_ID:
+        return "news"
+    return "news" if shown_gone(f, new, run) else ""
 
 
 def run_schedule(
@@ -279,8 +658,19 @@ def run_schedule(
     data_dir = Path(schedule.data_dir)
     try:
         _run(path, schedule, result, identity, started)
+    except Exception as exc:
+        result.notice.status, result.notice.kind = "failed", "problem"
+        result.notice.problems.append(f"the run failed: {type(exc).__name__}")
+        raise
     finally:
         _deliver(schedule, result, data_dir, notify)
+        if result.held_back is not None and result.notice.scan_id is not None:
+            # The last step: from here on the next run compares with this one.
+            store = EngagementStore(store_path_for(data_dir, schedule.engagement_id))
+            try:
+                store.update_scan_info(result.notice.scan_id, **{HELD_BACK: result.held_back})
+            finally:
+                store.close()
     return result
 
 
@@ -372,7 +762,7 @@ def _scan(
     model.mark_run(path, started, scan_id)
     store = EngagementStore(store_path)
     try:
-        store.update_scan_info(scan_id, schedule=schedule.name)
+        store.update_scan_info(scan_id, schedule=schedule.name, **{HELD_BACK: None})
     finally:
         store.close()
     # The schedule's hours end like the engagement window: the scan stops and keeps
@@ -415,24 +805,28 @@ def _compare(
         new = ScanSnapshot.from_store(store, scan_id)
         old = None if previous is None else ScanSnapshot.from_store(store, previous)
         comparison = None if old is None else diff_scans(old, new)
-        urgency = None
-        if previous is not None:
-            told, compared = told_before(store, eng.info.id, previous, new)
-            kept = "matching" in store.scan_info(previous)
-            urgency = notice.Urgency(
-                told, told_by(store, scan_id), compared, decided_by(store, scan_id), kept
-            )
         result.notice.previous_scan = previous
-        notice.changes(
-            result.notice,
-            comparison,
-            [] if old is None else old.hosts,
-            new.hosts,
-            store.active_triage(started.date()),
-            schedule.notify.min_severity,
-            urgency,
-        )
-        incomplete = [h.address for h in new.hosts if not h.complete]
+        result.notice.previous_at = None if old is None else old.scan.started_at
+        unfinished = _unfinished(store, eng.info.id, schedule.name, previous, scan_id)
+        held: list[str] = []
+        if old is not None and comparison is not None:
+            judged_by: dict[str, Judged] = {}
+            news, held = _news(store, eng.info.id, schedule.name, comparison, new, judged_by)
+            known = _known(comparison, news, held)
+            notice.changes(
+                result.notice,
+                news,
+                old.hosts,
+                new.hosts,
+                store.active_triage(started.date()),
+                schedule.notify.min_severity,
+                _urgency(store, eng.info.id, comparison, new, news, known, judged_by),
+                [entry.finding for entry in known],
+                {e.finding.id: e.detail for e in comparison.entries if e.change is Change.NEW},
+            )
+        result.held_back = held
+        incomplete = _not_to_the_end(store, new)
+        no_login = _login_problems(store, new)
         lang = eng.report.language
         plugins = {p.meta.id: p.meta for p in request.plugins or ()}
         try:
@@ -465,6 +859,8 @@ def _compare(
         stale=stale,
         incomplete=incomplete,
         status=status,
+        no_login=no_login,
+        unfinished=unfinished,
     )
 
 

@@ -45,6 +45,7 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from typing import Any
 
 from sussus.findings.models import (
     Confidence,
@@ -62,7 +63,7 @@ from sussus.matching.versions import release_numbers
 from sussus.ssh.inventory import SshHostResult
 from sussus.ssh.parse import OsRelease, Package, is_module_build
 from sussus.vulndb.db import VulnDb
-from sussus.vulndb.models import DistroFix
+from sussus.vulndb.models import DistroFix, EolProduct, EolRelease
 
 PACKAGE_PLUGIN_ID = "ssh-package-update"
 OS_EOL_PLUGIN_ID = "os-eol"
@@ -231,15 +232,36 @@ class HostMatch:
     # Source packages that the advisory data says anything about. Not recorded: only for
     # what is compared now (watch/steps.py).
     covered: set[str] = field(default_factory=set)
-    # Windows: whether the end of support was judged for the host's edition
-    # (matching/windows_host.py); None on other systems.
+    # Whether the end of support was judged: on Windows for the host's edition
+    # (matching/windows_host.py). None in a Linux record from before 2026-12-26.
     eol_checked: bool | None = None
+    # Windows (matching/windows_missing.py), None on other systems: what was judged of
+    # Windows' own updates and of .NET Framework, or why it was not; and the CVEs of the
+    # network's guesses that the login answered ("fixed", "missing", "other_release"; in a
+    # scan that was matched twice also "undecided").
+    updates: dict[str, Any] | None = None
+    dotnet: dict[str, Any] | None = None
+    answered: dict[str, str] | None = None
+    # Windows: the build that the network showed, when it cannot be the login's machine.
+    other_build: int | None = None
+    # Windows past its end of support: whether the host gets Extended Security Updates. None
+    # when nothing read shows it.
+    esu: bool | None = None
+    # Not stored: support has ended, and the way on is "esu" or "upgrade".
+    support_ended: str = ""
     notes: list[str] = field(default_factory=list)
     findings: list[Finding] = field(default_factory=list)
     # Per package: vulnerabilities in KEV for which the distribution has no update.
     no_update: list[Finding] = field(default_factory=list)
 
     def record(self) -> dict[str, object]:
+        windows = {
+            "updates": self.updates,
+            "dotnet": self.dotnet,
+            "answered": self.answered,
+            "other_build": self.other_build,
+            "esu": self.esu,
+        }
         return {
             "release": self.release,
             "data": self.data,
@@ -255,6 +277,7 @@ class HostMatch:
             "upstream_fixes": self.upstream_fixes,
             "eol_checked": self.eol_checked,
             "notes": list(self.notes),
+            **{key: value for key, value in windows.items() if value is not None},
         }
 
 
@@ -1070,20 +1093,23 @@ def _newest(fmt: PackageFormat, versions: list[str]) -> str:
     return best
 
 
-def _os_eol_finding(db: VulnDb, result: SshHostResult, now: datetime) -> Finding | None:
-    os = result.os
-    if os is None:
+def _eol_cycle(db: VulnDb, os: OsRelease | None) -> tuple[EolProduct, EolRelease] | None:
+    """The host's release in endoflife.date's data."""
+    name = None if os is None else eol_product_name(os)
+    numbers = release_numbers(os.version_id) if os is not None and os.version_id else None
+    product = None if name is None or numbers is None else db.eol_product(name)
+    if product is None or numbers is None:
         return None
-    name = eol_product_name(os)
-    numbers = release_numbers(os.version_id) if os.version_id else None
-    if name is None or numbers is None:
-        return None
-    product = db.eol_product(name)
-    if product is None:
-        return None
-    today = now.astimezone(UTC).date()
     cycle = _cycle(product, numbers)
-    if cycle is None or not _is_eol(cycle, today):
+    return None if cycle is None else (product, cycle)
+
+
+def _os_eol_finding(
+    result: SshHostResult, product: EolProduct, cycle: EolRelease, now: datetime
+) -> Finding | None:
+    os = result.os
+    today = now.astimezone(UTC).date()
+    if os is None or not _is_eol(cycle, today):
         return None
     label = product.label or product.name
     since = f"since {cycle.eol_from}" if _date(cycle.eol_from) else "(no date given)"
@@ -1198,8 +1224,9 @@ def host_findings(db: VulnDb, result: SshHostResult, now: datetime) -> HostMatch
     match = HostMatch()
     if not result.logged_in:
         return match
-    eol = _os_eol_finding(db, result, now)
-    if eol is not None:
+    support = _eol_cycle(db, result.os)
+    match.eol_checked = support is not None
+    if support is not None and (eol := _os_eol_finding(result, *support, now)) is not None:
         match.findings.append(eol)
     release = release_key(result.os)
     match.release = release

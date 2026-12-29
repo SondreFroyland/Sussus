@@ -1,0 +1,172 @@
+"""What the report says of the updates of a logged-in Windows host (docs/ssh-windows.md 6.6),
+from the host's own record: the report does not read the vulnerability database."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from sussus.findings.models import Finding
+from sussus.matching.windows_gaps import openssh_untold, windows_gaps
+from sussus.matching.windows_missing import DOTNET_PLUGIN_ID, MAX_NAMED, UPDATE_PLUGIN_ID
+from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
+from sussus.report.i18n import format_count, label, month_label, t
+from sussus.report.model import Lang, ReportData
+
+MAX_UNDECIDED = 10  # CVEs named in the host's row; the JSON report has them all
+
+
+def _dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _int(value: object) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
+def _month(lang: Lang, value: object) -> str:
+    return month_label(lang, value) if isinstance(value, str) and value else "?"
+
+
+def _exploited(lang: Lang, judged: dict[str, Any]) -> str:
+    """How many are exploited; nothing when CISA's catalogue was not in the database."""
+    if judged.get("exploited") is None:
+        return ""
+    return t(lang, "win_exploited", n=format_count(lang, _int(judged.get("exploited"))))
+
+
+# What to say of the CVEs that the login left open, by the reason (matching/windows_update.py).
+_UNDECIDED = {
+    "not_in_hotpatch": "win_next_baseline",
+    "hotpatch_only": "win_hotpatch_only",
+    "kind_unknown": "win_undecided_kind",
+}
+
+
+def _undecided(lang: Lang, updates: dict[str, Any]) -> list[str]:
+    """One line per reason. The CVEs come exploited ones first."""
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for item in updates.get("undecided") or []:
+        if isinstance(item, dict):
+            key = _UNDECIDED.get(str(item.get("why")), "win_undecided")
+            groups.setdefault(key, []).append(item)
+    lines = []
+    for key, items in groups.items():
+        named = []
+        for u in items[:MAX_UNDECIDED]:
+            kbs = ", ".join(f"KB{kb}" for kb in u.get("kbs") or [])
+            named.append(f"{u.get('cve')} ({kbs})" if kbs else str(u.get("cve")))
+        more = len(items) - MAX_UNDECIDED
+        names = ", ".join(named) + (f" {t(lang, 'and_more', n=more)}" if more > 0 else "")
+        lines.append(t(lang, key, n=format_count(lang, len(items)), names=names))
+    return lines
+
+
+def update_lines(lang: Lang, record: dict[str, Any], report: ReportData) -> list[dict[str, Any]]:
+    """The cell of the SSH table: one line per thing to know, those to act on flagged."""
+    lines: list[dict[str, Any]] = []
+    matching, info = _dict(record.get("matching")), _dict(record.get("windows"))
+
+    def say(key: str, flag: bool = False, **values: Any) -> None:
+        lines.append({"text": t(lang, key, **values), "flag": flag})
+
+    def build(revision: object) -> str:
+        return f"{info.get('build')}.{revision}"
+
+    if not matching:
+        # "vulndb" is None when there was no database, and missing when matching never ran.
+        no_database = "vulndb" in report.info and report.info["vulndb"] is None
+        say("win_no_database" if no_database else "win_not_matched", True)
+        return lines
+    updates, dotnet = _dict(matching.get("updates")), _dict(matching.get("dotnet"))
+    if not updates.get("checked"):
+        reason = label(lang, "win_reason", str(updates.get("reason") or "not_judged"))
+        say("win_not_checked", True, reason=reason)
+    else:
+        missing, data = _int(updates.get("missing")), _month(lang, updates.get("data_month"))
+        undecided = _undecided(lang, updates)
+        if missing:
+            kev = _exploited(lang, updates)
+            say("win_missing", True, n=format_count(lang, missing), kev=kev, month=data)
+        elif any(_dict(u).get("why") != "elsewhere" for u in updates.get("undecided") or []):
+            say("win_none_shown", True, month=data)
+        else:
+            say("win_none_missing", month=data)
+        if n := _int(updates.get("undecided_exploited")):
+            say("win_undecided_exploited", True, n=format_count(lang, n))
+        if updates.get("data_ends"):
+            say("win_data_ends", True, month=data)
+        if updates.get("older_not_counted"):
+            say("win_older", True)
+        kind = updates.get("kind")
+        if kind == "hotpatch":
+            say("win_hotpatch", build=build(updates.get("baseline")))
+        elif kind != "ordinary":
+            read = isinstance(info.get("packages"), list)
+            say("win_kind_unknown" if read else "win_packages_not_read", True)
+        if updates.get("waiting"):
+            say("win_waiting", True, build=build(updates.get("waiting")))
+        lines += [{"text": text, "flag": True} for text in undecided]
+    if dotnet.get("checked"):
+        values: dict[str, Any] = {k: str(dotnet.get(k)) for k in ("version", "revision")}
+        if n := _int(dotnet.get("missing")):
+            kev = _exploited(lang, dotnet)
+            say("win_dotnet_missing", True, n=format_count(lang, n), kev=kev, **values)
+        elif not dotnet.get("undecided"):
+            say("win_dotnet_none", **values)
+        if n := len(dotnet.get("undecided") or []):
+            m = _int(dotnet.get("undecided_exploited"))
+            kev = t(lang, "win_exploited", n=format_count(lang, m)) if m else ""
+            say("win_dotnet_restart", True, n=format_count(lang, n), kev=kev, **values)
+    elif updates.get("checked"):
+        if dotnet.get("reason") == "in_windows":
+            say("win_dotnet_in_windows")
+        else:
+            reason = label(lang, "win_reason", str(dotnet.get("reason") or "not_judged"))
+            say("win_dotnet_not_checked", True, reason=reason)
+    if any(
+        item.finding.plugin_id == OPENSSH_PLUGIN_ID and item.finding.host == record.get("host")
+        for item in report.all_findings()
+    ):
+        say("win_openssh_outdated", True)
+    return lines
+
+
+def shown_cves(lang: Lang, f: Finding, report: ReportData) -> str:
+    """A finding's CVE list. A Windows host far behind lacks thousands of fixes: the
+    exploited ones, which come first, and the next few are named."""
+    part = {UPDATE_PLUGIN_ID: "updates", DOTNET_PLUGIN_ID: "dotnet"}.get(f.plugin_id)
+    if part is None:
+        return ", ".join(f.cve)
+    record = next((r for r in report.ssh_hosts if r.get("host") == f.host), {})
+    exploited = _int(_dict(_dict(record.get("matching")).get(part)).get("exploited"))
+    shown = f.cve[: exploited + MAX_NAMED]
+    more = len(f.cve) - len(shown)
+    return ", ".join(shown) + (
+        f" {t(lang, 'and_more', n=format_count(lang, more))}" if more else ""
+    )
+
+
+def open_windows_hosts(report: ReportData) -> list[str]:
+    """Hosts with a whole Windows login that still left the updates open, wholly or in part."""
+    named = {gap.host for gap in report.ssh_gaps}
+    records = {str(r.get("host")): r for r in report.ssh_hosts}
+    findings = [item.finding for item in report.all_findings()]
+    return [
+        host.address
+        for host in report.hosts
+        if host.address not in named
+        and {UPDATE_PLUGIN_ID, DOTNET_PLUGIN_ID}
+        & set(windows_gaps(host, records.get(host.address), findings))
+    ]
+
+
+def openssh_gaps(report: ReportData) -> dict[str, str]:
+    """The OpenSSH servers for Windows whose updates are not known, by the reason."""
+    records = {str(r.get("host")): r for r in report.ssh_hosts}
+    findings = [item.finding for item in report.all_findings()]
+    found: dict[str, list[str]] = {}
+    for host in report.hosts:
+        address = f"[{host.address}]" if ":" in host.address else host.address
+        for port, why in openssh_untold(host, records.get(host.address), findings).items():
+            found.setdefault(why, []).append(f"{address}:{port}")
+    return {why: ", ".join(servers) for why, servers in found.items()}

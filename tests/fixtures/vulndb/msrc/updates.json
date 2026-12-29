@@ -1,0 +1,95 @@
+{
+ "@odata.context": "https://api.msrc.microsoft.com/$metadata#Updates",
+ "value": [
+  {
+   "ID": "1999-Sep",
+   "Alias": "1999-Sep",
+   "DocumentTitle": "Mariner Release Notes",
+   "Severity": null,
+   "InitialReleaseDate": "1999-09-02T00:00:00Z",
+   "CurrentReleaseDate": "2026-11-16T22:14:32Z",
+   "CvrfUrl": "https://api.msrc.microsoft.com/cvrf/v3.0/cvrf/1999-Sep"
+  },
+  {
+   "ID": "2025-Nov",
+   "Alias": "2025-Nov",
+   "DocumentTitle": "November 2025 Security Updates",
+   "Severity": null,
+   "InitialReleaseDate": "2025-11-11T08:00:00Z",
+   "CurrentReleaseDate": "2026-12-08T14:06:03Z",
+   "CvrfUrl": "https://api.msrc.microsoft.com/cvrf/v3.0/cvrf/2025-Nov"
+  },
+  {
+   "ID": "2025-Oct",
+   "Alias": "2025-Oct",
+   "DocumentTitle": "October 2025 Security Updates",
+   "Severity": null,
+   "InitialReleaseDate": "2025-10-14T07:00:00Z",
+   "CurrentReleaseDate": "2026-12-24T01:06:27Z",
+   "CvrfUrl": "https://api.msrc.microsoft.com/cvrf/v3.0/cvrf/2025-Oct"
+  },
+  {
+   "ID": "2026-Aug",
+   "Alias": "2026-Aug",
+   "DocumentTitle": "August 2026 Security Updates",
+   "Severity": null,
+   "InitialReleaseDate": "2026-08-11T07:00:00Z",
+   "CurrentReleaseDate": "2026-12-26T01:08:06Z",
+   "CvrfUrl": "https://api.msrc.microsoft.com/cvrf/v3.0/cvrf/2026-Aug"
+  },
+  {
+   "ID": "2026-Dec",
+   "Alias": "2026-Dec",
+   "DocumentTitle": "December 2026 Security Updates",
+   "Severity": null,
+   "InitialReleaseDate": "2026-12-08T08:00:00Z",
+   "CurrentReleaseDate": "2026-12-26T01:20:41Z",
+   "CvrfUrl": "https://api.msrc.microsoft.com/cvrf/v3.0/cvrf/2026-Dec"
+  },
+  {
+   "ID": "2026-Jul",
+   "Alias": "2026-Jul",
+   "DocumentTitle": "July 2026 Security Updates",
+   "Severity": null,
+   "InitialReleaseDate": "2026-07-14T07:00:00Z",
+   "CurrentReleaseDate": "2026-12-26T01:07:34Z",
+   "CvrfUrl": "https://api.msrc.microsoft.com/cvrf/v3.0/cvrf/2026-Jul"
+  },
+  {
+   "ID": "2026-Nov",
+   "Alias": "2026-Nov",
+   "DocumentTitle": "November 2026 Security Updates",
+   "Severity": null,
+   "InitialReleaseDate": "2026-11-10T08:00:00Z",
+   "CurrentReleaseDate": "2026-12-26T01:10:12Z",
+   "CvrfUrl": "https://api.msrc.microsoft.com/cvrf/v3.0/cvrf/2026-Nov"
+  },
+  {
+   "ID": "2026-Oct",
+   "Alias": "2026-Oct",
+   "DocumentTitle": "October 2026 Security Updates",
+   "Severity": null,
+   "InitialReleaseDate": "2026-10-13T07:00:00Z",
+   "CurrentReleaseDate": "2026-12-26T01:10:00Z",
+   "CvrfUrl": "https://api.msrc.microsoft.com/cvrf/v3.0/cvrf/2026-Oct"
+  },
+  {
+   "ID": "2026-Sep",
+   "Alias": "2026-Sep",
+   "DocumentTitle": "September 2026 Security Updates",
+   "Severity": null,
+   "InitialReleaseDate": "2026-09-08T07:00:00Z",
+   "CurrentReleaseDate": "2026-12-26T01:08:56Z",
+   "CvrfUrl": "https://api.msrc.microsoft.com/cvrf/v3.0/cvrf/2026-Sep"
+  },
+  {
+   "ID": "Dec-2026",
+   "Alias": "Dec-2026",
+   "DocumentTitle": "December 2026 Early Security Updates",
+   "Severity": null,
+   "InitialReleaseDate": "2026-12-03T08:00:00Z",
+   "CurrentReleaseDate": "2026-12-08T08:00:00Z",
+   "CvrfUrl": "https://api.msrc.microsoft.com/cvrf/v3.0/cvrf/Dec-2026"
+  }
+ ]
+}

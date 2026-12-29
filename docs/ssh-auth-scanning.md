@@ -141,6 +141,8 @@ SSH login: level INVENTORY as 'sussus-scan' (credential ops-key) on 10.20.0.10, 
            a Windows host instead gets only: reg.exe query, eight times (build, revision, type, edition, update packages, .NET version, OpenSSH, pending restart)
 ```
 
+At level `config` one more line says that a Windows host gets ten more commands, one named setting each.
+
 `scan_authorized` records the effective SSH plan (level, targets, users, credential names,
 host-key source; never a secret). A resume with another effective plan is refused, as with
 profiles and the web plan. A resumed scan redoes a host's SSH stage as a whole if it did

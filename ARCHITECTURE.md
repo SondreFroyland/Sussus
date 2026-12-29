@@ -4416,3 +4416,20 @@ Fixed in the lab:
 - The network checks counted a silent server as a refusal, which would have hidden the login's finding. Both were fixed on 2026-12-26, before this note.
 
 **Not verified.** Server 2016 and 2019, Windows 10, a domain member, and settings that come from a policy or from Intune (section 8 of the note).
+
+### Settings on Windows hosts: ten values, three findings (2026-12-29)
+
+**Why.** Phase W4 of `docs/ssh-windows.md`. The owner asked for the build and has not answered the note's questions 1 to 3. The note says what an unanswered question means: what 1 to 3 decide is left out, 4 and 5 are built as recommended (`docs/ssh-windows-config.md`, section 10).
+
+**Decided.**
+
+- **Ten commands more at level `config`, one named value each.** Never a whole key: some of these keys hold a logon notice, the names of servers or a password.
+- **`reg.exe`'s error text leaves `net/ssh.py` as a number only.** It ends with 1 for an absent value, an absent key and a refused one. What it prints on standard output and which of the login's error texts it used tell the three apart, in any language. The text itself is not kept: it is the host's.
+- **Three findings**: `windows-smb1-on` and `windows-nla-off` (Medium), `windows-lsa-protection-off` (Low, only when somebody switched it off). All `probable`: Sussus reads a setting, not what the host does.
+- **What a server answers counts more than a setting.** Where `smbv1-enabled` or `rdp-no-nla` found the weakness, its finding gets the setting as evidence. Where every port of it refused, there is no finding. Otherwise the login's finding stands. Nothing is combined when the network showed a build that cannot be the login's machine.
+- **They are made in the last step of a scan, with or without a database**, and carry `via` `ssh:settings`. The findings that begin with `ssh:win-` are made anew by every comparison with the database, `sussus watch` included, and these do not rest on it.
+- **Only the eight commands of level `inventory` decide whether the update list is complete.** A settings command that breaks off leaves its own value and the later ones unread.
+- **A schedule that logs in at level `config` must be confirmed again.** Until now that level did nothing on Windows. The file does not say which hosts are Windows, so a schedule for Linux hosts only is stopped too. `schedule add` now shows what each host will be asked.
+- **Diff rule SW1**: a finding closes when the newer login read that the setting is no longer weak, or that the value is gone, which has a reason of its own. The login's and the network's finding of one weakness count as one.
+
+**Checked.** Unit tests on recordings from three real machines, and a table of what an untouched host has, per release. A real `asyncssh` server for the error texts.

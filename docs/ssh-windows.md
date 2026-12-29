@@ -4,7 +4,8 @@ Status: **approved by the owner on 2026-12-26**, every question in section 10 as
 with that the two rule texts in 3.5. Phases W1 and W2 (section 8) are built: Sussus logs in to
 Microsoft's SSH server, runs the eight commands, and judges the end of support for the edition and
 which updates are missing. W3, a synthetic lab host and a weekly check on real Windows machines, is
-built too. W4 is not: its own note is `docs/ssh-windows-config.md`, proposed.
+built too. Of W4, settings on Windows hosts, three findings are built; the rest waits for the owner's
+answers (`docs/ssh-windows-config.md`, section 10).
 
 Builds on `docs/ssh-auth-scanning.md`, which listed Windows as a non-goal. This note proposes
 Windows hosts through the same SSH stage: one login per host, a fixed table of read-only commands,
@@ -66,8 +67,8 @@ guide in section 7 does not cover installing and updating the GitHub download.
 - Settings that a fix needs besides the update (6.5; also CVE-2023-24932).
 - Which server roles are in use: a missing update is reported whether or not the host uses the
   part it fixes.
-- Level `config`, whose checks are for Linux. With `level: config` a Windows host gets the eight
-  commands only.
+- The Linux checks of level `config`. With `level: config` a Windows host gets ten commands of its own
+  after the eight (`docs/ssh-windows-config.md`).
 
 ## 3. Login and commands
 
@@ -451,7 +452,7 @@ rule). Easy to miss in the existing ones: the platform is part of the command ta
 | W1 | Recognise Windows and stop the Linux commands (own pull request); login, commands, parser, end of life, account guide | recordings from Server 2016 to 2025 and Windows 11 parse; a scan of GitHub's Windows machines gives the right build |
 | W2 | Source `msrc`, the rule, the other findings, report and diff | the check of 5.3 runs as a test on a small slice of the data, and once more on all of it by hand |
 | W3 | Lab host and weekly check | both green |
-| W4 | Level `config` for Windows (SMBv1, NLA, LSA protection, `sshd_config`) | its own note first: `docs/ssh-windows-config.md` |
+| W4 | Level `config` for Windows (SMBv1, NLA, LSA protection, `sshd_config`) | its own note, `docs/ssh-windows-config.md`, says what is built |
 
 **Lab.** Docker on Linux cannot run Windows. The lab gets one SYNTHETIC host (.188): an SSH server
 that calls itself `OpenSSH_for_Windows_9.5`, answers the eight commands from a recording and fails

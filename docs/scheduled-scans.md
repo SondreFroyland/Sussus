@@ -40,7 +40,7 @@ every: "daily 02:30"          # or "mon,thu 02:30", "weekly sun 03:00"
 hours: "01:00-06:00"          # a run may only be in progress inside these local hours
 expires: 2027-03-08           # never after the engagement window's end
 notify: { min_severity: medium, channels: [toast, file] }
-confirmed_by: { os_user: owner, operator: Owner, at: "2026-12-08T20:14:03+01:00" }
+confirmed_by: { os_user: owner, operator: Owner, at: "2026-12-08T20:14:03+01:00", login_list: 1 }
 ```
 
 Commands:
@@ -49,13 +49,17 @@ Commands:
   02:30" --hours 01:00-06:00 [--expires DATE]`: shows the plan as `--dry-run` does and
   asks the operator to **type the engagement id** and then `schedule` (the second word
   says "unattended, again and again", not just "this once"). Written to the audit log as
-  `schedule_confirmed` with the hashes, the cadence and the expiry.
+  `schedule_confirmed` with the hashes, the cadence and the expiry. An engagement with an SSH
+  login also shows what each host will be asked, as a scan does, and `confirmed_by` in the file keeps
+  which list that was (`login_list`).
 - `sussus schedule list | show | remove <name>` (remove is audited too).
 - `sussus schedule run <name>`: what the timer calls. It refuses, writes the refusal to
   the audit log and leaves a notice (section 5) when any check fails: the schedule
   expired; the engagement file's hash differs from the confirmed one (any edit, scope or
   not, needs a new `schedule add`); the profile changed, in its file or with a new version of
-  Sussus; the window is not open or the
+  Sussus; it logs in at level `config` and was confirmed before that level read settings on
+  Windows hosts (2026-12-29; it holds for Linux hosts too, since the file does not say which hosts
+  are Windows); the window is not open or the
   hours have not started; the last run is still in progress (the audit lock). Otherwise it
   runs the scan as `sussus scan` would, with the confirmation recorded as
   `schedule:<name>` plus `confirmed_by` and the time of the confirmation.

@@ -4,7 +4,7 @@ Status: **approved by the owner on 2026-12-26**, every question in section 10 as
 with that the two rule texts in 3.5. Phases W1 and W2 (section 8) are built: Sussus logs in to
 Microsoft's SSH server, runs the eight commands, and judges the end of support for the edition and
 which updates are missing. W3, a synthetic lab host and a weekly check on real Windows machines, is
-built too. W4 is not.
+built too. W4 is not: its own note is `docs/ssh-windows-config.md`, proposed.
 
 Builds on `docs/ssh-auth-scanning.md`, which listed Windows as a non-goal. This note proposes
 Windows hosts through the same SSH stage: one login per host, a fixed table of read-only commands,
@@ -451,7 +451,7 @@ rule). Easy to miss in the existing ones: the platform is part of the command ta
 | W1 | Recognise Windows and stop the Linux commands (own pull request); login, commands, parser, end of life, account guide | recordings from Server 2016 to 2025 and Windows 11 parse; a scan of GitHub's Windows machines gives the right build |
 | W2 | Source `msrc`, the rule, the other findings, report and diff | the check of 5.3 runs as a test on a small slice of the data, and once more on all of it by hand |
 | W3 | Lab host and weekly check | both green |
-| W4 | Level `config` for Windows (SMBv1, NLA, LSA protection, `sshd_config`) | its own note first |
+| W4 | Level `config` for Windows (SMBv1, NLA, LSA protection, `sshd_config`) | its own note first: `docs/ssh-windows-config.md` |
 
 **Lab.** Docker on Linux cannot run Windows. The lab gets one SYNTHETIC host (.188): an SSH server
 that calls itself `OpenSSH_for_Windows_9.5`, answers the eight commands from a recording and fails

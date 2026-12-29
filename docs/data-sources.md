@@ -1117,6 +1117,53 @@ image's `SOFTWARE` hive. Source code: `PowerShell/openssh-portable`, tags v7.7.2
 | Update agent, offline | With `wsusscn2.cab` (705,394,480 bytes, signed by Microsoft) in Server Core images, 104 to 351 s each. 26100.32995 and 26100.7462: KB5143580 and KB5137282 (.NET). 20348.5256: KB5143584 and KB5139776 (.NET, the collective number of KB5137284 and KB5137287). 20348.3207: **KB5122882 (September 2026)** and KB5139776 | `Microsoft.Update.ServiceManager` offline scan in process-isolated containers |
 | Older update first | "You must have the Windows update released on or after July 8, 2025 (such as KB5062572) installed before installing this update" | `https://support.microsoft.com/help/5143584` |
 
+## Windows settings
+
+For level `config` on Windows (`docs/ssh-windows-config.md`). "Images": the registry files in Microsoft's
+container images of Server 2016, 2019, 2022 and 2025 (December 2026) and of Windows 10 1809 and 20H2.
+"Machines": GitHub's Windows Server 2022 (20348.6019), Server 2025 (26100.34034) and Windows 11 25H2 on
+ARM64 (26200.10251), read over SSH by a standard account on 2026-12-27.
+
+| Setting | What a value means | Default seen | Source |
+|---|---|---|---|
+| `Services\srv` (the SMBv1 server's driver) | The key exists only where SMBv1 is installed | Server 2016 image: there, `Start` 2. Every other image and the machines: absent | images, machines |
+| `LanmanServer\Parameters` `SMB1` | 0 off, 1 on, absent = on. Microsoft's own cmdlet looks at this value and at whether `srv` exists, not at `Start`. A change in the registry needs a restart | absent everywhere, Server 2016 too | `https://learn.microsoft.com/en-us/windows-server/storage/file-server/troubleshoot/detect-enable-and-disable-smbv1-v2-v3`; `smbwmiv2.dll` of Server 2025, read |
+| `Terminal Server` `fDenyTSConnections` | 0 = Remote Desktop on, 1 = off (the documented default). A policy value of the same name wins | machines: 0; images: 0 on the servers, 1 on Windows 10 | `https://learn.microsoft.com/en-us/troubleshoot/windows-server/remote/rdp-error-general-troubleshooting`; the default: `https://learn.microsoft.com/en-us/windows-hardware/customize/desktop/unattend/microsoft-windows-terminalservices-localsessionmanager-fdenytsconnections`; machines, images |
+| `RDP-Tcp` `UserAuthentication` | 1 = login before the session. The policy text says that this is the default, the unattended-setup page says 0 is: absent has no safe meaning | machines: 1; images: 0 | `TerminalServer.adml`; machines, images |
+| `Lsa` `RunAsPPL` | 1 = protected, and a variable in the firmware can keep it on. 2 = protected without that variable: Microsoft's page says that 2 is only enforced from Windows 11 22H2 on, but the start-up code of Server 2019, 2022 and 2025 accepts any value but 0 (read, not run). Policy value of the same name under `Policies\Microsoft\Windows\System`; the start-up code of Server 2019 and 2022 does not read it | absent on every server; Windows 11: 2, and the system log says that LSASS runs protected | `https://learn.microsoft.com/en-us/windows-server/security/credentials-protection-and-management/configuring-additional-lsa-protection`; `wininit.exe` of the images, read |
+| `Lsa` `LimitBlankPasswordUse` | 1 = a local account without a password can only log on at the machine. Not for domain accounts. With `PermitEmptyPasswords yes`, an account without a password was refused over SSH with 1 and let in with 0 | machines: 1, which is also Microsoft's documented default; images: 0 (changed for containers) | machines, images; Microsoft's page on the policy "Limit local account use of blank passwords to console logon only" |
+| `Lsa` `LmCompatibilityLevel` | 0 to 2 = the host may answer with LM or NTLMv1. Absent acts as 3. NTLMv1 is removed from Windows 11 24H2 and Server 2025 | absent | `https://learn.microsoft.com/en-us/windows/whats-new/removed-features` |
+| `WDigest` `UseLogonCredential` | 1 = passwords in readable form in memory. Absent = off from Windows 8.1 and Server 2012 R2 on | absent | Microsoft's page for KB2871997 |
+| `Policies\...\Installer` `AlwaysInstallElevated` | Needs 1 for the machine and for the user. Microsoft writes that any user can set the user's half. On the machines `reg add` there gave a standard account "Access is denied" | absent | `https://learn.microsoft.com/en-us/windows/win32/msi/alwaysinstallelevated`; machines |
+| `Policies\...\Installer` `DisableMSI` | 2 = Windows Installer is off for all programs | absent | `https://learn.microsoft.com/en-us/windows/win32/msi/disablemsi` |
+| `Printers\PointAndPrint` `RestrictDriverInstallationToAdministrators` | 0 = ordinary users may install printer drivers. Absent = 1 from the updates of 2021-08-10 on. Microsoft calls no other combination of settings equal to 1 | absent | KB5005652 |
+| `Printers\PointAndPrint` `NoWarningNoElevationOnInstall`, `UpdatePromptSettings` | 0 or absent = Windows asks. The page for CVE-2021-34527 wants both, whatever the value above says | absent | KB5005010 |
+| `Printers\PointAndPrint` `Restricted` | Written by the policy "Point and Print Restrictions": 1 = enabled, 0 = disabled. Its help text says that Windows shows no warning when it is disabled | absent | `Printing.admx` and `Printing.adml` of the Server 2025 image |
+| `Winlogon` `AutoAdminLogon` (text, `REG_SZ`) | 1 = the host logs on by itself. The password can lie beside it in plain text (`DefaultPassword`), readable by every user. `reg.exe` cannot show that a value exists without printing it, so Sussus does not ask | 1 on the machines (GitHub's set-up) and in the images | `https://learn.microsoft.com/en-us/troubleshoot/windows-server/user-profiles-and-logon/turn-on-automatic-logon` |
+| `Policies\System` `EnableLUA` | 0 = User Account Control off, after a restart. On Server Core it is always off, whatever this value says | 1 | machines, images; `https://learn.microsoft.com/en-us/troubleshoot/windows-server/windows-security/disable-user-account-control` |
+| `Policies\System` `LocalAccountTokenFilterPolicy` | 1 = local administrators get full rights over the network. Absent = 0 | 1 on the machines (GitHub's set-up), absent in the images | `https://learn.microsoft.com/en-us/troubleshoot/windows-server/windows-security/user-account-control-and-remote-restriction` |
+| Firewall, `EnableFirewall` per profile | The policy's value decides, else the local one. The local `StandardProfile` is the private profile. After `Set-NetFirewallProfile -Profile Public -Enabled False` the local `PublicProfile` read 0. The policy can also hold an older key `StandardProfile`. Microsoft writes that it counts for the private and the public profile only when neither `PrivateProfile` nor `PublicProfile` exists as a policy key. A 0 written by hand into it turned no profile off, neither at once nor after `gpupdate /force`; no control was run | 1 for all three | `https://learn.microsoft.com/en-us/windows/client-management/mdm/firewall-csp`; MS-GPFAS 2.2.3, `https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gpfas/abe4eb0f-e3a0-48cc-bde3-5dc89b81b40b`; machines |
+
+**How `reg.exe` and `findstr.exe` answer** (the machines; the same with cmd, Windows PowerShell and PowerShell 7
+as the server's shell. Run with cmd only: the refused subkey, `/s` without a match, and the `findstr.exe` rows
+except a plain readable file):
+
+| Case | Exit | Standard output | Error text |
+|---|---|---|---|
+| value absent in a key that was read | 1 | an empty line | A |
+| key absent | 1 | nothing | A, the same text |
+| key or value refused | 1 | nothing | another text |
+| search (`/s` or `/f`) without a match | 1 | a line that counts 0 matches | nothing |
+| search below a key with a refused subkey | 1 | 0 matches, no word about the subkey; `/f <name> /k` lists the subkey's name | nothing |
+| search, start key absent / refused | 1 | nothing | A / the other text |
+| `findstr.exe /n /r .` on a readable file | 0 | every line that is not empty, with its number; 9,000 characters come whole; a byte order mark and other letters come as they are | nothing |
+| the same, UTF-16 file | 0 | the bytes with zeros between | nothing, or a warning |
+| the same, file refused or not there | 1 | nothing | the same text for both |
+
+Thirty-two settings commands in one login took 1.0 to 1.6 s with cmd; 38 took 5.6 to 8.7 s with the two
+PowerShells. A standard account is refused the settings of WinRM (`WSMAN\Service`) and the system log.
+`cacls.exe /s` works for it and shows who can write to a file.
+
 ## Windows editions and channel releases
 
 Checked 2026-12-26 for `matching/windows_host.py`. "Hive" is the `SOFTWARE` registry file in one of

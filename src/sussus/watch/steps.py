@@ -123,6 +123,24 @@ def thing(finding: Finding) -> str:
     return f"{finding.host}/{finding.proto}/{finding.port}/{finding.plugin_id}"
 
 
+def is_openssh_server(what: str) -> bool:
+    """Whether the thing is an OpenSSH server for Windows without its updates. Only a login
+    tells which flaws it has: without one the finding names none, and is of the same thing."""
+    return what.endswith(f"/{OPENSSH_PLUGIN_ID}")
+
+
+def told_step(what: str, told: Mapping[str, Step], cve: str) -> Step:
+    """The step at which a vulnerability of a ``thing`` was told. An OpenSSH server for Windows
+    can have been told as a whole (""): naming its flaws for the first time is no news at the same
+    step, and the finding without them is none after they were named."""
+    if is_openssh_server(what):
+        if not cve:
+            return Step.EXPLOITED if told else Step.NONE
+        if told.keys() == {""}:
+            return told[""]
+    return told.get(cve, Step.NONE)
+
+
 @dataclass(frozen=True, slots=True)
 class Stored:
     """What is needed of a scan's own finding."""
@@ -292,14 +310,16 @@ class Judge:
             self._added[cve] = None if entry is None else _day(entry.date_added) or date.min
         return self._added[cve]
 
-    def came_after(self, cve: str, read: date, month: str, had: str) -> bool:
+    def came_after(self, cve: str, read: date, month: str, had: str, monthly: bool = False) -> bool:
         """Whether Microsoft's update against a flaw came out on the day a Windows host was
-        read, or later. ``month``: the first one with an update against it, for the host's
-        release. ``had``: the month of the update the host had."""
+        read, or later. ``month``: the one that update belongs to. ``had``: the month of the
+        update the host had. ``monthly``: it is the month's own update, whose day is known."""
         if month and month != f"{read:%Y-%m}":
             return month > f"{read:%Y-%m}"
+        if monthly:
+            return read <= _patch_day(read)
         # In the month itself: before the day the updates come, or one beside them that a
-        # host with the month's own update lacked.
+        # host with the month's own update lacked. No document tells the day of that one.
         if month and (month == had or read <= _patch_day(read)):
             return True
         record = self._db.cve(cve)

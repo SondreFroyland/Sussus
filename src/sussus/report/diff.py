@@ -480,9 +480,16 @@ def _returned(f: Finding, old: ScanSnapshot, new: ScanSnapshot) -> str:
     before, now = old.ssh_hosts.get(f.host) or {}, new.ssh_hosts.get(f.host) or {}
     if f.via.startswith("ssh:"):
         return "answered_before" if esu_not_read(f, now, before) else ""
-    if now.get("status") in _HOST_KEY_RESULTS:
+    if now.get("status") in HOST_KEY_RESULTS:
         return ""  # another machine may have the address
-    if not can_be_build(f, (before.get("windows") or {}).get("build")):
+    windows = before.get("windows") or {}
+    if f.plugin_id == OPENSSH_PLUGIN_ID:
+        # The login showed a build from GitHub, for which Microsoft names no flaws.
+        github = windows.get("openssh_packages") == [] and windows.get("packages") is not None
+        unread = (now.get("windows") or {}).get("openssh_packages") is None
+        known = github and unread and any(_same_server(f, g) for g in old.findings)
+        return "answered_before" if known and f.cve else ""
+    if not can_be_build(f, windows.get("build")):
         return ""
     matching, judged = before.get("matching") or {}, now.get("matching") or {}
     if f.plugin_id == WINDOWS_EOL_PLUGIN_ID:
@@ -712,7 +719,7 @@ def _web_gone(
 
 _MAX_UNDECIDED = 10  # CVEs named in a detail
 NOT_DECIDED = "not decided: "
-_HOST_KEY_RESULTS = frozenset({"host_key_mismatch", "host_key_unknown"})
+HOST_KEY_RESULTS = frozenset({"host_key_mismatch", "host_key_unknown"})
 
 
 def _ssh_gone(
@@ -727,7 +734,7 @@ def _ssh_gone(
         return not_retested("ssh_not_run", "")
     status = str(record.get("status", ""))
     if status != LOGGED_IN:
-        reason = "host_key_unverified" if status in _HOST_KEY_RESULTS else "login_failed"
+        reason = "host_key_unverified" if status in HOST_KEY_RESULTS else "login_failed"
         return not_retested(reason, status)
     if f.plugin_id in CONFIG_PLUGIN_IDS:
         checked, why = check_state(record, f.plugin_id)

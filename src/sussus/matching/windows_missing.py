@@ -141,7 +141,24 @@ class ReleaseData:
     # in ``line``. None on the releases where that never happens.
     dotnet_in_windows: ReleaseData | None = None
     dotnet_moved: frozenset[str] = frozenset()  # in that one: the .NET CVEs in ``line.fixes``
-    first_month: dict[str, str] = field(default_factory=dict)  # CVE -> of its first fix
+    first_month: dict[str, str] = field(default_factory=dict)  # CVE -> of its first document
+    kb_month: dict[str, str] = field(default_factory=dict)  # an update -> the month it came in
+
+    def came_in(self, cve: str, revision: int) -> tuple[str, bool]:
+        """The month of the first update above ``revision`` that fixes a flaw, and whether it
+        is that month's own update. The document that names the flaw can be of an earlier
+        month, when the fix came later, or of a later one, when the flaw became known after
+        its fix."""
+        fix = self.line.fixes.get(cve, Fix())
+        above = [one for one in fix.ordinary | fix.hotpatch | fix.separate if one[0] > revision]
+        kb = min(above)[1] if above else ""
+        monthly = any(kb == own.kb for own in (*self.line.ordinary, *self.line.hotpatches))
+        return self.kb_month.get(kb) or self.first_month.get(cve, ""), monthly
+
+    def dotnet_came_in(self, cve: str) -> str:
+        """The same month for the update of .NET Framework that comes apart from Windows'."""
+        months = [self.kb_month[fixes[cve].kb] for fixes in self.dotnet.values() if cve in fixes]
+        return max(months, default=self.first_month.get(cve, ""))
 
 
 class MsrcData:
@@ -180,9 +197,23 @@ class MsrcData:
         )
         for r in rows:
             found.first_month[r.cve_id] = min(r.month, found.first_month.get(r.cve_id, r.month))
+        found.kb_month.update(_months_of(rows))
         if key in _DOTNET_IN_WINDOWS:
             found.dotnet_in_windows = _with_dotnet(found, rows)
         return found
+
+
+def _months_of(rows: Iterable[WindowsFix]) -> dict[str, str]:
+    """The month each update came in: the one that names most flaws for it, as in
+    ``windows_update``. A document names updates of other months too."""
+    named: dict[tuple[str, str], set[str]] = {}
+    for r in rows:
+        named.setdefault((r.month, r.kb), set()).add(r.cve_id)
+    most: dict[str, tuple[int, str]] = {}
+    for (month, kb), cves in sorted(named.items()):
+        if len(cves) > most.get(kb, (0, ""))[0]:
+            most[kb] = (len(cves), month)
+    return {kb: month for kb, (_, month) in most.items()}
 
 
 def _with_dotnet(data: ReleaseData, rows: Iterable[WindowsFix]) -> ReleaseData:

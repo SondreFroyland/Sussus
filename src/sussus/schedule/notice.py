@@ -19,7 +19,7 @@ from sussus.discovery.models import Host
 from sussus.findings.models import Finding, Severity
 from sussus.schedule.model import WARN_BEFORE_EXPIRY
 from sussus.store.db import TriageRecord, decision_on
-from sussus.watch.steps import Step, thing
+from sussus.watch.steps import Step, thing, told_step
 
 _RANK = {
     Severity.CRITICAL: 5,
@@ -49,7 +49,7 @@ class Urgency:
         return {
             cve: step
             for cve, step in self.now.get(what, {}).items()
-            if step > told.get(cve, Step.NONE)
+            if step > told_step(what, told, cve)
         }
 
 

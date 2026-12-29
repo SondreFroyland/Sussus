@@ -62,7 +62,7 @@ from sussus.store.db import EngagementStore
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.sync import stale_sources
 from sussus.watch.compare import decided_by, told_before, told_by
-from sussus.watch.steps import thing
+from sussus.watch.steps import Step, thing
 
 Prompt = Callable[[str], str]
 # Sends the counts-only headline to the desktop; True when it was shown. Given by the
@@ -429,7 +429,8 @@ def _urgency(
             before[what] = before.get(was, {}) | before.get(what, {})  # it got another id
     # The last run could not tell of these, because its login failed for example: what was
     # told since the run that could counts.
-    for finding in [*news, *(entry.finding for entry in known if entry.previous is None)]:
+    less = [e.finding for e in known if e.previous is None or _named_less(e, before, now)]
+    for finding in [*news, *less]:
         run = judged_by.get(finding.id, scans[0])
         if run == last:
             continue
@@ -444,6 +445,19 @@ def _urgency(
             compared.add(what)
     kept = "matching" in infos[last]
     return notice.Urgency(before, now, compared, decided_by(store, new.scan.id), kept)
+
+
+type _Steps = Mapping[str, Mapping[str, Step]]
+
+
+def _named_less(entry: DiffEntry, before: _Steps, now: _Steps) -> bool:
+    """Whether the last run may have named fewer flaws of a Windows host than were told, for the
+    same version: one login reads less than another, and one database has less."""
+    finding, previous = entry.finding, entry.previous
+    what = thing(finding)
+    if previous is None or what == finding.id or finding.title != previous.title:
+        return False
+    return before.get(what, {}).keys() == {""} or bool(notice.Urgency(before, now).worse(what))
 
 
 def _logins_due(store: EngagementStore, new: ScanSnapshot) -> frozenset[str]:

@@ -32,13 +32,25 @@ from sussus.matching.stored import (
     match_components,
 )
 from sussus.matching.windows import EOL_PLUGIN_ID as WINDOWS_EOL_PLUGIN_ID
+from sussus.matching.windows import KEV_OTHER_PLUGIN_ID
 from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV_PLUGIN_ID
 from sussus.matching.windows_gaps import whole_login
 from sussus.matching.windows_host import finding_build
-from sussus.matching.windows_missing import UPDATE_PLUGIN_ID, HostUpdates, answer_guesses
+from sussus.matching.windows_missing import (
+    DOTNET_PLUGIN_ID,
+    HostUpdates,
+    answer_guesses,
+)
 from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
 from sussus.matching.windows_openssh import openssh_runs
-from sussus.report.diff import Change, ScanSnapshot, certainly_probed, diff_scans, held_back
+from sussus.report.diff import (
+    HOST_KEY_RESULTS,
+    Change,
+    ScanSnapshot,
+    certainly_probed,
+    diff_scans,
+    held_back,
+)
 from sussus.scan.plan import PlanError, parse_ports
 from sussus.store.db import EngagementStore, StepsRecord, TriageRecord, decision_on
 from sussus.vulndb.db import VulnDb
@@ -55,6 +67,7 @@ from sussus.watch.steps import (
     Stored,
     as_steps,
     from_steps,
+    is_openssh_server,
     thing,
 )
 
@@ -246,9 +259,25 @@ class _Heard:
             self.since, self.why, self.at = step, why, at
         self._when(step, at)
 
+    def beside(self, history: Mapping[str, _Heard], cve: str) -> _Heard:
+        """With what was told of the finding as a whole (``steps.told_step``)."""
+        named = [one for other, one in history.items() if other]
+        if cve:
+            return self if named else history.get("", self)
+        said = replace(self)
+        for one in named:  # without its flaws it is no news once any of them was told
+            said.scan = max(said.scan, _most(one.scan))
+            if _most(one.since) > said.since:
+                said.since, said.why, said.at = _most(one.since), one.why, one.at
+        return said
+
     def _when(self, step: Step, at: datetime) -> None:
         if step is Step.EXPLOITED:
             self.exploited = min(at, self.exploited or at)
+
+
+def _most(step: Step) -> Step:
+    return Step.EXPLOITED if step else Step.NONE
 
 
 def when(text: str | None) -> datetime | None:
@@ -383,7 +412,8 @@ def _share_package_list(views: list[_View]) -> None:
 def _ask_earlier_login(db: VulnDb, views: Iterable[_View]) -> None:
     """A scan that did not log in to a Windows host, or read less there, makes the guesses from
     the network again. Those that the last login before it had answered are not brought back:
-    by the rule for a scheduled scan (``report.diff.held_back``)."""
+    by the rule for a scheduled scan (``report.diff.held_back``). It also knows less of the
+    OpenSSH server, whose flaws go by the release: there the login's finding stands."""
     ordered = sorted(views, key=lambda view: view.read.login)
     guessed = [
         (f.host, build, cve)
@@ -393,14 +423,17 @@ def _ask_earlier_login(db: VulnDb, views: Iterable[_View]) -> None:
         for cve in f.cve
     ]
     last: _View | None = None
+    servers: dict[tuple[int | None, str], Finding] = {}  # as the last login that could tell
     for view in ordered:
-        seen = view.snapshot
+        view.snapshot = seen = _with_known_servers(view.snapshot, servers)
         address = seen.hosts[0].address
         if last is not None:
             again = {
                 f.id
                 for f in seen.findings
-                if not f.via.startswith(WINDOWS_LOGIN) and held_back(f, last.snapshot, seen)
+                if not f.via.startswith(WINDOWS_LOGIN)
+                and f.plugin_id != OPENSSH_PLUGIN_ID  # by ``servers``
+                and held_back(f, last.snapshot, seen)
             }
             if any(f.id in again and f.plugin_id in END_OF_LIFE for f in seen.findings):
                 view.facts.windows_ended = last.facts.windows_ended
@@ -415,6 +448,37 @@ def _ask_earlier_login(db: VulnDb, views: Iterable[_View]) -> None:
             view.snapshot = replace(view.snapshot, ssh_hosts={address: record})
         if last is None or whole_login(record):
             last = view
+    if last is None:
+        return
+    for view in ordered[: ordered.index(last)]:
+        # The login of a scan that was resumed can come after the checks of a newer one.
+        if view.read.checks > last.read.checks:
+            guesses = (WINDOWS_KEV_PLUGIN_ID, KEV_OTHER_PLUGIN_ID)
+            left = [
+                f
+                for f in view.snapshot.findings
+                if f.plugin_id not in guesses or not held_back(f, last.snapshot, view.snapshot)
+            ]
+            view.snapshot = replace(view.snapshot, findings=left)
+
+
+def _with_known_servers(
+    seen: ScanSnapshot, servers: dict[tuple[int | None, str], Finding]
+) -> ScanSnapshot:
+    """``servers``: what the last login that could tell said of each outdated OpenSSH server
+    for Windows, by port and title, which has the version. Also that it has no flaws: it can be
+    a build from GitHub."""
+    record = seen.ssh_hosts.get(seen.hosts[0].address) or {}
+    windows = record.get("windows") or {}
+    told = {(f.port, f.title): f for f in seen.findings if f.plugin_id == OPENSSH_PLUGIN_ID}
+    if windows.get("build") is not None and windows.get("openssh_packages") is not None:
+        servers.clear()
+        servers.update(told)
+    elif record.get("status") not in HOST_KEY_RESULTS:  # another machine may have the address
+        stands = {told[at].id: one for at, one in servers.items() if at in told}
+        if stands:
+            return replace(seen, findings=[stands.get(f.id, f) for f in seen.findings])
+    return seen
 
 
 def _read_at(store: EngagementStore, scan_id: str, fallback: datetime) -> dict[str, Read]:
@@ -680,6 +744,8 @@ def _tell(
     later_updates = set()
     for item in items:
         heard = history.get(item.cve) or _Heard()
+        if is_openssh_server(what):
+            heard = heard.beside(history, item.cve)
         if held.not_seen:
             item = replace(item, step=min(item.step, Step.LISTED), doubt=Doubt.NOT_SEEN)
         elif updating and not heard.reported:
@@ -732,12 +798,13 @@ def _update_came_after(judge: Judge, finding: Finding, cve: str, view: _View) ->
     have installed it by itself since, and nothing the login read tells whether it does."""
     if finding.plugin_id not in WINDOWS_UPDATES or view.updates is None:
         return False
-    had = ""
-    if finding.plugin_id == UPDATE_PLUGIN_ID:  # .NET Framework's updates come apart
-        login = view.snapshot.ssh_hosts.get(finding.host) or {}
-        had = ((login.get("matching") or {}).get("updates") or {}).get("month") or ""
-    month = view.updates.data.first_month.get(cve, "")
-    return judge.came_after(cve, view.read.login.date(), month, had)
+    read, data = view.read.login.date(), view.updates.data
+    if finding.plugin_id == DOTNET_PLUGIN_ID:  # its updates come apart
+        return judge.came_after(cve, read, data.dotnet_came_in(cve), "")
+    login = view.snapshot.ssh_hosts.get(finding.host) or {}
+    had = ((login.get("matching") or {}).get("updates") or {}).get("month") or ""
+    month, monthly = data.came_in(cve, view.updates.info.revision or 0)
+    return judge.came_after(cve, read, month, had, monthly)
 
 
 def _carry(out: Comparison, held: _Held, known: Mapping[str, _Known]) -> None:
@@ -768,7 +835,8 @@ def _why(finding: Finding, item: Item, heard: _Heard, same_data: bool) -> str:
 def _still_told(decision: TriageRecord, item: Item, heard: _Heard) -> bool:
     """What a decision does not hold back: an accepted risk that is exploited now. That is
     not what was accepted. Not when the decision was made after it was told, which is the
-    operator's answer to it. A false positive never comes back."""
+    operator's answer to it. A false positive never comes back (under the same id: the three
+    findings on what a Windows host lacks get another when one more flaw is exploited)."""
     if decision.state != "accepted_risk" or item.step is not Step.EXPLOITED:
         return False
     decided = when(decision.decided_at)

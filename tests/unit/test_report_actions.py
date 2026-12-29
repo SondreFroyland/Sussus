@@ -48,7 +48,7 @@ from sussus.ssh.checks import CONFIG_PLUGIN_IDS
 from sussus.ssh.inventory import CommandRun, SshHostResult
 from sussus.ssh.parse import Kernel, OsRelease, Package
 from sussus.ssh.windows_settings import SETTINGS_PLUGIN_IDS
-from sussus.store.db import EngagementStore, TriageRecord
+from sussus.store.db import EngagementStore, TriageRecord, TriageState
 from sussus.watch import steps
 from sussus.watch.compare import Found, Told
 from sussus.watch.steps import Doubt, Item, Step
@@ -1439,13 +1439,13 @@ _NOT_FIXED = """
     answered_before callback_not_proof check_not_run command_failed compared_anew
     config_not_checked data_changed exploited_unknown fewer_exploited found_directly
     host_incomplete host_key_unverified host_not_scanned kernel_not_matched line_supported
-    login_failed module_not_checked more_exploited name_not_checked no_check_data no_database
-    no_update_now other_release page_not_crawled parameter_not_probed port_not_in_scan
-    program_not_seen program_was_unknown programs_not_judged replaced server_refuses
-    service_differs set_aside setting_not_judged setting_not_read setting_other_machine
-    setting_two_machines setting_unclear site_not_asked ssh_not_run superseded_by_distribution
-    support_not_judged updates_not_judged upstream_not_checked weak_at_new_name
-    web_target_not_scanned
+    login_failed login_showed_support module_not_checked more_exploited name_not_checked
+    no_check_data no_database no_update_now other_release page_not_crawled parameter_not_probed
+    port_not_in_scan program_not_seen program_was_unknown programs_not_judged replaced
+    server_refuses service_differs set_aside setting_not_judged setting_not_read
+    setting_other_machine setting_two_machines setting_unclear site_not_asked ssh_not_run
+    superseded_by_distribution support_not_judged updates_not_judged upstream_not_checked
+    weak_at_new_name web_target_not_scanned
 """
 NOT_FIXED = frozenset(_NOT_FIXED.split())
 
@@ -1973,6 +1973,43 @@ def test_what_nobody_looked_at_is_still_open(lab: Lab) -> None:
     assert {r["finding_ids"] for r in table} == {f.id for f in before}
     record = report_to_dict(report)["action_list"]["not_retested"]
     assert [one["baseline_finding_ids"] for one in record] == [[before[1].id, before[2].id]]
+
+
+@pytest.mark.parametrize("decision", ["accepted_risk", "false_positive"])
+def test_a_decision_hides_no_other_finding_that_nobody_looked_at(
+    lab: Lab, decision: TriageState
+) -> None:
+    """One guess about Windows is decided on. The exploited flaw that the login showed is not,
+    and this month the login failed."""
+    guess = found("windows-kev", port=445, cve=("CVE-2025-33073",))
+    missing = found("windows-update-missing", via="ssh:win-build", port=None, kev=True)
+    old = lab.scan([guess, missing], [windows()], [seen_on(445)], **LOOKED)
+    failed = windows() | {"status": "auth_failed"}
+    new = lab.scan([guess], [failed], [seen_on(445)], **LOOKED)
+    lab.store.set_triage(TriageRecord(guess.id, decision, "known", None, "o", NOW.isoformat()))
+    actions = build_actions(lab.report(new, old=old))
+    assert not actions.actions and not actions.done
+    (unseen,) = actions.not_retested
+    assert (unseen.key, unseen.hosts, unseen.of) == ("windows-updates", (ONE,), 1)
+    assert unseen.finding_ids == {ONE: (missing.id,)} and unseen.exploited
+
+
+@pytest.mark.parametrize("decision", ["accepted_risk", "false_positive"])
+def test_what_is_decided_on_is_not_asked_for_again(lab: Lab, decision: TriageState) -> None:
+    """The host is off this month, and the operator had accepted what it has."""
+    before = [found("redis-no-auth", h, port=6379) for h in (ONE, TWO, THREE)]
+    old = lab.scan(before, (), [Host(address=h) for h in (ONE, TWO, THREE)])
+    new = lab.scan(before[:1], (), [Host(address=ONE)])
+    lab.store.set_triage(TriageRecord(before[1].id, decision, "meant", None, "o", NOW.isoformat()))
+    (unseen,) = build_actions(lab.report(new, old=old)).not_retested
+    assert (unseen.hosts, unseen.of) == ((THREE,), 2)
+
+
+def test_a_closed_ssh_port_has_no_weak_algorithms_left(lab: Lab) -> None:
+    weak = found("ssh-weak-mac", port=22)
+    old = lab.scan([weak], (), [seen_on(22, 80)], **LOOKED)
+    actions = build_actions(lab.report(lab.scan([], (), [seen_on(80)], **LOOKED), old=old))
+    assert [one.key for one in actions.done] == ["ssh-algorithms"] and not actions.not_retested
 
 
 def test_the_files(lab: Lab) -> None:

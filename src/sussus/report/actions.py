@@ -56,6 +56,7 @@ from sussus.ssh.checks import CONFIG_PLUGIN_IDS as LOGIN_CHECKS
 from sussus.ssh.inventory import LOGGED_IN, SshHostResult
 from sussus.ssh.parse import Package
 from sussus.ssh.windows_settings import SETTINGS_PLUGIN_IDS
+from sussus.store.db import decision_on
 from sussus.watch.compare import Found
 from sussus.watch.steps import Doubt, HostFacts, Step, versions_read
 from sussus.watch.text import fix_of, fix_text
@@ -1341,16 +1342,22 @@ class _Earlier:
     def past(self, listed: Set[tuple[Subject, str]]) -> tuple[tuple[Past, ...], tuple[Past, ...]]:
         """The hosts where nothing is left of an action: because ``diff`` says that it was put
         right, and because this scan did not look (the host was down, or the port or the login
-        gave no answer). What the data now says something else of is neither. ``listed``: the
-        subjects and hosts that are in the list now, with what became known after the scan."""
+        gave no answer). What the data now says something else of is neither, and what the
+        operator has decided on is not asked for again. ``listed``: the subjects and hosts that
+        are in the list now, with what became known after the scan."""
         if self._side is None:
             return (), ()
         side, still = self._builder.side, set(listed)
         for item in self._builder.report.all_findings():  # a decision does not put it right
             still.add((side.subject(item.finding), item.finding.host))
+        decided = self._builder.report.triage
+
+        def undecided(entries: list[DiffEntry]) -> list[DiffEntry]:
+            return [e for e in entries if decision_on(e.previous or e.finding, decided) is None]
 
         def put_right(subject: Subject, entries: list[DiffEntry]) -> bool:
-            fixed = FIXED if subject.startswith(CHECK) else FIXED - {PORT_CLOSED}
+            by_port = subject.startswith(CHECK) or subject == SSH_ALGORITHMS
+            fixed = FIXED if by_port else FIXED - {PORT_CLOSED}
             closed = all(e.change is Change.CLOSED for e in entries)
             return closed and any(e.reason in fixed for e in entries)
 
@@ -1365,14 +1372,19 @@ class _Earlier:
 
         out: tuple[list[tuple[tuple[float, int], Past]], ...] = ([], [])
         for subject, hosts in self._asked.items():
+            asked = {h: left for h, entries in hosts.items() if (left := undecided(entries))}
+            fixed: dict[str, list[DiffEntry]] = {}
+            unseen: dict[str, list[DiffEntry]] = {}
+            for host, entries in asked.items():
+                if (subject, host) not in still and put_right(subject, entries):
+                    fixed[host] = entries
+                elif (subject, host) not in listed and not_looked_at(subject, entries):
+                    unseen[host] = entries
             # Where a decision holds for all that is left, nothing is left to do.
-            of = sum((subject, h) in listed or (subject, h) not in still for h in hosts)
-            for some, holds in zip(out, (put_right, not_looked_at), strict=True):
-                there = {
-                    host: entries
-                    for host, entries in hosts.items()
-                    if (subject, host) not in still and holds(subject, entries)
-                }
+            of = sum(
+                h in unseen or (subject, h) in listed or (subject, h) not in still for h in asked
+            )
+            for some, there in zip(out, (fixed, unseen), strict=True):
                 if there:
                     some.append((rank(there), self._past(subject, there, of)))
         done = sorted((p for _, p in out[0]), key=lambda p: (p.weakness, -len(p.hosts), p.name))

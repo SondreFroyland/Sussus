@@ -36,6 +36,7 @@ from sussus.matching.windows import EOL_PLUGIN_ID as WINDOWS_EOL
 from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV
 from sussus.matching.windows import NO_SMBV1, OTHER_SERVER, UNNAMED_SERVER
 from sussus.matching.windows import VIA_PLUGIN_ID as WINDOWS_VIA
+from sussus.matching.windows_gaps import same_program
 from sussus.plugins_builtin import couchdb_no_auth
 from sussus.report import diff
 from sussus.report.diff import (
@@ -2050,7 +2051,8 @@ def test_windows_eol_from_the_network_that_a_login_could_not_judge() -> None:
     no_port: dict[str, Any] = {"hosts": [host(22)]}
     assert newer(19044, unjudged, **no_port) == (Change.NOT_RETESTED, "support_not_judged")
     # Judged and supported (LTSC), or upgraded to another Windows: closed.
-    assert newer(19044, unjudged | {"eol_checked": True}, **seen) == (Change.CLOSED, "check_ran")
+    judged = unjudged | {"eol_checked": True}
+    assert newer(19044, judged, **seen) == (Change.CLOSED, "login_showed_support")
     assert newer(26100, unjudged, **seen) == (Change.CLOSED, "check_ran")
     assert newer(19044, None, **seen) == (Change.CLOSED, "check_ran")
 
@@ -2286,6 +2288,71 @@ def test_guesses_that_a_login_answered(
     assert (entry.change, entry.reason) == expected
 
 
+def test_what_the_network_said_of_the_same_windows_is_no_fix() -> None:
+    """The build is the one it was: the end of life has moved, or CISA took the flaw out."""
+    said = "NTLM on port 445 reports Windows 10.0.{} (Windows Server 2022);"
+
+    def scan(name: str, build: int, *found: Finding, direct: bool = False) -> ScanSnapshot:
+        seen = finding(WINDOWS_VIA, port=445, summary=said.format(build))
+        runs = [run(plugin_id, port=445) for plugin_id in (MATCH_PLUGIN_ID, WINDOWS_VIA)]
+        if direct:
+            runs.append(run("smb-ms17-010", port=445))
+        return snapshot(name, findings=[seen, *found], hosts=[host(445)], runs=runs)
+
+    def reason(old: Finding, new: ScanSnapshot) -> str:
+        entries = diff_scans(scan("old", 20348, old), new).entries
+        (entry,) = [e for e in entries if e.finding.id == old.id]
+        assert entry.change is Change.CLOSED
+        return entry.reason
+
+    guess = kev_guess("CVE-2017-0144").model_copy(
+        update={"evidence": Evidence(summary=said.format(20348))}
+    )
+    ended = windows_eol(20348, login=False, release="Server 2022")
+    assert reason(guess, scan("new", 20348)) == reason(ended, scan("new", 20348)) == "data_changed"
+    # Another build, or a direct test that answered the guess.
+    assert reason(guess, scan("new", 26100)) == reason(ended, scan("new", 26100)) == "check_ran"
+    assert reason(guess, scan("new", 20348, direct=True)) == "check_ran"
+    other = guess.model_copy(update={"cve": ("CVE-2020-1472",), "id": "other"})
+    assert reason(other, scan("new", 20348, direct=True)) == "data_changed"
+
+
+def test_paid_updates_are_no_other_windows() -> None:
+    """Windows 10 got ESU between two logins: nothing was replaced, and nothing in the data."""
+
+    def scan(name: str, esu: bool | None, *found: Finding) -> ScanSnapshot:
+        windows = {"build": 19045, "installation_type": "Client", "edition": "Professional"}
+        matching = {"release": "windows:10-22h2", "eol_checked": True, "esu": esu}
+        record = windows_record(windows=windows, matching=matching)
+        return snapshot(name, findings=[*found], hosts=[host(22)], ssh_hosts={HOST: record})
+
+    old = windows_eol(19045, login=True, release="10 version 22H2")
+    for before, now, reason in (
+        (False, True, "login_showed_support"),
+        (None, True, "login_showed_support"),
+        (False, False, "data_changed"),
+        (True, True, "data_changed"),
+    ):
+        assert gone(scan("old", before, old), scan("new", now)).reason == reason
+
+
+def test_a_login_that_read_the_same_windows_shows_no_update() -> None:
+    old = updates_finding("windows-update-missing", "CVE-2026-1001")
+
+    def scan(name: str, revision: int, *found: Finding, **more: Any) -> ScanSnapshot:
+        record = updates_record()
+        read = {"revision": revision, "packages": ["KB5000001"], "dotnet_release": 528040}
+        record["windows"] = record["windows"] | read | more
+        return snapshot(name, findings=[*found], hosts=[host(22)], ssh_hosts={HOST: record})
+
+    before = scan("old", 5870, old)
+    assert gone(before, scan("new", 5870)).reason == "data_changed"
+    assert gone(before, scan("new", 5871)).reason == "check_ran"
+    assert (
+        gone(before, scan("new", 5870, packages=["KB5000001", "KB5000002"])).reason == "check_ran"
+    )
+
+
 @pytest.mark.parametrize("answered", [{}, {"CVE-2017-0144": "fixed"}])
 def test_a_guess_that_a_direct_test_confirmed_is_not_called_gone(answered: dict[str, str]) -> None:
     guess, other = kev_guess("CVE-2017-0144"), kev_guess("CVE-2020-1472")
@@ -2438,6 +2505,55 @@ def test_end_of_life_of_a_linux_host_needs_data_to_close() -> None:
             assert (entry.change, entry.reason) == reason
 
 
+@pytest.mark.parametrize(
+    ("was", "now", "reason"),
+    [
+        (("fedora", "41", "Fedora Linux"), ("fedora", "41", "Fedora Linux"), "data_changed"),
+        (("fedora", "41", "Fedora Linux"), ("fedora", "42", "Fedora Linux"), "check_ran"),
+        (
+            ("ol", "7.8", "Oracle Linux Server"),
+            ("ol", "7.9", "Oracle Linux Server"),
+            "data_changed",
+        ),
+        # CentOS Linux and CentOS Stream both say 8.
+        (("centos", "8", "CentOS Linux"), ("centos", "8", "CentOS Stream"), "check_ran"),
+        (("amzn", "2", "Amazon Linux"), ("amzn", "2023", "Amazon Linux"), "check_ran"),
+        (None, ("fedora", "41", "Fedora Linux"), "check_ran"),
+    ],
+)
+def test_the_end_of_life_of_a_release_without_advisories(
+    was: tuple[str, str, str] | None, now: tuple[str, str, str], reason: str
+) -> None:
+    """The database has no advisories for these, so the login's record names no release."""
+
+    def scan(name: str, os: tuple[str, str, str] | None, *found: Finding) -> ScanSnapshot:
+        read = None if os is None else dict(zip(("id", "version_id", "name"), os, strict=True))
+        matching = {"release": None, "data": False, "eol_checked": True}
+        record = ssh_record(os=read, matching=matching)
+        return snapshot(name, findings=[*found], hosts=[host(22)], ssh_hosts={HOST: record})
+
+    old = finding("os-eol", port=None, via="ssh:os-release")
+    entry = gone(scan("old", was, old), scan("new", now))
+    assert (entry.change, entry.reason) == (Change.CLOSED, reason)
+
+
+def test_a_kernel_whose_source_has_another_name() -> None:
+    """Debian builds the kernel's image from ``linux-signed-amd64``, and only what is for
+    developers from ``linux``."""
+    title = "Security updates missing: linux (installed 6.1.119-1, fixed in 6.1.123-1)"
+    old = ssh_finding().model_copy(update={"title": title})
+
+    def scan(name: str, version: str, *found: Finding) -> ScanSnapshot:
+        image = "linux-image-6.1.0-28-amd64"
+        record = ssh_record(packages=[[image, version, "amd64", "linux-signed-amd64", version]])
+        record["matching"] = record["matching"] | {"kernel": f"{image} {version}"}
+        return snapshot(name, findings=[*found], hosts=[host(22)], ssh_hosts={HOST: record})
+
+    before = scan("old", "6.1.119-1", old)
+    assert gone(before, scan("new", "6.1.119-1")).reason == "data_changed"
+    assert gone(before, scan("new", "6.1.123-1")).reason == "check_ran"
+
+
 def test_a_package_that_is_as_it_was_is_no_fix() -> None:
     """Rule V: the advisory was withdrawn. Rule SN: the update came out, and is missing."""
 
@@ -2493,6 +2609,28 @@ def test_whether_the_older_scan_looked() -> None:
     ):
         (entry,) = diff_scans(old, new).entries
         assert (entry.change, entry.looked) == (Change.NEW, looked)
+
+
+def test_a_new_finding_that_the_older_database_could_not_have_shown() -> None:
+    """Without endoflife.date's data, or without any list of flaws, nobody looked."""
+    every = ("nvd", "cvelist", "osv", "kev", "eol")
+
+    def scan(name: str, sources: tuple[str, ...], *found: Finding) -> ScanSnapshot:
+        info = compared("one", **{s: "2026-12-01" if s in sources else "" for s in every})
+        runs = [run(plugin_id, port=80) for plugin_id in (MATCH_PLUGIN_ID, EOL_PLUGIN_ID)]
+        shown = [host(web_service("nginx", "f5:nginx:1.20.0"))]
+        return snapshot(name, findings=[*found], hosts=shown, runs=runs, info=info)
+
+    flaw, ended = finding(MATCH_PLUGIN_ID, port=80), finding(EOL_PLUGIN_ID, port=80)
+    for f, sources, looked in (
+        (ended, every, True),
+        (ended, every[:4], False),
+        (flaw, every, True),
+        (flaw, ("kev", "eol"), False),
+        (flaw, ("nvd", "kev", "eol"), None),  # another source can be the one that names it
+    ):
+        (entry,) = diff_scans(scan("old", sources), scan("new", every, f)).entries
+        assert (entry.change, entry.looked) == (Change.NEW, looked), (f.plugin_id, sources)
 
 
 GRAFANA = "grafana:grafana"
@@ -3635,3 +3773,22 @@ def test_a_large_scan_is_compared_host_by_host(monkeypatch: pytest.MonkeyPatch) 
     entries = diff_scans(old, snapshot("new", hosts=hosts, runs=runs)).entries
     assert [e.reason for e in entries] == ["check_ran"] * 200
     assert looked_at and max(looked_at) <= 5
+    # New ones, held against what the older scan had of installed programs.
+    compared_with: list[Finding] = []
+
+    def of_one_program(f: Finding, other: Finding) -> bool:
+        compared_with.append(other)
+        return same_program(f, other)
+
+    monkeypatch.setattr("sussus.report.diff.same_program", of_one_program)
+    program = {
+        "plugin_id": "windows-program-outdated",
+        "component": "installed:putty/0",
+        "port": None,
+    }
+    listed = [f.model_copy(update=program | {"via": "ssh:win-programs"}) for f in found]
+    later = [f.model_copy(update={"id": f"{f.id}-b"}) for f in listed]
+    diff_scans(
+        snapshot("old", findings=listed, hosts=hosts), snapshot("new", findings=later, hosts=hosts)
+    )
+    assert 0 < len(compared_with) <= 40 * 5 * 5 * 4

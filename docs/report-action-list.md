@@ -326,8 +326,9 @@ tried to refute them. All 41 findings held, five of them in part, and each has a
 - An exploited flaw without an update got one between the scans: the host stood both under "done" and
   as "new", with nothing changed on it.
 - The mark "found after the scan" on a host where the scan itself had found three of the four.
-- **60,000 findings on 300 hosts took 75 seconds, for each of the files.** Now 3. Comparing two scans
-  of 12,000 findings took 42 seconds, before the list too, and takes 1.4.
+- **The list took 75 seconds for 60,000 findings on 300 hosts, for each of the files.** Now 4, of the 8 that
+  the JSON file takes and the 17 of the page. Comparing two scans of 12,000 findings took 42 seconds, before
+  the list too, and takes 1 to 5, by how much has changed.
 
 **Second round**, on the corrections alone. As the person who gets the list:
 
@@ -343,3 +344,18 @@ tried to refute them. All 41 findings held, five of them in part, and each has a
   changed its key when another version line of the program was removed.
 - In a scan from before 27 December 2026, a port that shows Apache with PHP had Apache's exploited flaw under
   "Replace PHP".
+
+As the person who compares two scans:
+
+- **A decision about one finding hid an exploited one that nobody had looked at.** A guess about Windows was
+  accepted, and the login that had shown the missing update failed: the host stood neither in the list nor under
+  "not looked at".
+- What the operator had accepted, or called a false positive, was "still open" as soon as the host was off.
+- "Done: Replace the operating system" on a Windows whose end of life had moved in the data, on one that had
+  got paid updates, and on a Fedora, Amazon Linux or Oracle Linux whose date had moved. The first two were
+  explained wrongly too.
+- "Done" for a kernel on Debian where nothing was installed: the image is built from a source with another name.
+- SSH's algorithms were "not looked at" when the port was closed, which is what the advice says.
+- "New since last time" for a finding that the older scan's database had no data for.
+- A scan of many hosts went through every finding for each of them, in the comparison, the host assessment, the
+  table of web programs and the coverage gaps.

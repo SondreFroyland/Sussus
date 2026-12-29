@@ -1305,6 +1305,7 @@ _EN: dict[str, str] = {
         "Replaced by another finding on the host that covers it; this does not mean it is fixed"
     ),
     "reason_login_showed_fix": "The login showed that the host has the fix",
+    "reason_login_showed_support": "The login showed that this Windows still gets security updates",
     "reason_other_release": (
         "The login showed that the host has another Windows release than the flaw is in"
     ),
@@ -2692,6 +2693,9 @@ _NB: dict[str, str] = {
         "Erstattet av et annet funn på verten som dekker det; det betyr ikke at det er rettet"
     ),
     "reason_login_showed_fix": "Innloggingen viste at verten har rettelsen",
+    "reason_login_showed_support": (
+        "Innloggingen viste at denne Windows-utgaven fortsatt får sikkerhetsoppdateringer"
+    ),
     "reason_other_release": (
         "Innloggingen viste at verten har en annen Windows-versjon enn den svakheten gjelder"
     ),

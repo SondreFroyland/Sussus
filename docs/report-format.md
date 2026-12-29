@@ -458,7 +458,10 @@ older one saw.
 A package finding (`ssh-package-*`) closes with `check_ran` when the package has another version, was removed
 or, for a kernel, another one runs. With the same version it is `data_changed`: only the advisories changed.
 An `os-eol` or `windows-eol` of the same release, and a `software-eol` of the same version, close with
-`data_changed` too. `ssh-package-no-update` closes with `replaced` when the vulnerability got an update, which
+`data_changed` too. So does a `windows-kev` guess when the network shows the same build of Windows again, unless
+a direct test answered it, and a `windows-update-missing` when the login read the same Windows, with the same
+updates and packages. An end of life that a login shows not to hold closes with `login_showed_support`: the host
+gets paid updates (ESU), or has an edition with longer support (LTSC). `ssh-package-no-update` closes with `replaced` when the vulnerability got an update, which
 the package's `ssh-package-update` tells of (rule SN).
 
 Findings on installed programs follow rule WP. Closed: `program_updated` (every entry has a later version, shown

@@ -419,7 +419,9 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   "MSRC (Windows updates)", "Windows over SSH", "Windows settings" and "Windows editions and channel
   releases".
 - Installed programs on Windows (2026-12-29; design `docs/ssh-windows-programs.md`, a **proposal, nothing built**; the
-  owner has said yes to reading names and versions; decision log "Installed programs on Windows: design note"). The trial's cases and known faults: `tests/cases/windows_programs/`. Facts: `docs/data-sources.md`, "Installed programs on Windows".
+  owner has said yes to reading names and versions; decision log "Installed programs on Windows: design note"). The
+  trial's cases and known faults: `tests/cases/windows_programs/`. Facts: `docs/data-sources.md`, "Installed programs on
+  Windows".
 - Version matches repaired (2026-12-29, step 1a of the note above; decision log "Version matches: what the vendors'
   rows mean"): `matching/rows.py` reads the CVE List's rows as their vendors mean them (PostgreSQL's `rpm` rows, the fix in
   the own line, "A to B" texts), and NVD decides where it names a fix the version has. vulndb schema 5

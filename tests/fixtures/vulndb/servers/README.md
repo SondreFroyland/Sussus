@@ -1,12 +1,21 @@
-# Five server programs, as their vendors write their records
+# Server programs, as their vendors write their records
 
-`records.json`: the rows of 145 real CVEs about nginx, MySQL, PostgreSQL, Jenkins and Grafana, as `db sync` stores them
-(only the program's own rows; an empty field is left out, and so is the status `affected`).
+`records.json`: the rows of 152 real CVEs, 145 of them about nginx, MySQL, PostgreSQL, Jenkins and Grafana, as `db sync`
+stores them (only the program's own rows; an empty field is left out, and so is the status `affected`).
 
 `cases.json`: for some versions of each program, which of those CVEs it has (`affected`) and which it does not (`not`).
 The answers were not taken from Sussus: they were read from the sentence each CVE has about its versions, by a separate
 script; where the sentence says nothing, from NVD's own rows, and for Grafana, whose texts name no versions, from
 Grafana's own record. They were picked from the CVEs that the comparison got wrong before 2026-12-29, and some it got right.
+
+Seven CVEs were added by hand after a review, one for each fault it found, answered from the text of the CVE:
+
+- CVE-2021-43941 (Jira), CVE-2024-21049 and CVE-2023-22053 (MySQL) and CVE-2025-54386 (Traefik): NVD's fix is lower than
+  the one in the text and in the vendor's row.
+- CVE-2024-21683 (Confluence): CISA's row goes from 7.19.0 to "7.1921", a typing error, and an exact 7.19.22 stands
+  beside it. 7.19.24 has the fix.
+- CVE-2021-21671 and CVE-2021-21606 (Jenkins): the text says "and earlier", and the vendor's rows have a start. NVD has
+  the start of the first one too, and so it is not in 2.164.3 or 2.264.
 
 Left out, because the records contradict each other:
 

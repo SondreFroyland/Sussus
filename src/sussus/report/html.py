@@ -784,15 +784,18 @@ def _program_views(report: ReportData) -> dict[str, Any]:
         }
         if (s := r.summary) is not None:
             summaries.append(s)
+            clean = s.clean_version
+            if clean.startswith("> "):
+                clean = t(lang, "prog_after", version=clean[2:])
+            if s.no_version:
+                clean = t(lang, "prog_no_version", version=clean, n=s.no_version)
             row |= {
                 "matches": t(lang, "prog_at_least", n=s.matches) if r.at_least else s.matches,
                 "kev": "–" if s.kev is None else s.kev,  # noqa: RUF001
                 "epss_high": s.epss_high,
                 "highest": severity_label(lang, s.highest or Severity.UNRATED),
                 "css": _SEVERITY_CSS[s.highest or Severity.UNRATED],
-                "clean": t(lang, "prog_after", version=s.clean_version[2:])
-                if s.clean_version.startswith("> ")
-                else s.clean_version,
+                "clean": clean,
                 "top": [
                     {"anchor": f"f-{i.finding.id}", "name": ", ".join(i.finding.cve) or i.name}
                     for i in s.top

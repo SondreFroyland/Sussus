@@ -529,10 +529,12 @@ _EN: dict[str, str] = {
         "that the scan left it out. For a program that told its version, the table counts the "
         "known vulnerabilities that are listed for that version. A dash means that nothing was "
         "looked up: the version was not read, the program has no entry in the vulnerability data, "
-        "or the scan had no such data. One upgrade answers all of them. The "
-        "version in the table is the lowest that none of them is listed for: a newer release "
-        "can have vulnerabilities of its own, so install the newest one that is still "
-        "supported. A distribution may have fixed some of them without changing the version."
+        "or the scan had no such data. One upgrade answers all of them, except those whose "
+        "sources name no version: they are listed for every release, and may have been fixed "
+        "long ago. The version in the table is the lowest that none of the others is listed "
+        "for: a newer release can have vulnerabilities of its own, so install the newest one "
+        "that is still supported. A distribution may have fixed some of them without changing "
+        "the version."
     ),
     "prog_by_address": "by address",
     "prog_col_access": "Access",
@@ -549,6 +551,7 @@ _EN: dict[str, str] = {
     "prog_col_highest": "Highest rating",
     "prog_col_clean": "Lowest version without them",
     "prog_after": "later than {version}",
+    "prog_no_version": "{version}, but {n} name no version",
     "prog_at_least": "at least {n}",
     "prog_suppressed": "{n} suppressed",
     "prog_no_clean": "none is named",
@@ -1463,8 +1466,9 @@ _NB: dict[str, str] = {
         "at skanningen utelot den. For et program som oppga versjonen sin, teller tabellen de "
         "kjente sårbarhetene som gjelder den versjonen. En strek betyr at ingenting ble slått opp: "
         "versjonen ble ikke lest, programmet står ikke i sårbarhetsdataene, eller skanningen "
-        "hadde ingen slike data. Én oppgradering svarer på alle sammen. "
-        "Versjonen i tabellen er den laveste som ingen av dem gjelder: en nyere utgave kan ha "
+        "hadde ingen slike data. Én oppgradering svarer på alle sammen, unntatt dem der kildene "
+        "ikke oppgir noen versjon: de står på hver utgave, og kan være rettet for lenge siden. "
+        "Versjonen i tabellen er den laveste som ingen av de andre gjelder: en nyere utgave kan ha "
         "egne sårbarheter, så installer den nyeste som fortsatt får oppdateringer. En "
         "distribusjon kan ha rettet noen av dem uten å endre versjonen."
     ),
@@ -1483,6 +1487,7 @@ _NB: dict[str, str] = {
     "prog_col_highest": "Høyeste alvorlighetsgrad",
     "prog_col_clean": "Laveste versjon uten dem",
     "prog_after": "nyere enn {version}",
+    "prog_no_version": "{version}, men {n} oppgir ingen versjon",
     "prog_at_least": "minst {n}",
     "prog_suppressed": "{n} undertrykt",
     "prog_no_clean": "ingen er oppgitt",

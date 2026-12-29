@@ -4,9 +4,9 @@ and one summary each of the known vulnerabilities their version matches
 
 An old TeamCity gives 273 ``cve-version-match`` findings, all with the same answer:
 upgrade. The summary states it once, with the lowest version that none of them is
-listed for, and the HTML report folds the ones that need no attention of their own
-(``keeps_article``). As for packages (``packages.py``), findings, counts, JSON and
-CSV rows and the diff are unchanged.
+listed for (but for those whose sources name no version: they stay), and the HTML
+report folds the ones that need no attention of their own (``keeps_article``). As for
+packages (``packages.py``), findings, counts, JSON and CSV rows and the diff are unchanged.
 """
 
 from __future__ import annotations
@@ -39,6 +39,8 @@ class ProgramSummary:
     highest: Severity | None  # None when none is rated
     clean_version: str  # "": the data names no version that is free of them all
     top: tuple[ReportFinding, ...]  # the LISTED highest-ranked matches
+    # Those whose sources name no version: listed for every release, ``clean_version`` too.
+    no_version: int = 0
 
     def record(self) -> dict[str, Any]:
         return {
@@ -53,6 +55,7 @@ class ProgramSummary:
             "epss_at_least_0_1": self.epss_high,
             "highest_severity": self.highest.value if self.highest else None,
             "clean_version": self.clean_version or None,
+            "matches_without_version": self.no_version,
             "top_finding_ids": [item.finding.id for item in self.top],
         }
 
@@ -77,6 +80,8 @@ def program_summaries(report: ReportData) -> list[ProgramSummary]:
     for items in groups.values():
         first = items[0].finding
         assert first.matched is not None
+        clean = [i.finding.matched.clean_version for i in items if i.finding.matched is not None]
+        named = next(filter(None, clean), "")
         ratings = {i.finding.severity for i in items}
         summaries.append(
             ProgramSummary(
@@ -90,7 +95,8 @@ def program_summaries(report: ReportData) -> list[ProgramSummary]:
                 kev=sum(1 for i in items if i.finding.kev) or (0 if known else None),
                 epss_high=sum(1 for i in items if (i.finding.epss or 0) >= EPSS_OPEN),
                 highest=next((s for s in RATED if s in ratings), None),
-                clean_version=first.matched.clean_version,
+                clean_version=named,
+                no_version=clean.count("") if named else 0,
                 top=tuple(items[:LISTED]),
             )
         )

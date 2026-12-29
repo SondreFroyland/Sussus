@@ -1,4 +1,4 @@
-"""Five server programs against the real records of 145 CVEs, whose answers were worked out apart
+"""Eight server programs against the real records of 152 CVEs, whose answers were worked out apart
 from Sussus (tests/fixtures/vulndb/servers/README.md), and the rules of rows.py one by one."""
 
 from __future__ import annotations
@@ -36,6 +36,9 @@ NMAP = {
     "postgresql": ("cpe:/a:postgresql:postgresql:{}", "PostgreSQL DB"),
     "jenkins": ("cpe:/a:jenkins:jenkins:{}", "Jenkins"),
     "grafana": ("cpe:/a:grafana:grafana:{}", "Grafana"),
+    "jira": ("cpe:/a:atlassian:jira_server:{}", "Jira"),
+    "confluence": ("cpe:/a:atlassian:confluence_server:{}", "Confluence"),
+    "traefik": ("cpe:/a:traefik:traefik:{}", "Traefik"),
 }
 POSTGRESQL = "f86ef6dc-4d3a-42ad-8f28-e6d5547a5007"
 
@@ -59,7 +62,10 @@ def servers(tmp_path_factory: pytest.TempPathFactory) -> Iterator[VulnDb]:
                     affected = tuple(Affected(**{"vendor": "", **row}) for row in kept)
                     records.append(
                         CveRecord(
-                            cve, state="PUBLISHED", published=record["published"], affected=affected
+                            cve,
+                            published=record["published"],
+                            modified="2026-06-17T04:08:53.933Z" if family == "nvd" else "",
+                            affected=affected,
                         )
                     )
                 db.upsert_cves(family, records)
@@ -79,10 +85,26 @@ def test_the_flaws_of_a_version_are_those_the_cves_name(
 
 
 def test_a_database_read_by_an_older_sussus_is_compared_as_before(servers: VulnDb) -> None:
-    """It cannot tell a range from 0 from one without a start, so NVD must not decide there."""
-    now = {m.cve_id for m in match_service(servers, server("nginx", "1.30.9"))}
-    before = {m.cve_id for m in match_service(servers, server("nginx", "1.30.9"), None, False)}
-    assert (len(now), len(before)) == (0, 10)
+    """It cannot tell a range from 0 from one without a start, so NVD must not decide there. Nor
+    are the vendors' own spellings read then: NVD has corrected some of their ranges since."""
+    counts = {}
+    for program, version in (
+        ("nginx", "1.30.9"),
+        ("mysql", "8.0.46"),
+        ("postgresql", "16.3"),
+        ("jenkins", "2.580.3"),
+        ("grafana", "11.6.1"),
+    ):
+        service = server(program, version)
+        now, before = (match_service(servers, service, None, way) for way in (True, False))
+        counts[program] = (len(now), len(before))
+    assert counts == {
+        "nginx": (0, 10),
+        "mysql": (0, 22),
+        "postgresql": (25, 11),
+        "jenkins": (0, 13),
+        "grafana": (20, 7),
+    }
 
 
 def test_the_database_itself_tells_who_read_it(db: VulnDb) -> None:
@@ -365,11 +387,12 @@ class TestNvdDecides:
         add(
             db,
             "CVE-2020-14167",
-            nvd("acme", "widget", end_excl="7.13.14"),
-            nvd("acme", "widget", start_incl="8.5.0", end_excl="8.5.5"),
-            row(end_excl="8.5.5"),
+            nvd("atlassian", "jira", end_excl="7.13.14"),
+            nvd("atlassian", "jira_server", start_incl="8.5.0", end_excl="8.5.5"),
+            cna("security@atlassian.com", "atlassian", "jira_server", end_excl="8.5.5"),
         )
-        found = {v: bool(ids(db, widget(v))) for v in ("7.13.2", "7.13.17", "8.2.3", "8.5.12")}
+        versions = ("7.13.2", "7.13.17", "8.2.3", "8.5.12")
+        found = {v: bool(ids(db, server("jira", v))) for v in versions}
         assert found == {"7.13.2": True, "7.13.17": False, "8.2.3": True, "8.5.12": False}
 
     def test_a_row_that_states_both_ends_stands(self, db: VulnDb) -> None:
@@ -421,7 +444,9 @@ class TestJenkins:
         assert own_edition(cpe) == cpe
 
     def test_the_advice_stays_in_the_edition(self, servers: VulnDb) -> None:
-        for version, clean in (("2.426.3", "2.580.2"), ("2.452", "2.588")):
+        # 2.164.3 is older than the vendor's row "from 2.242 to unspecified", which compares
+        # with no later version.
+        for version, clean in (("2.426.3", "2.580.2"), ("2.452", "2.588"), ("2.164.3", "2.580.2")):
             host = Host(address="10.0.0.5", services=(server("jenkins", version),))
             found = findings_for_host(servers, host, NOW)
             assert {f.matched and f.matched.clean_version for f in found} == {clean}
@@ -451,22 +476,88 @@ class TestGrafana:
             cna("security@grafana.com", "grafana", "grafana_oss", end_excl="12"),
         )
         assert ids(db, server("grafana", "11.0")) == ["CVE-2026-1002"]
+
+    def test_the_paid_edition_holds_the_free_one(self, db: VulnDb) -> None:
+        """Grafana names the edition it means. What it says of the paid one is then what counts."""
+
+        def said(product: str, end: str) -> Affected:
+            return cna("security@grafana.com", "grafana", product, end_excl=end)
+
+        add(db, "CVE-2026-1001", said("grafana_enterprise", "12"))
+        add(db, "CVE-2026-1002", said("grafana_oss", "12"))
+        add(db, "CVE-2026-1003", said("grafana_oss", "12"), said("grafana_enterprise", "10"))
         cpe = "cpe:2.3:a:grafana:grafana:11.0:*:*:*:enterprise:*:*:*"
-        assert ids(db, Service(port=3000, cpe23=(cpe,))) == ["CVE-2026-1001"]
+        paid = Service(port=3000, cpe23=(cpe,))
+        assert ids(db, paid) == ["CVE-2026-1001", "CVE-2026-1002"]
+
+    def test_the_advice_can_be_a_security_build(self, db: VulnDb) -> None:
+        add(db, "CVE-2025-3260", self.ROW)
+        host = Host(address="10.0.0.5", services=(server("grafana", "11.6.1"),))
+        (found,) = findings_for_host(db, host, NOW)
+        assert found.matched is not None and found.matched.clean_version == "11.6.1+security-01"
+
+    def test_two_ranges_that_meet(self, db: VulnDb) -> None:
+        """CVE-2026-21723: the second range starts where the first one stops."""
+        first = cna("g", "grafana", "grafana_oss", start_incl="8.0.0", end_incl="11.0.0")
+        add(
+            db,
+            "CVE-2026-21723",
+            first,
+            cna("g", "grafana", "grafana_oss", start_incl="11.0.0", end_incl="11.6.10"),
+        )
+        found = {v: len(ids(db, server("grafana", v))) for v in ("11.0.0", "11.0.6", "11.6.11")}
+        assert found == {"11.0.0": 1, "11.0.6": 1, "11.6.11": 0}
+
+
+def test_the_end_of_an_unaffected_range_is_no_fix(db: VulnDb) -> None:
+    """Keycloak, CVE-2024-10973: every version but those of three lines."""
+
+    def but(start: str, end: str) -> Affected:
+        return cna("r", "", "keycloak", start_incl=start, end_excl=end, status="unaffected")
+
+    every = cna("r", "", "keycloak")
+    add(db, "CVE-2024-10973", but("22.0", "23.0"), but("24.0", "25.0"), but("26.0.6", "*"), every)
+    found = {}
+    for version in ("22.0", "23.0", "23.0.4", "24.0", "25.0", "26.0.6"):
+        cpe = f"cpe:2.3:a:redhat:keycloak:{version}:*:*:*:*:*:*:*"
+        found[version] = len(ids(db, Service(port=8080, cpe23=(cpe,))))
+    assert found == {"22.0": 0, "23.0": 1, "23.0.4": 1, "24.0": 0, "25.0": 1, "26.0.6": 0}
 
 
 class TestAdvice:
-    def clean(self, db: VulnDb) -> str:
+    @pytest.mark.parametrize(
+        ("program", "version", "clean"),
+        [
+            ("nginx", "1.28.3", "1.30.7"),
+            ("postgresql", "14.10", "14.25"),
+            ("mysql", "8.4.5", "> 26.10"),
+        ],
+    )
+    def test_the_advice_goes_by_the_same_rules_as_the_matches(
+        self, servers: VulnDb, program: str, version: str, clean: str
+    ) -> None:
+        host = Host(address="10.0.0.5", services=(server(program, version),))
+        found = findings_for_host(servers, host, NOW)
+        assert {f.matched and f.matched.clean_version for f in found} == {clean}
+
+    def clean(self, db: VulnDb) -> dict[str, str]:
         host = Host(address="10.0.0.5", services=(widget("2.0"),))
-        return {
-            f.matched.clean_version for f in findings_for_host(db, host, NOW) if f.matched
-        }.pop()
+        found = findings_for_host(db, host, NOW)
+        return {f.cve[0]: f.matched.clean_version for f in found if f.matched}
 
     def test_a_flaw_without_versions_does_not_hide_the_advice(self, db: VulnDb) -> None:
         add(db, "CVE-2026-1001", nvd("acme", "widget"))
-        assert self.clean(db) == ""
+        assert self.clean(db) == {"CVE-2026-1001": ""}
         add(db, "CVE-2026-1002", nvd("acme", "widget", end_excl="2.4"))
-        assert self.clean(db) == "2.4"
+        # The first one is listed for 2.4 as well.
+        assert self.clean(db) == {"CVE-2026-1001": "", "CVE-2026-1002": "2.4"}
+
+    def test_one_source_that_names_a_version_is_enough(self, db: VulnDb) -> None:
+        """NVD lists every version, the vendor those before 9: no word of "names no version"."""
+        add(db, "CVE-2026-1001", nvd("acme", "widget"), row(end_excl="9"))
+        host = Host(address="10.0.0.5", services=(widget("9.5"),))
+        (found,) = findings_for_host(db, host, NOW)
+        assert "name no version" not in found.evidence.summary
 
     def test_and_the_finding_says_that_it_is_a_guess(self, db: VulnDb) -> None:
         add(db, "CVE-2026-1001", nvd("acme", "widget"))
@@ -479,10 +570,10 @@ class TestAdvice:
         assert said == {"CVE-2026-1001": True, "CVE-2026-1002": False}
 
 
-def test_the_day_a_flaw_was_published_is_kept(servers: VulnDb) -> None:
+def test_the_day_a_source_last_changed_a_flaw_is_kept(servers: VulnDb) -> None:
     host = Host(address="10.0.0.5", services=(server("mysql", "8.4.13"),))
-    for finding in findings_for_host(servers, host, NOW):
-        assert finding.published == RECORDS[finding.cve[0]]["published"]
+    found = findings_for_host(servers, host, NOW)
+    assert found and {finding.changed for finding in found} == {"2026-06-17"}
 
 
 def test_the_rules_leave_other_vendors_alone() -> None:

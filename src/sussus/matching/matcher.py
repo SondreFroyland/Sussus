@@ -47,6 +47,7 @@ from sussus.matching.eol import (
     versioned_cpes,
 )
 from sussus.matching.rows import (
+    ends_in_line,
     has_fix,
     means_a_line,
     meant,
@@ -85,6 +86,7 @@ class CveMatch:
     conditional: bool  # some source lists the product only together with another component
     notes: tuple[str, ...]
     condition: Condition = ""  # as in ``Finding.condition``
+    nameless: bool = False  # no source names a version: every release is listed
 
 
 def _trust(source: str) -> tuple[int, str]:
@@ -229,13 +231,15 @@ def _spellings(cpe: Cpe, nvd_decides: bool) -> tuple[tuple[str, str], ...]:
     if name in CNA_SPELLINGS:
         return CNA_SPELLINGS[name]
     if nvd_decides and name in CNA_SPELLINGS_AFTER_NVD:
-        if name == ("grafana", "grafana") and _same_edition(cpe.sw_edition) == "enterprise":
-            return GRAFANA_ENTERPRISE
         return CNA_SPELLINGS_AFTER_NVD[name]
     if vendor != "apache" or product.startswith("apache_"):
         return ()
     named = f"apache_{product}"
     return ((APACHE_CNA_VENDOR, product), (APACHE_CNA_VENDOR, named), (vendor, named))
+
+
+def _is_enterprise(cpe: Cpe) -> bool:
+    return _same_edition(cpe.sw_edition) == "enterprise"
 
 
 def _rows(db: VulnDb, cpe: Cpe, nvd_decides: bool) -> list[tuple[str, Affected]]:
@@ -248,8 +252,18 @@ def _rows(db: VulnDb, cpe: Cpe, nvd_decides: bool) -> list[tuple[str, Affected]]
     vendor, product = cpe.vendor.lower(), cpe.product.lower()
     rows = db.affected_for(vendor, product)
     aliased: list[tuple[str, Affected]] = []
-    for alias in _spellings(cpe, nvd_decides):
-        aliased += [(cve, row) for cve, row in db.affected_for(*alias) if row.source != "nvd"]
+    others = _spellings(cpe, nvd_decides)
+    if others is CNA_SPELLINGS_AFTER_NVD["grafana", "grafana"] and _is_enterprise(cpe):
+        for alias in GRAFANA_ENTERPRISE:
+            aliased += [(cve, row) for cve, row in db.affected_for(*alias) if row.source != "nvd"]
+    # It holds the open source too: a record about that alone is about both.
+    of_its_own = {cve for cve, _ in aliased}
+    for alias in others:
+        aliased += [
+            (cve, row)
+            for cve, row in db.affected_for(*alias)
+            if row.source != "nvd" and cve not in of_its_own
+        ]
     stated = {cve for cve, row in rows + aliased if not row.source.startswith("adp:")}
     rows += [
         (cve, row) for cve, row in aliased if not row.source.startswith("adp:") or cve not in stated
@@ -302,17 +316,18 @@ def match_service(
 
     NVD decides where it says that the version has the fix, or that another edition is meant:
     a row of the CVE List counts then only if it says both from where and to where ("< 8.6.3"
-    is what a vendor writes who fixed five lines). A database that an older Sussus filled
-    cannot tell a range from 0 from one without a start, so it is compared as before: without
-    that, and without ``rows.py``.
+    is what a vendor writes who fixed five lines), or ends in the version's own line. A
+    database that an older Sussus filled cannot tell a range from 0 from one without a start,
+    so it is compared as before: without that, and without ``rows.py``.
     """
     found: dict[str, dict[str, _Listed]] = {}
     origin: dict[str, Cpe] = {}
     unclear: dict[str, set[str]] = {}
-    nameless: dict[str, bool] = {}  # by CVE: no source names a version
+    named: set[str] = set()  # CVEs of which some source names a version
     left_out: dict[str, bool] = {}  # by CVE: NVD states versions, and none of its rows has this
     of_nvd: dict[str, list[Affected]] = {}  # by CVE: its rows about this edition, under any name
-    firm: set[tuple[str, str]] = set()  # (CVE, source) with a row that states both ends
+    # (CVE, source) with a row that states both ends, or ends in the version's own line
+    firm: set[tuple[str, str]] = set()
     lines: set[tuple[str, str]] = set()  # (CVE, source) whose vendor means one line only
     if nvd_decides is None:
         nvd_decides = not db.outdated_sources()
@@ -323,11 +338,11 @@ def match_service(
         known = _rows(db, cpe, nvd_decides) if rows is None else rows[f"{cpe.vendor}:{cpe.product}"]
         for cve_id, row in known:
             groups.setdefault((cve_id, row.source), []).append(row)
+        full = _joined(cpe.version, cpe.update)
         if nvd_decides:
-            version = _joined(cpe.version, cpe.update)
             for key, group in groups.items():
                 if key[1].startswith(("cna:", "adp:")):
-                    groups[key] = standing(group, version)
+                    groups[key] = standing(group, full)
         # Sources that state versions for a CVE. Against them, a CNA or ADP that
         # names no version at all ("All", CVE-2018-17188 on CouchDB, which NVD
         # bounds at < 2.3.0) is undecidable, not "every version".
@@ -335,6 +350,7 @@ def match_service(
         for (cve_id, source), group in groups.items():
             if not all(_every_version(r) for r in group):
                 versioned.setdefault(cve_id, set()).add(source)
+        named |= versioned.keys()
         for (cve_id, source), group in groups.items():
             stated = versioned.get(cve_id, set())
             if source != "nvd" and stated and source not in stated:
@@ -389,8 +405,7 @@ def match_service(
                 )
             found.setdefault(cve_id, {}).setdefault(source, best)
             origin.setdefault(cve_id, cpe)
-            nameless[cve_id] = nameless.get(cve_id, True) and all(map(_every_version, group))
-            if any(states_both_ends(r) for r, _ in hits):
+            if any(states_both_ends(r) or ends_in_line(r, full) for r, _ in hits):
                 firm.add((cve_id, source))
             if any(means_a_line(r) for r, _ in hits):
                 lines.add((cve_id, source))
@@ -432,7 +447,7 @@ def match_service(
             for s in sorted(unclear.get(cve_id, ()), key=_trust)
             if s in by_source
         ]
-        if nameless[cve_id]:
+        if cve_id not in named:
             notes.append(
                 "The sources name no version, so every release is listed: it may have been"
                 " fixed long ago."
@@ -452,6 +467,7 @@ def match_service(
                 criteria=tuple(by_source[s].criterion for s in sources),
                 conditional=any(by_source[s].conditional for s in sources),
                 condition=_condition([by_source[s] for s in sources]),
+                nameless=cve_id not in named,
                 notes=tuple(notes),
             )
         )
@@ -560,7 +576,7 @@ def _cve_finding(
         cwe=tuple(dict.fromkeys(cwe for _, cwe in record.cwes)),
         kev=db.kev(match.cve_id) is not None,
         epss=epss[0] if epss is not None and 0 <= epss[0] <= 1 else None,
-        published=record.published[:10],
+        changed=record.modified[:10],
         confidence=Confidence.POSSIBLE,
         evidence=Evidence(summary=summary, excerpt=service.banner),
         component=product,
@@ -658,7 +674,9 @@ def _clean_version(db: VulnDb, service: Service, matches: list[CveMatch]) -> str
         for number, cpe in enumerate(names)
         for rows in listed.values()
         for _, row in rows[f"{cpe.vendor}:{cpe.product}"]
-        if row.status == "affected" and _contains(row, cpe) is not None
+        # One half of a range that Jenkins and Atlassian split says nothing of its end.
+        if row.status == "affected" and row.end_excl != "unspecified"
+        if _contains(row, cpe) is not None
     ]
 
     def is_clean(version: str) -> bool:
@@ -726,7 +744,9 @@ def _match_findings(
             name=named or plain(cpe.product), version=matches[0].version, clean_version=clean
         )
         for match in matches:
-            finding = _cve_finding(db, host, service, match, now, product, matched, seen)
+            # Every release is listed for this one, the clean version too.
+            own = matched.model_copy(update={"clean_version": ""}) if match.nameless else matched
+            finding = _cve_finding(db, host, service, match, now, product, own, seen)
             if finding is not None:
                 findings.append(finding)
     return findings

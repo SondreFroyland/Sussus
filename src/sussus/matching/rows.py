@@ -42,6 +42,15 @@ def meant(row: Affected) -> Affected:
     elif both := _FROM_TO.fullmatch(row.version):
         if both[2] != "-" or row.vendor in _DASH_IS_TO:
             return replace(row, version="", start_incl=both[1], end_incl=both[3])
+    elif row.status == "affected" and (bounds := _bounds(row.version)) is not None:
+        return replace(
+            row,
+            version="",
+            start_incl=bounds.get("start_incl", ""),
+            start_excl=bounds.get("start_excl", ""),
+            end_incl=bounds.get("end_incl", ""),
+            end_excl=bounds.get("end_excl", ""),
+        )
     elif row.status == "unaffected" and (row.end_incl or row.end_excl):
         # Jenkins: unaffected from 2.580.2 to 2.580.*, the end of that line. In an affected
         # row the same text is a guess of the vendor's, and gave false matches (MariaDB).
@@ -51,6 +60,18 @@ def meant(row: Affected) -> Affected:
             after = ".".join(map(str, (*numbers[:-1], numbers[-1] + 1)))
             return replace(row, end_incl="", end_excl=after)
     return row
+
+
+_FIELDS = {">": "start_excl", ">=": "start_incl", "<": "end_excl", "<=": "end_incl"}
+
+
+def _bounds(text: str) -> dict[str, str] | None:
+    """The bounds in a text such as GitHub's "<= 2.11.27, < 2.11.28", by field. None for any
+    other text, and for one without an end: that would be every later version."""
+    pairs = comparators(text) or ()
+    bounds = {_FIELDS[sign]: bound for sign, bound in pairs if sign in _FIELDS}
+    ends = "end_excl" in bounds or "end_incl" in bounds
+    return bounds if ends and len(bounds) == len(pairs) else None
 
 
 def _from_the_first(rows: Sequence[Affected]) -> list[Affected]:
@@ -176,8 +197,17 @@ def standing(rows: Sequence[Affected], version: str) -> list[Affected]:
     return [row for row in rows if not of_another_line(row)]
 
 
+def ends_in_line(row: Affected, version: str) -> bool:
+    """Whether the row ends in the version's own line. Then it is about this version, and says
+    more than a fix that NVD names: Jira 8.13.14 has CVE-2021-43941, fixed in 8.13.15 by the
+    text and the vendor's row, and in 8.13.5 by NVD. Two numbers are too few to tell a line
+    from the whole program: every weekly Jenkins is a 2.x."""
+    length = len(release_numbers(version) or ())
+    return length > 2 and bool(_ends_in([row], _line(version), length))
+
+
 def has_fix(rows: Sequence[Affected], version: str) -> bool:
-    """Whether the rows name a fix that ``version`` has: the one in its own line, or all of them.
+    """Whether NVD's rows name a fix that ``version`` has: the one in its own line, or all.
 
     NVD is often silent about old versions: it names the ones it looked at, or the lines that
     are still maintained. Nor is "up to and including 2.33.0" a fix: that is what was known then.

@@ -83,12 +83,14 @@ type Condition = Literal["", "platform", "edition"]
 
 
 class Matched(_Model):
-    """What a version match compared: the same on every match of one product on a service."""
+    """What a version match compared: the same on every match of one product on a service,
+    but for ``clean_version`` on those whose sources name no version."""
 
     name: str  # for people: "Grafana"
     version: str
-    # The lowest later version that none of these matches is listed for; "" when the
-    # data names none. A newer release can have vulnerabilities of its own.
+    # The lowest later version that none of these matches is listed for, those whose sources
+    # name no version left out: every release is listed for them, and theirs is "". So it is
+    # when the data names none. A newer release can have vulnerabilities of its own.
     clean_version: str = ""
 
 
@@ -171,8 +173,9 @@ class Finding(_Model):
     # Version matches only: no source says it without a condition that nobody saw met.
     # "platform": together with another component; "edition": for another edition only.
     condition: Condition = ""
-    # Version matches only: the day the CVE was published ("2026-04-14"), "" when no source says.
-    published: str = ""
+    # Version matches only: the day a source last changed what it says of the CVE
+    # ("2026-04-14"), "" when none says.
+    changed: str = ""
     # A program whose version nobody read: its vulnerabilities in CISA's KEV.
     exploited_versions: tuple[str, ...] = ()
     # The names of the host by which the service showed this, "" among them when its address

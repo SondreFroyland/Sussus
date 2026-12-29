@@ -168,7 +168,7 @@ def test_json_and_csv_keep_every_finding(tmp_path: Path) -> None:
 def test_apt_host_says_the_command_installs_everything(tmp_path: Path) -> None:
     store, scan = _store(tmp_path, package("openssl"), os_id="debian")
     page = render_html(build_report(store, scan, lang="en", plugins={}, now=NOW))
-    assert "<code>apt-get update &amp;&amp; apt-get upgrade</code>" in page
+    assert "<code>apt-get update &amp;&amp; apt-get upgrade --with-new-pkgs</code>" in page
     assert "not only the security updates" in page
     assert "Then reboot" not in page
     assert "<details" not in page  # one finding, in the top list
@@ -188,7 +188,7 @@ def test_nothing_without_package_findings(tmp_path: Path) -> None:
      ("rpm", "sles:15.6", "zypper patch --category security", True),
      ("rpm", "opensuse-tumbleweed:rolling", "zypper dup", False),
      ("apk", "alpine:3.20", "apk upgrade", False),
-     ("dpkg", "ubuntu:24.04", "apt-get update && apt-get upgrade", False)],
+     ("dpkg", "ubuntu:24.04", "apt-get update && apt-get upgrade --with-new-pkgs", False)],
 )  # fmt: skip
 def test_upgrade_command(fmt: str, release: str, command: str, security_only: bool) -> None:
     assert upgrade_command(fmt, release) == (command, security_only)

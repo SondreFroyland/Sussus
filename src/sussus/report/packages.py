@@ -68,8 +68,9 @@ def upgrade_command(package_format: str, release: str) -> tuple[str, bool]:
         return "dnf upgrade --security", True
     if package_format == "apk":
         return "apk upgrade", False
-    # apt has no security-only switch without unattended-upgrades.
-    return "apt-get update && apt-get upgrade", False
+    # apt has no security-only switch without unattended-upgrades. Without --with-new-pkgs it
+    # installs no package that is not there already, and a new kernel is one (apt-get(8)).
+    return "apt-get update && apt-get upgrade --with-new-pkgs", False
 
 
 def package_summaries(report: ReportData) -> list[PackageSummary]:

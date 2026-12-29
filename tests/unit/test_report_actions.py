@@ -622,6 +622,17 @@ def test_what_updates_itself_is_last_until_a_flaw_is_exploited(lab: Lab) -> None
     assert set(actions.actions[0].hosts) == {ONE, TWO, THREE}
 
 
+def test_a_browser_that_is_out_of_support_does_not_update_itself(lab: Lab) -> None:
+    ended = program(
+        PROGRAM_EOL,
+        "firefox/128",
+        "Mozilla Firefox ESR 128 is out of support",
+        "Upgrade to Mozilla Firefox ESR 140 or later, or remove the program.",
+    )
+    action, group = only(lab.actions([ended], [windows()]))
+    assert action.key == "program:firefox" and group.kind == "move"
+
+
 @pytest.mark.parametrize("key", ["chrome", "edge", "webview2"])
 def test_the_last_browser_for_an_old_windows(lab: Lab, key: str) -> None:
     old = program(OUTDATED, key, f"{key} 109.0: 4000 known flaws (update to 159.0)")
@@ -705,6 +716,18 @@ def test_flaws_that_no_source_names_a_fix_for(lab: Lab) -> None:
     assert group.advice == "No fixed release is named."
 
 
+@pytest.mark.parametrize("first", ["2.4", "> 2.4"])
+def test_later_than_a_version_asks_for_more_than_the_version(lab: Lab, first: str) -> None:
+    findings = [
+        version_match(
+            "a:b", "B", "1.0", clean, port=80, cve=(clean,), epss=0.9 if clean == first else 0.1
+        )
+        for clean in ("2.4", "> 2.4", "1.9")
+    ]
+    _, group = only(lab.actions(findings))
+    assert "later than 2.4" in group.advice
+
+
 def test_a_version_that_nobody_read(lab: Lab) -> None:
     seen = found(
         "web-product",
@@ -760,7 +783,7 @@ def test_a_host_is_marked_by_its_own_findings(lab: Lab) -> None:
     """Urgent on one host of three: the others stand in a group of their own."""
     findings = [
         program(OUTDATED, "putty", "PuTTY 0.70: 9 flaws (update to 0.83)", host=TWO, kev=True),
-        program(OUTDATED, "putty", "PuTTY 0.80: 1 flaw (update to 0.83)", host=THREE),
+        program(OUTDATED, "putty", "PuTTY 0.80: 1 flaw (update to 0.83)", host=THREE, epss=0.9),
         program(OUTDATED, "putty", "PuTTY 0.81: 1 flaw (update to 0.83)", host=ONE),
     ]
     (action,) = lab.actions(findings, [windows(ONE), windows(TWO), windows(THREE)]).actions
@@ -787,6 +810,17 @@ def test_a_place_is_named_when_there_is_more_than_one(lab: Lab) -> None:
     pages = [found("web-csp-missing", port=80, web_target=url) for url in urls]
     _, group = only(lab.actions(pages))
     assert sorted(p.label for p in group.hosts[0].places) == list(urls)
+
+
+def test_what_a_login_read_stands_for_the_whole_host(lab: Lab) -> None:
+    advice = PLUGINS["smbv1-enabled"].remediation
+    network = found("smbv1-enabled", port=445, remediation=advice)
+    login = found("windows-smb1-on", port=22, via="ssh:windows", remediation=advice)
+    _, group = only(lab.actions([network, login]))
+    assert sorted((p.label, p.port) for p in group.hosts[0].places) == [
+        (ONE, None),
+        (f"{ONE}:445", 445),
+    ]
 
 
 def test_random_reports(lab: Lab) -> None:
@@ -903,6 +937,46 @@ def test_what_is_done_and_what_is_new(lab: Lab) -> None:
     }
 
 
+def test_the_first_login_is_not_news(lab: Lab) -> None:
+    setting = found("sshd-password-auth", via="ssh:sshd")
+    old = lab.scan([], (), [Host(address=ONE)])
+    new = lab.scan([setting], [linux()], [Host(address=ONE)])
+    _, group = only(build_actions(lab.report(new, old=old)))
+    assert group.hosts[0].state == "first_login"
+    old = lab.scan([], [linux()], [Host(address=ONE)])
+    _, group = only(build_actions(lab.report(new, old=old)))
+    assert group.hosts[0].state == "new"
+
+
+def test_a_host_is_done_when_nothing_is_left(lab: Lab) -> None:
+    """Port 6379 is closed. Then: another port has it now, or the other port was not asked."""
+    ports = {n: Service(port=n, name="redis", state="open") for n in (6379, 6380)}
+
+    def redis(*numbers: int, known: tuple[int, ...]) -> tuple[str, str]:
+        hosts = [
+            [Host(address=ONE, services=tuple(ports[n] for n in on))] for on in (known, numbers)
+        ]
+        first = lab.scan([found("redis-no-auth", port=n) for n in known], (), hosts[0])
+        return first, lab.scan([found("redis-no-auth", port=n) for n in numbers], (), hosts[1])
+
+    def closed(old: str, new: str, **reasons: str) -> tuple[str, ...]:
+        report = lab.report(new, old=old)
+        assert report.diff is not None
+        entries = []
+        for e in report.diff.entries:
+            reason = reasons.get(f"p{e.finding.port}")
+            change = Change.CLOSED if reason else e.change
+            entries.append(dataclasses.replace(e, change=change, reason=reason or e.reason))
+        diff = dataclasses.replace(report.diff, entries=entries)
+        return tuple(d.key for d in build_actions(dataclasses.replace(report, diff=diff)).done)
+
+    assert closed(*redis(known=(6379,)), p6379="port_closed") == ("check:redis-no-auth",)
+    assert closed(*redis(6380, known=(6379,)), p6379="port_closed") == ()
+    both = redis(known=(6379, 6380))
+    assert closed(*both, p6379="port_closed", p6380="port_closed")
+    assert closed(*both, p6379="port_closed") == ()
+
+
 @pytest.mark.parametrize("lang", ["en", "nb"])
 def test_done_is_said_for_each_host(lab: Lab, lang: Lang) -> None:
     service = Service(port=6379, name="redis", state="open")
@@ -966,6 +1040,23 @@ def test_what_became_known_goes_in_beside_the_scan(lab: Lab) -> None:
     assert "found after the scan, 28 December 2026" in page
 
 
+def test_what_became_known_stands_by_how_urgent_it_is(lab: Lab) -> None:
+    before = version_match("f5:nginx", "nginx", "1.20.0", "1.29.3", port=80)
+    after = version_match("f5:nginx", "nginx", "1.20.0", "1.29.3", port=443, kev=True)
+    report = with_later(lab.report(lab.scan([before])), later(after, None))
+    _, group = only(build_actions(report))
+    assert [p.port for p in group.hosts[0].places] == [443, 80]
+
+    before, after = (
+        found("ssh-package-no-update", title=f"Exploited, no update yet: {name} (installed 1)")
+        for name in ("curl", "vim")
+    )
+    urgent = after.model_copy(update={"kev": True})
+    report = with_later(lab.report(lab.scan([before], [linux()])), later(urgent, None))
+    _, group = only(build_actions(report))
+    assert group.hosts[0].about == "vim, curl"
+
+
 def test_patch_tuesday_does_not_fill_the_list(lab: Lab) -> None:
     october = found("windows-update-missing", remediation="Install KB5000001, or a later one.")
     november = found("windows-update-missing", title="n", remediation="Install KB5000002.")
@@ -995,7 +1086,7 @@ def test_patch_tuesday_does_not_fill_the_list(lab: Lab) -> None:
     )
     _, group = only(build_actions(with_later(report, both)))
     assert (group.severity, group.exploited) == (Severity.HIGH, False)
-    assert "KB5000001" in group.advice, "the scan's own finding decides the advice"
+    assert "KB5000001" in group.advice and "KB5000002" not in group.advice
 
 
 # -- the outputs ------------------------------------------------------------------------------

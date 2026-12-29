@@ -19,6 +19,9 @@ class TestCompare:
             ("9.2", "9.2p1"),  # portable OpenSSH patch level
             ("9.2p1", "9.2p2"),
             ("9.2p1", "9.3"),
+            ("11.6.1", "11.6.1+security-01"),  # Grafana: after the release, before the next
+            ("11.6.1+security-01", "11.6.1+security-02"),
+            ("11.6.1+security-02", "11.6.2"),
             ("8.5p1", "9.2p1"),
             ("1.0.2", "1.0.2k"),  # OpenSSL letter releases
             ("1.0.2k", "1.0.2l"),

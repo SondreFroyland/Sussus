@@ -594,7 +594,8 @@ def test_the_first_number_of_metabase_is_its_edition(tag: str, reading: tuple[st
         ("v=v1.2;", "1.2"),
         ("v=1.2.3-rc1;", "1.2.3-rc1"),
         ("v=1.2.3-62960;", "1.2.3"),  # a build
-        ("v=1.2.3+security-01;", "1.2.3"),
+        ("v=1.2.3+security-01;", "1.2.3+security-01"),  # Grafana's build with the fixes
+        ("v=1.2.3+build-01;", "1.2.3"),
         ("v=1;", None),
         ("v=1.2.3.4.5.6;", None),
         ("v=1.2.x;", None),

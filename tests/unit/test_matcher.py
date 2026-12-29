@@ -922,7 +922,7 @@ class TestCleanVersion:
         assert self._clean(db) == {"> 2.0"}
 
     def test_every_version_is_affected(self, db: VulnDb) -> None:
-        add(db, "CVE-2026-1001", nvd("acme", "widget"))
+        add(db, "CVE-2026-1001", nvd("acme", "widget", start_incl="1.0"))
         add(db, "CVE-2026-1002", nvd("acme", "widget", end_excl="2.4"))
         assert self._clean(db) == {""}
 

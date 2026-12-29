@@ -1994,6 +1994,26 @@ def test_a_decision_hides_no_other_finding_that_nobody_looked_at(
     assert unseen.finding_ids == {ONE: (missing.id,)} and unseen.exploited
 
 
+def test_a_guess_that_was_set_aside_was_looked_at(lab: Lab) -> None:
+    """The host requires signing now, so the guess went into the summary, which is accepted."""
+    guess = found("windows-kev", port=445, cve=("CVE-2025-33073",))
+    summary = found("windows-kev-other", port=445, description="Set aside: CVE-2025-33073.")
+    ran = [
+        CheckRun(host=ONE, port=445, plugin_id=i, status="ran")
+        for i in ("windows-version", "cve-match")
+    ]
+    old = lab.scan([guess], (), [seen_on(445)], ran, **LOOKED)
+    new = lab.scan([summary], (), [seen_on(445)], ran, **LOOKED)
+    lab.store.set_triage(
+        TriageRecord(summary.id, "accepted_risk", "known", None, "o", NOW.isoformat())
+    )
+    report = lab.report(new, old=old)
+    assert report.diff is not None
+    assert [e.reason for e in report.diff.entries if e.finding.id == guess.id] == ["set_aside"]
+    actions = build_actions(report)
+    assert not actions.not_retested and not actions.done
+
+
 @pytest.mark.parametrize("decision", ["accepted_risk", "false_positive"])
 def test_what_is_decided_on_is_not_asked_for_again(lab: Lab, decision: TriageState) -> None:
     """The host is off this month, and the operator had accepted what it has."""

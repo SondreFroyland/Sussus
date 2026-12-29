@@ -198,7 +198,8 @@ V. Rule 6 closes a match on a version (``cve-version-match``), but the version i
    Else closed [``data_changed``]: only the data can have changed. The same for the flaws of an
    installed program (rule WP), and [``data_changed``] always for an end of life
    (``software-eol``, ``os-eol``, ``windows-eol``) of the same version or release, for the
-   update of a package that is installed in the same version (of the kernel: and runs), for a
+   update of a package that is installed in the same version (of the kernel: and runs; on
+   Debian and Ubuntu only that one counts), for a
    guess about a Windows whose build the network showed again, unless a direct test answered
    it, and for missing Windows updates when the login read the same as before. But an end of
    life that a login shows not to hold, because the host gets paid updates (ESU) or has an
@@ -1222,7 +1223,9 @@ def _gone(
         if release and can_be_build(f, info.get("build")):
             if not matching.get("eol_checked"):
                 return not_retested("support_not_judged", release)
-            return DiffEntry(Change.CLOSED, f, reason="login_showed_support")
+            still = any(g.plugin_id == WINDOWS_EOL_PLUGIN_ID for g in new.found_on(f.host))
+            reason = "replaced" if still else "login_showed_support"
+            return DiffEntry(Change.CLOSED, f, reason=reason)
     if answers := _answers(f, new):
         if "undecided" in answers:
             return not_retested("updates_not_judged", "undecided")
@@ -2011,13 +2014,10 @@ def _ssh_gone(
         for g in new.found_on(f.host)
     ):
         return DiffEntry(Change.CLOSED, f, reason="replaced")
-    if not _same_on_host(f, package, kernel, old, new):
-        return DiffEntry(Change.CLOSED, f, reason="check_ran")
     if f.plugin_id == WINDOWS_EOL_PLUGIN_ID and matching.get("esu") is True:
-        then = (old.ssh_hosts.get(f.host) or {}).get("matching") or {}
-        if then.get("esu") is not True:  # paid updates: the older login did not see them
-            return DiffEntry(Change.CLOSED, f, reason="login_showed_support")
-    return DiffEntry(Change.CLOSED, f, reason="data_changed")
+        return DiffEntry(Change.CLOSED, f, reason="login_showed_support")  # paid updates
+    same = _same_on_host(f, package, kernel, old, new)
+    return DiffEntry(Change.CLOSED, f, reason="data_changed" if same else "check_ran")
 
 
 def _same_on_host(
@@ -2033,10 +2033,10 @@ def _same_on_host(
         return bool(releases[0]) and releases[0] == releases[1] and editions[0] == editions[1]
     if package is None or (kernel and now.get("kernel") != was.get("kernel")):
         return False
-    installed, had = (s.installed(f.host, package) for s in (new, old))
-    if kernel and not installed and not had:
-        return True  # Debian and Ubuntu build it from a source with another name
-    return bool(installed) and installed == had
+    if kernel and record.get("package_format") == before.get("package_format") == "dpkg":
+        return True  # judged by the kernel that runs, whose source has another name
+    installed = new.installed(f.host, package)
+    return bool(installed) and installed == old.installed(f.host, package)
 
 
 def _release_read(record: Mapping[str, Any]) -> tuple[str, ...]:

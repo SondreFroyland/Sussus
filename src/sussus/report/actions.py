@@ -1280,6 +1280,10 @@ FIXED: Final = frozenset(
 )
 
 
+# The scan got its answer: another finding of the host tells of it now.
+_TAKEN_OVER = frozenset({"found_directly", "set_aside"})
+
+
 class _Earlier:
     """What the earlier scan asked for, when the report compares with one: by subject and host."""
 
@@ -1363,9 +1367,9 @@ class _Earlier:
 
         def not_looked_at(subject: Subject, entries: list[DiffEntry]) -> bool:
             closed_port = any(e.reason == PORT_CLOSED for e in entries)
-            return any(e.change is Change.NOT_RETESTED for e in entries) or (
-                closed_port and not put_right(subject, entries)
-            )
+            return any(
+                e.change is Change.NOT_RETESTED and e.reason not in _TAKEN_OVER for e in entries
+            ) or (closed_port and not put_right(subject, entries))
 
         def rank(hosts: Mapping[str, list[DiffEntry]]) -> tuple[float, int]:
             return min(sort_key(e.finding)[:2] for entries in hosts.values() for e in entries)

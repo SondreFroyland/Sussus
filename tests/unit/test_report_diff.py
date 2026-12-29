@@ -2331,7 +2331,6 @@ def test_paid_updates_are_no_other_windows() -> None:
         (False, True, "login_showed_support"),
         (None, True, "login_showed_support"),
         (False, False, "data_changed"),
-        (True, True, "data_changed"),
     ):
         assert gone(scan("old", before, old), scan("new", now)).reason == reason
 
@@ -2543,15 +2542,20 @@ def test_a_kernel_whose_source_has_another_name() -> None:
     title = "Security updates missing: linux (installed 6.1.119-1, fixed in 6.1.123-1)"
     old = ssh_finding().model_copy(update={"title": title})
 
-    def scan(name: str, version: str, *found: Finding) -> ScanSnapshot:
+    def scan(name: str, version: str, *found: Finding, headers: bool = False) -> ScanSnapshot:
         image = "linux-image-6.1.0-28-amd64"
-        record = ssh_record(packages=[[image, version, "amd64", "linux-signed-amd64", version]])
+        packages = [[image, version, "amd64", "linux-signed-amd64", version]]
+        if headers:
+            packages.append(["linux-libc-dev", "6.1.123-1", "amd64", "linux", "6.1.123-1"])
+        record = ssh_record(packages=packages)
         record["matching"] = record["matching"] | {"kernel": f"{image} {version}"}
         return snapshot(name, findings=[*found], hosts=[host(22)], ssh_hosts={HOST: record})
 
     before = scan("old", "6.1.119-1", old)
     assert gone(before, scan("new", "6.1.119-1")).reason == "data_changed"
     assert gone(before, scan("new", "6.1.123-1")).reason == "check_ran"
+    # What is for developers says nothing of the kernel that runs.
+    assert gone(before, scan("new", "6.1.119-1", headers=True)).reason == "data_changed"
 
 
 def test_a_package_that_is_as_it_was_is_no_fix() -> None:

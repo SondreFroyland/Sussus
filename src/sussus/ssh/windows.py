@@ -24,6 +24,18 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 MAX_LISTED = 5000  # key names kept per command (Microsoft's images have 3 or 4)
+# The commands this module reads, in the order they run: level ``inventory``. Those of
+# level ``config`` are in ``ssh/windows_settings.py``.
+INVENTORY = (
+    "win-build",
+    "win-ubr",
+    "win-type",
+    "win-edition",
+    "win-packages",
+    "win-dotnet",
+    "win-openssh",
+    "win-restart",
+)
 # What every Windows host has an answer to, and the command that asks. The others can be
 # silent for a reason: no .NET Framework, no OpenSSH package, no restart pending.
 NEEDED = {

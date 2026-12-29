@@ -20,7 +20,8 @@ What runs, in order, on one connection to a server that is not Windows':
    each tried once; a refusal by sudo is recorded, not retried.
 
 On Microsoft's own server (its name says so, ``session.platform``): ``win-build``,
-then the seven other ``win-`` commands (docs/ssh-windows.md 3.2), at every level.
+then the seven other commands of docs/ssh-windows.md 3.2, at every level. At level
+``config`` then one command per setting (docs/ssh-windows-config.md 3.1).
 """
 
 from __future__ import annotations
@@ -58,15 +59,13 @@ from sussus.ssh.windows import (
     parse_packages,
     parse_revision,
 )
+from sussus.ssh.windows_settings import SETTINGS, Answer, not_run, settings_record
 
 log = structlog.get_logger(__name__)
 
 # uname of Cygwin (CYGWIN_NT-10.0-20348), MSYS2 and Git for Windows (MSYS_NT-,
 # MINGW64_NT-), at the start of a line: a shell may print something first.
 _WINDOWS_UNAME = re.compile(r"^[A-Za-z0-9]{1,16}_NT\b[-.0-9A-Za-z]{0,40}", re.MULTILINE)
-
-
-CONFIG_IS_FOR_LINUX = "a Windows host: the config checks are for Linux"
 
 
 class Session(Protocol):
@@ -149,8 +148,10 @@ class SshStage:
                 with suppress(_Stop):
                     if session.platform == "windows":
                         if config:
-                            result.config = self._not_checked(CONFIG_IS_FOR_LINUX)
-                        await self._windows(session, result)
+                            result.config = {"settings": not_run()}
+                        shown = await self._windows(session, result)
+                        if config:
+                            await self._windows_settings(session, result, shown)
                     else:
                         await self._inventory(session, result)
                         if config:
@@ -168,6 +169,11 @@ class SshStage:
         return result
 
     async def _run(self, session: Session, result: SshHostResult, command_id: str) -> bytes:
+        return (await self._output(session, result, command_id)).stdout
+
+    async def _output(
+        self, session: Session, result: SshHostResult, command_id: str
+    ) -> CommandOutput:
         try:
             output = await session.run(command_id)
         except SshFailure as exc:
@@ -184,7 +190,7 @@ class SshStage:
                 sudo_refused=output.sudo_refused,
             )
         )
-        return output.stdout
+        return output
 
     def _not_checked(self, reason: str) -> dict[str, object]:
         part = {"checked": False, "reason": reason}
@@ -227,12 +233,15 @@ class SshStage:
                 config["sudo"] = sudo_parts
             raise
 
-    async def _windows(self, session: Session, result: SshHostResult) -> None:
+    async def _windows(self, session: Session, result: SshHostResult) -> str:
+        """The inventory. Returns what ``reg.exe`` printed for the build number."""
+
         async def answer(command_id: str) -> str:
             data = await self._run(session, result, command_id)
             return data.decode("utf-8", "replace") if result.commands[-1].succeeded else ""
 
-        build = parse_build(await answer("win-build"))
+        shown = await answer("win-build")
+        build = parse_build(shown)
         if build is None:
             run = result.commands[-1]
             result.notes.append(
@@ -268,6 +277,21 @@ class SshStage:
         unread = [command for command, name in NEEDED.items() if getattr(info, name) is None]
         if unread:
             result.notes.append(f"no answer from {', '.join(unread)}")
+        return shown
+
+    async def _windows_settings(self, session: Session, result: SshHostResult, shown: str) -> None:
+        answers: dict[str, Answer] = {}
+        try:
+            for command_id in SETTINGS:
+                try:
+                    output = await self._output(session, result, command_id)
+                except _Stop:
+                    answers[command_id] = Answer(result.commands[-1])
+                    raise
+                text = output.stdout.decode("utf-8", "replace")
+                answers[command_id] = Answer(result.commands[-1], text, output.error_text)
+        finally:
+            result.config = {"settings": settings_record(answers, shown)}
 
     async def _inventory(self, session: Session, result: SshHostResult) -> None:
         run = await self._run(session, result, "os-release")

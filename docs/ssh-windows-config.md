@@ -1,7 +1,8 @@
 # Authenticated SSH: settings on Windows hosts (design note)
 
-Status: **proposed** (phase W4 of `docs/ssh-windows.md`). Nothing here is built. Questions 1 to 3 in
-section 9 need the owner's explicit answer, because they decide what Sussus runs and reads on a host.
+Status: **partly built** (phase W4 of `docs/ssh-windows.md`). The owner asked for the build on
+2026-12-29 without answering the questions in section 9. So questions 4 and 5 are built as recommended,
+and what questions 1 to 3 decide is left out until there is an answer. Section 10 says what is built.
 
 Phases W1 to W3 read which Windows a host runs and which updates it lacks. This note adds level `config`
 for Windows: the same login also reads a fixed list of settings and reports the weak ones.
@@ -433,3 +434,57 @@ commands that only these findings use go with them. For question 1 that is also 
 
    LSA protection is a finding only when somebody switched it off. As a finding for "not set" it would
    mark nearly every server.
+
+## 10. As built (2026-12-29)
+
+**Built**: part A without `sshd_config`. That is the ten commands `win-smb1-driver` to `win-lsa-policy`
+in the table in 3.1, the findings `windows-smb1-on`, `windows-nla-off` and `windows-lsa-protection-off`,
+the comparison with `smbv1-enabled` and `rdp-no-nla` (2.2), and for these three everything in sections
+3.2, 5 and 6.
+
+**Not built, waiting for the owner:**
+
+| Question | What waits |
+|---|---|
+| 1 | `sshd-password-auth` and `sshd-empty-passwords` on Windows, with `findstr.exe`, `win-sshd-service` and `win-blank-passwords` |
+| 2 | all of part B, and the rule that settles the guess on PrintNightmare |
+| 3 | `windows-autologon` and `windows-wdigest` (part of B) |
+
+Nothing in the program names these commands. The Linux checks `sshd-*` and `world-writable-system-path`
+are recorded as not run on a Windows host.
+
+What the build settled:
+
+- **Expected on a freshly installed, updated host**: only `windows-smb1-on` on Server 2016. Microsoft
+  writes that Windows 10 leaves SMBv1 out "except in Home and Pro editions", and does not say whether that
+  includes the server part. So a finding on those two would also be what Microsoft ships.
+- **LSA protection**, both ways: a value of 0 beside a policy value that says on, or the other way round,
+  is "not known". The report says that the two contradict each other.
+- **The findings are made in the last step of a scan**, not where the updates are judged, so `sussus
+  watch` leaves them alone. Their source is `ssh:settings`, without the `win-` that `derive` deletes by.
+- **A network answer must cover every port the check ran on.** A refusal on one port and silence on
+  another is no refusal.
+- **"Not set" closes a finding** with a reason of its own, which says that it is no proof that the host
+  is safe. A value that was not read, two that contradict each other, a login that reached another machine
+  and a scan that ended before its findings were made each have a reason too, and close nothing. Neither
+  does a network answer that may be from the second of two machines at the address.
+- **A shell that prints something first**, empty lines included, leaves every absent value and key
+  unread. Two empty lines before the answer to a refused key look like an absent value, and for `SMB1`
+  that means on. The answer with the build number counts here too: on most hosts the first settings are
+  absent, and a login that ends there has no other value to tell the shell by.
+- **A setting is one finding, the network check can have one for each port.** The login's finding is the
+  same as the one on 445 or 3389, else on the lowest port, but never one on a port that answered the check
+  in the login's own scan. The others are findings of their own.
+- **A scheduled scan** does not tell a weakness again after a night when the login read it as weak and the
+  server refused the network check, nor after a night when it reached another machine than the network
+  check did. One that only the server's refusal had kept out of the findings is told once, on the first
+  night without that refusal.
+  After a night when the login did not read the setting and the server refused, it is told again: nothing
+  else shows whether it was repaired in between.
+
+The lab host .188 has the three weak settings while it is `behind`. The driver of the SMBv1 server and
+the LSA value are typed in; the rest was recorded on Server 2022 with weak values set.
+
+The weekly check on GitHub's Windows machines compares Sussus with Windows' own tools
+(`docs/realworld-check.md`, "Windows"). Those machines do not have the files of the SMBv1 server, so
+`windows-smb1-on` has not been seen on a real machine that has it.

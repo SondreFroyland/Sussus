@@ -407,8 +407,15 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   container images as the positive control. First run 2026-12-29, both jobs green: nothing missing on the
   machines, everything found in the four images (which are read without a login). Lab job green on
   `wsl-lab` with .188 (fd888a4: 34 passed, 4 skipped, pytest 21 minutes).
-  Phase W4 (level `config` for Windows): design note only, `docs/ssh-windows-config.md`, **not approved
-  yet, nothing built**; questions 1 to 3 need the owner's explicit answer. Facts: `docs/data-sources.md`,
+  Phase W4 (level `config` for Windows; `docs/ssh-windows-config.md`, section 10 as built; decision log
+  "Settings on Windows hosts: ten values, three findings"): ten named values, findings `windows-smb1-on`,
+  `windows-nla-off`, `windows-lsa-protection-off` (`ssh/windows_settings.py` reads and judges,
+  `matching/windows_settings.py` compares with `smbv1-enabled` and `rdp-no-nla`), diff rule SW1. Left out until
+  the owner answers questions 1 to 3 explicitly: `sshd_config` on Windows, all of part B, the PrintNightmare rule.
+  After a change to what the confirmation of an SSH login lists, raise `LOGIN_LIST` in `schedule/model.py`.
+  Weekly check green on Server 2022 and 2025 (2026-12-29); its machines cannot get the SMBv1 server, so
+  `windows-smb1-on` was never seen on a real one. Reviewed adversarially (38 fixes), and the fixes once more (12).
+  Facts: `docs/data-sources.md`,
   "MSRC (Windows updates)", "Windows over SSH", "Windows settings" and "Windows editions and channel
   releases".
 - Web products, P1 (2026-12-26, branch `claude/blissful-sagan-gnr6uj`, PR #42; design

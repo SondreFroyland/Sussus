@@ -34,7 +34,7 @@ from tests.helpers import (
     match_packages,
 )
 from tests.unit.test_runner import FakeScanner
-from tests.unit.test_ssh_windows import recorded
+from tests.unit.test_ssh_windows import recorded, recorded_settings
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "ssh"
 HOST_KEY = asyncssh.generate_private_key("ssh-ed25519").export_public_key().decode().strip()
@@ -299,7 +299,7 @@ async def test_module_streams_not_read_are_a_gap(
 
 async def test_windows_hosts_are_results(tmp_path: Path) -> None:
     h = Harness(tmp_path, up=["10.20.0.2", "10.20.0.3"], level="config")
-    windows = recorded("server2025")
+    windows = recorded("server2025") | recorded_settings("server2025")
 
     def connect(ip: str) -> FakeSshConnection:
         if ip == "10.20.0.3":
@@ -315,7 +315,7 @@ async def test_windows_hosts_are_results(tmp_path: Path) -> None:
     assert stored["10.20.0.2"]["windows"]["build"] == 26100
     assert stored["10.20.0.2"]["platform"] == "windows"
     assert stored["10.20.0.3"]["status"] == "account_refused"
-    # Level config judged nothing: no sshd_config finding, and none to close.
+    # None of the Linux checks of level config, and nothing weak in this host's settings.
     assert h.store.findings(h.scan_id) == []
     assert len(h.backend.ssh_logins) == 2
     # No database was there to judge the updates, which the assessment says.

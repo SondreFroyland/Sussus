@@ -242,7 +242,8 @@ _EN: dict[str, str] = {
     "ssh_section": "SSH login (optional)",
     "ssh_section_help": (
         "Log in to the listed hosts with an account set up for scanning, and read the OS, "
-        "the packages and (level config) the SSH configuration. Read-only commands only. "
+        "the packages and (level config) the SSH configuration or, on Windows, ten security "
+        "settings. Read-only commands only. "
         "Setting up the account, the key and the credentials file: docs/ssh-scan-account.md "
         "(on Windows: docs/ssh-scan-account-windows.md). "
         "With an agreement, the logins must be covered by it."
@@ -252,7 +253,10 @@ _EN: dict[str, str] = {
         "inventory (OS, kernel, packages; on Windows the version, the edition and the names of "
         "installed updates)"
     ),
-    "ssh_level_config": "config (on Linux also the SSH configuration and world-writable paths)",
+    "ssh_level_config": (
+        "config (on Linux also the SSH configuration and world-writable paths; on Windows also "
+        "ten named settings of SMBv1, Remote Desktop and LSA protection)"
+    ),
     "ssh_sudo_label": (
         "sudo: read sshd -T and the sudoers rules as root (level config; the host needs "
         "the sudoers rule from docs/ssh-scan-account.md)"

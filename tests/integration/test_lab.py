@@ -1923,6 +1923,12 @@ WINDOWS_COMMANDS = (
     "win-build", "win-ubr", "win-type", "win-edition", "win-packages", "win-dotnet",
     "win-openssh", "win-restart",
 )  # fmt: skip
+WINDOWS_SETTINGS = (
+    "win-smb1-driver", "win-smb1", "win-smb-service", "win-rdp", "win-rdp-policy",
+    "win-rdp-service", "win-nla", "win-nla-policy", "win-lsa-protection", "win-lsa-policy",
+)  # fmt: skip
+# What .188 has weak while it is "behind" (lab/sshauth/winssh/make_answers.py).
+WINDOWS_WEAK = {"windows-smb1-on", "windows-nla-off", "windows-lsa-protection-off"}
 SSHAUTH_STATE = (
     "find /etc /usr /var/lib/dpkg /var/lib/rpm /lib/apk /home/sussus-scan -xdev -type f "
     "-exec sha256sum {} + 2>/dev/null | sort -k2 | sha256sum"
@@ -2348,7 +2354,7 @@ SSH_EXPECTED_CONFIG = {
     "172.28.0.183": (*SSH_EXPECTED["172.28.0.183"], "sshd-config", "world-writable"),
     "172.28.0.186": (*SSH_EXPECTED["172.28.0.186"], "sshd-config", "world-writable"),
     "172.28.0.187": (*SSH_EXPECTED["172.28.0.187"], "sshd-config", "world-writable"),
-    SSH_WINDOWS: WINDOWS_COMMANDS,  # level config is not built for Windows
+    SSH_WINDOWS: (*WINDOWS_COMMANDS, *WINDOWS_SETTINGS),
 }  # fmt: skip
 CONFIG_CHECKS = {
     "sshd-permit-root-login", "sshd-password-auth", "sshd-empty-passwords",
@@ -2360,7 +2366,8 @@ def test_ssh_level_config_finds_every_planted_case() -> None:
     """S3: level config against .180-.188. .180 has every planted case (three sshd
     settings, a world-writable file and directory); .181 is silent (its Match block
     narrows password login); .182 is read and clean; .183 is reported "not checked"
-    (sshd_config 0600, no find); .186 has sshd_config 0600 but find. Only table commands
+    (sshd_config 0600, no find); .186 has sshd_config 0600 but find; .188 has the three
+    weak Windows settings, which no port of it answers for. Only table commands
     run; find stays under its caps; the canaries see nothing. A rescan at level inventory
     leaves the config findings "not re-tested", never "closed"."""
     from sussus.net.ssh import COMMANDS
@@ -2390,7 +2397,7 @@ def test_ssh_level_config_finds_every_planted_case() -> None:
     hosts = {record["host"]: record for record in document["ssh_hosts"]}
     found: dict[str, dict[str, dict[str, Any]]] = {}
     for finding in document["findings"]:
-        if finding["plugin_id"] in CONFIG_CHECKS:
+        if finding["plugin_id"] in CONFIG_CHECKS | WINDOWS_WEAK:
             found.setdefault(finding["host"], {})[finding["plugin_id"]] = finding
 
     weak = found.get("172.28.0.180", {})
@@ -2438,6 +2445,17 @@ def test_ssh_level_config_finds_every_planted_case() -> None:
     assert leap["world_writable"]["checked"]
     assert leap["world_writable"]["partial"].startswith("find reported errors")
     assert "172.28.0.187" not in found
+    windows = found.pop(SSH_WINDOWS)
+    assert set(windows) == WINDOWS_WEAK and set(found) == {"172.28.0.180"}, sorted(windows)
+    severities = {f["plugin_id"]: f["severity"] for f in windows.values()}
+    assert severities == {
+        "windows-smb1-on": "medium", "windows-nla-off": "medium",
+        "windows-lsa-protection-off": "low",
+    }  # fmt: skip
+    settings = hosts[SSH_WINDOWS]["config"]["settings"]
+    assert settings.keys() == set(WINDOWS_SETTINGS)
+    assert settings["win-nla"] == {"state": "set", "value": 0}
+    assert settings["win-lsa-policy"] == {"state": "absent", "missing": "value"}
     assert "matching" not in hosts["172.28.0.185"] and hosts["172.28.0.185"]["config"] is None
 
     for lang in ("en", "nb"):
@@ -2447,12 +2465,13 @@ def test_ssh_level_config_finds_every_planted_case() -> None:
         )  # fmt: skip
     html = scanner("cat", f"/home/sussus/reports/{SSH_ID}-{first}-nb.html").stdout
     assert "Konfigurasjon" in html and "sshd_config: ikke kontrollert" in html
+    assert "SMBv1: installert og ikke slått av" in html and "LSA-beskyttelse: slått av" in html
 
     # A rescan at level inventory runs no config command: not re-tested, not closed.
     out = _ssh_scan(_ssh_engagement(), "--ssh-credentials", credentials)
     diff = _diff(engagement, first, _scan_id(out))
     entries = {(e["host"], e["finding_id"]): e for e in diff["entries"]}
-    for finding in weak.values():
+    for finding in (*weak.values(), *windows.values()):
         entry = entries[(finding["host"], finding["id"])]
         assert (entry["change"], entry["reason"]) == ("not_retested", "config_not_checked"), entry
     assert diff["counts"]["closed"] == 0, diff["counts"]
@@ -2544,11 +2563,13 @@ def test_ssh_windows_host_with_missing_updates_and_their_diff() -> None:
     """docs/ssh-windows.md: .188, a SYNTHETIC Windows (a recorded Server 2022 with the
     updates of November and October 2026), against a frozen slice of Microsoft's data. One
     finding for Windows' own updates and one for .NET Framework, each with its exploited
-    CVE and what to install; the report names them. The host then gets December's updates
-    (the recording as it is): a second scan finds nothing and the diff closes both."""
+    CVE and what to install; the report names them. Level config (docs/ssh-windows-config.md)
+    adds the three weak settings. The host then gets December's updates and its own settings
+    (the recordings as they are): a second scan finds nothing and the diff closes all five."""
     from sussus.net.ssh import COMMANDS
 
-    engagement = _ssh_engagement(only=SSH_WINDOWS)
+    engagement = _ssh_engagement("config", only=SSH_WINDOWS)
+    expected = (*WINDOWS_COMMANDS, *WINDOWS_SETTINGS)
     credentials = "sshcreds/windows-credentials.yaml"
     _scanner_file("sshcreds/scan_ed25519", (SSH_KEYS / "scan_ed25519").read_text("ascii"))
     _scanner_file(credentials, "lab-key:\n  key_file: scan_ed25519\n")
@@ -2566,7 +2587,7 @@ def test_ssh_windows_host_with_missing_updates_and_their_diff() -> None:
         (attempt,) = after[SSH_WINDOWS][0][len(before[SSH_WINDOWS][0]) :]
         assert "Accepted publickey for sussus-scan from 172.28.0.250" in attempt
         commands = [c[1:] for c in after[SSH_WINDOWS][1][len(before[SSH_WINDOWS][1]) :]]
-        assert commands == [["sussus-scan", "tty=no", COMMANDS[i].text] for i in WINDOWS_COMMANDS]
+        assert commands == [["sussus-scan", "tty=no", COMMANDS[i].text] for i in expected]
         document = _scan_report(engagement, scan_id)
         (record,) = document["ssh_hosts"]
         assert (record["status"], record["inventory_complete"]) == ("ok", True)
@@ -2579,7 +2600,8 @@ def test_ssh_windows_host_with_missing_updates_and_their_diff() -> None:
     assert (updates["checked"], updates["kind"], updates["month"]) == (True, "ordinary", "2026-11")
     # Every CVE of Server 2022 that the frozen data says was fixed in December.
     assert (updates["missing"], updates["exploited"]) == (62, len(MSRC_EXPLOITED))
-    assert set(found) == {"windows-update-missing", "windows-dotnet-missing"}, sorted(found)
+    updates_found = {"windows-update-missing", "windows-dotnet-missing"}
+    assert set(found) == updates_found | WINDOWS_WEAK, sorted(found)
     windows, dotnet = found["windows-update-missing"], found["windows-dotnet-missing"]
     assert len(windows["cve"]) == 62 and set(MSRC_EXPLOITED) <= set(windows["cve"])
     assert set(MSRC_EXPLOITED_DOTNET) <= set(dotnet["cve"])
@@ -2594,6 +2616,7 @@ def test_ssh_windows_host_with_missing_updates_and_their_diff() -> None:
     html = scanner("cat", f"/home/sussus/reports/{SSH_ID}-{first}-nb.html").stdout
     assert "Manglende Windows-oppdateringer" in html and "Windows Server 2022 Datacenter" in html
 
+    first_found = found
     _windows_state("updated")
     try:
         second, record, found = scan()
@@ -2602,9 +2625,13 @@ def test_ssh_windows_host_with_missing_updates_and_their_diff() -> None:
     assert record["windows"]["revision"] == 6019 and found == {}, sorted(found)
     assert record["matching"]["updates"]["missing"] == 0
     entries = {e["finding_id"]: e for e in _diff(engagement, first, second)["entries"]}
-    for finding in (windows, dotnet):
+    # Nobody has set the protection of LSA on the updated host, which proves nothing.
+    gone = {"windows-lsa-protection-off": "setting_not_set"}
+    for plugin_id, finding in first_found.items():
         entry = entries[finding["id"]]
-        assert (entry["change"], entry["reason"]) == ("closed", "check_ran"), entry
+        assert (entry["change"], entry["reason"]) == (
+            "closed", gone.get(plugin_id, "check_ran"),
+        ), entry  # fmt: skip
 
 
 def test_ssh_wrong_password_costs_one_attempt_and_runs_nothing() -> None:

@@ -67,3 +67,9 @@ release: `commands.<id>` holds `exit` and `stdout`, `source` says where the answ
 `server2016-image` and `server2019-image` are DERIVED from the registry of Microsoft's container
 images, without the names that the update layer marks as deleted; the others were recorded over SSH
 on GitHub's machines, as the account that `docs/ssh-scan-account-windows.md` makes.
+
+`windows/settings/` (2026-12-27, `docs/ssh-windows-config.md`): the commands of level `config` on the
+same three of GitHub's machines, with their error texts. `states.default` is the machine as it was,
+`states.weak` after an administrator had set `SMB1` to 1 and the policy value `UserAuthentication` to 0.
+None of the three has the SMBv1 driver. `controls` are a value that is absent below a key that can be
+read, a key that is absent, and a key that the account may not read, made for the recording.

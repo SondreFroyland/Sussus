@@ -4527,3 +4527,45 @@ Fixed in the lab:
 - The network checks counted a silent server as a refusal, which would have hidden the login's finding. Both were fixed on 2026-12-26, before this note.
 
 **Not verified.** Server 2016 and 2019, Windows 10, a domain member, and settings that come from a policy or from Intune (section 8 of the note).
+
+### Settings on Windows hosts: ten values, three findings (2026-12-29)
+
+**Why.** Phase W4 of `docs/ssh-windows.md`. The owner asked for the build and has not answered the note's questions 1 to 3. The note says what an unanswered question means: what 1 to 3 decide is left out, 4 and 5 are built as recommended (`docs/ssh-windows-config.md`, section 10).
+
+**Decided.**
+
+- **Ten commands more at level `config`, one named value each.** Never a whole key: some of these keys hold a logon notice, the names of servers or a password.
+- **`reg.exe`'s error text leaves `net/ssh.py` as a number only.** It ends with 1 for an absent value, an absent key and a refused one. What it prints on standard output and which of the login's error texts it used tell the three apart, in any language. The text itself is not kept: it is the host's.
+- **Three findings**: `windows-smb1-on` and `windows-nla-off` (Medium), `windows-lsa-protection-off` (Low, only when somebody switched it off). All `probable`: Sussus reads a setting, not what the host does.
+- **What a server answers counts more than a setting.** Where `smbv1-enabled` or `rdp-no-nla` found the weakness, its finding gets the setting as evidence. Where every port of it refused, there is no finding. Otherwise the login's finding stands. Nothing is combined when the network showed a build that cannot be the login's machine.
+- **They are made in the last step of a scan, with or without a database**, and carry `via` `ssh:settings`. The findings that begin with `ssh:win-` are made anew by every comparison with the database, `sussus watch` included, and these do not rest on it.
+- **Only the eight commands of level `inventory` decide whether the update list is complete.** A settings command that breaks off leaves its own value and the later ones unread.
+- **A schedule that logs in at level `config` must be confirmed again.** Until now that level did nothing on Windows. The file does not say which hosts are Windows, so a schedule for Linux hosts only is stopped too. `schedule add` now shows what each host will be asked.
+- **Diff rule SW1**: a finding closes when the newer login read that the setting is no longer weak, or that the value is gone, which has a reason of its own. The login's and the network's finding of one weakness count as one.
+
+**Checked.** Unit tests on recordings from three real machines, and a table of what an untouched host has, per release. A real `asyncssh` server for the error texts. The Windows part of the weekly check, 2026-12-29, on GitHub's Server 2022 and Server 2025: all ten values read, nothing weak at first, and `windows-nla-off` and `windows-lsa-protection-off` found after both were made weak.
+
+**Reviewed adversarially** before the merge: 39 reports, 38 of them held (several twice). What changed:
+
+- **A scan that ended before its last step closed every finding of a setting** as "the server refuses", LSA protection included, which has no network check. Such a finding is now "not re-tested".
+- **An unreadable vulnerability database cost the settings' findings**, which do not rest on it.
+- **Two empty lines from a shell made a refused key look like an absent value**, and for `SMB1` that means on. An absent value now counts only in a login where every value begins the way `reg.exe` begins it.
+- **The advice on LSA protection named a policy that Server 2019 and 2022 do not read.** It names the registry value first now, and says so.
+- **One setting stood for the network's finding on every port**: a second Remote Desktop server without NLA was new in the diff and missing from the notice.
+- **What is not known says why and where**: the host's row names each value that was not read, the change table no longer says that a check did not run when it did, and a setting that broke off no longer hides that the host's updates are open.
+- **The weekly check passed when only LSA protection was weak**, which both sides read from the same registry value.
+
+**The fixes were reviewed once more**: 12 further faults, three of them Medium.
+
+- **The login's finding was paired with the wrong server.** Beside two Remote Desktop servers, one repaired and one silent, it stood for the repaired one, so the repair was not shown and a return was not told. A port that answered in the login's own scan is left out now.
+- **`sussus scan` said "could not be computed" and listed nothing** when the database was unreadable, although the settings' findings had been made and stored. It lists them now, and it and the notice say what is missing.
+- **The advice on LSA protection offered the value 2 to every release.** Microsoft writes that only Windows 11 22H2 and later enforce it.
+- **Two machines at one address**: what the older scan alone knew of them was not used, and a scheduled scan told a weakness again after a night when the login had reached the other.
+- **A Windows host with another SSH server than Microsoft's** was called another machine.
+- The rest was about what the report says of a login that ended early.
+
+After these fixes every pair of 480 states of a host with two Remote Desktop ports was compared: no finding was lost or listed twice, and no repair or return on a port was missed where the network showed no version.
+
+One report was refuted: a triage decision on the login's finding also keeps the network's finding out of the next notice. That follows from counting the two as one weakness, and `windows-eol` works the same way. The report still lists the network's finding as open.
+
+**Not verified.** A real machine with the SMBv1 server: GitHub's do not have its files. Windows Server 2016 and 2019, Windows 10, a domain member, settings from Intune, and a shell with a profile that prints.

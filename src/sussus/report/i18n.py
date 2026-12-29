@@ -229,6 +229,10 @@ _EN: dict[str, str] = {
         "left questions open. Missing security updates and other weaknesses that only show from "
         "inside a host may have been missed there."
     ),
+    "gaps_windows_settings": (
+        "Sussus logged in, but could not tell all of the host's settings (the row in the SSH "
+        "section says which)"
+    ),
     "gaps_windows": (
         "Sussus logged in, but could not judge all of the host's updates (the row in the SSH "
         "section says why)"
@@ -446,6 +450,7 @@ _EN: dict[str, str] = {
     "label_windows_eol": "Unsupported Windows release",
     "label_windows_updates": "Missing Windows updates (authenticated)",
     "label_windows_openssh": "Outdated OpenSSH for Windows",
+    "label_windows_settings": "Windows settings (authenticated)",
     # hosts
     "hosts_none": "No hosts were found.",
     "sec_ssh": "Authenticated scan (SSH)",
@@ -561,6 +566,38 @@ _EN: dict[str, str] = {
         "Which security updates are missing was not checked on any of them: that there is no "
         "finding does not mean that a host is up to date."
     ),
+    "ssh_windows_settings_text": (
+        "At level config Sussus also asks a Windows host for ten named settings, from the "
+        "registry: of SMBv1 file sharing, of Remote Desktop and its login, and of the protection "
+        "of the login process (LSA). They say how the host is set up, not what is in force: some "
+        "take effect only after a restart. Other settings are not checked."
+    ),
+    "wset_smb1": "SMBv1",
+    "wset_smb1_weak": "SMBv1: installed and not switched off",
+    "wset_smb1_refused": "(but over the network the server refused SMBv1)",
+    "wset_smb1_not_installed": "SMBv1: not installed",
+    "wset_smb1_switched_off": "SMBv1: switched off",
+    "wset_smb1_no_file_sharing": "SMBv1: Windows' file sharing is off",
+    "wset_nla": "Remote Desktop",
+    "wset_nla_weak": "Remote Desktop: on, without NLA (login before the session)",
+    "wset_nla_rdp_off": "Remote Desktop: off",
+    "wset_nla_nla_on": "Remote Desktop: asks for the login first (NLA)",
+    "wset_nla_not_set": (
+        "Remote Desktop: a value is not set, so it is not known whether it can be reached "
+        "without NLA"
+    ),
+    "wset_nla_refused": "(but over the network the server asked for the login first)",
+    "wset_lsa": "LSA protection",
+    "wset_lsa_weak": "LSA protection: switched off",
+    "wset_lsa_lsa_set": "LSA protection: set",
+    "wset_lsa_not_set": "LSA protection: not set",
+    "wset_lsa_contradictory": "LSA protection: not known, its two values contradict each other",
+    "wset_not_read": "{what}: not known; not read: {values}",
+    "wset_not_run": "{what}: not known, the login ended before it was read",
+    "wset_reason_refused": "the account may not read it",
+    "wset_reason_unclear": "the answer could not be told",
+    "wset_reason_cut": "the answer was cut",
+    "wset_reason_not_run": "the login ended before it",
     "win_no_database": "not checked: no vulnerability database",
     "win_not_matched": "not checked: the scan was not compared with the vulnerability data",
     "win_not_checked": "not checked: {reason}",
@@ -854,6 +891,27 @@ _EN: dict[str, str] = {
     "reason_superseded_by_distribution": "The distribution's own advisory now covers the package",
     "reason_module_not_checked": "The new scan could not tell the package's module stream",
     "reason_config_not_checked": "The configuration check did not run in the new scan",
+    "reason_setting_not_set": (
+        "The setting is no longer there, so Windows' own default applies; Sussus does not say "
+        "that the host is safe"
+    ),
+    "reason_server_refuses": (
+        "The setting is still weak, but the network check found that the server does not accept "
+        "such a connection"
+    ),
+    "reason_setting_not_read": ("The new scan did not read every value that the finding rests on"),
+    "reason_setting_unclear": ("The new scan read the values, and they contradict each other"),
+    "reason_setting_not_judged": (
+        "The setting is still weak, but the new scan ended before its findings were made"
+    ),
+    "reason_setting_other_machine": (
+        "The new scan's login reached another machine at the address: what it read says nothing "
+        "of this one"
+    ),
+    "reason_setting_two_machines": (
+        "The setting is still weak. The old scan showed two machines at the address, so the "
+        "network check's answer may be from the other one"
+    ),
     # appendix
     "app_notes": "Scan notes",
     "app_notes_none": "No notes were recorded.",
@@ -1087,6 +1145,10 @@ _NB: dict[str, str] = {
         "sikkerhetsoppdateringer og andre svakheter som bare synes fra innsiden av en vert, "
         "kan ha blitt oversett der."
     ),
+    "gaps_windows_settings": (
+        "Sussus logget inn, men kunne ikke avgjøre alle innstillingene på verten (raden i "
+        "SSH-delen sier hvilke)"
+    ),
     "gaps_windows": (
         "Sussus logget inn, men kunne ikke vurdere alle oppdateringene på verten (raden i "
         "SSH-delen sier hvorfor)"
@@ -1304,6 +1366,7 @@ _NB: dict[str, str] = {
     "label_windows_eol": "Windows-utgave uten støtte",
     "label_windows_updates": "Manglende Windows-oppdateringer (innlogget)",
     "label_windows_openssh": "Utdatert OpenSSH for Windows",
+    "label_windows_settings": "Windows-innstillinger (innlogget)",
     "hosts_none": "Det ble ikke funnet noen verter.",
     "sec_ssh": "Autentisert skann (SSH)",
     "ssh_intro": (
@@ -1423,6 +1486,38 @@ _NB: dict[str, str] = {
         "Hvilke sikkerhetsoppdateringer som mangler, ble ikke kontrollert på noen av dem: at det "
         "ikke er noe funn, betyr ikke at en maskin er oppdatert."
     ),
+    "ssh_windows_settings_text": (
+        "På nivå config spør Sussus også en Windows-maskin om ti navngitte innstillinger, fra "
+        "registeret: for fildelingen SMBv1, for Eksternt skrivebord og innloggingen dit, og for "
+        "beskyttelsen av innloggingsprosessen (LSA). De sier hvordan maskinen er satt opp, ikke "
+        "hva som gjelder akkurat nå: noen virker først etter omstart. Andre innstillinger blir "
+        "ikke kontrollert."
+    ),
+    "wset_smb1": "SMBv1",
+    "wset_smb1_weak": "SMBv1: installert og ikke slått av",
+    "wset_smb1_refused": "(men over nettverket avviste serveren SMBv1)",
+    "wset_smb1_not_installed": "SMBv1: ikke installert",
+    "wset_smb1_switched_off": "SMBv1: slått av",
+    "wset_smb1_no_file_sharing": "SMBv1: fildelingen i Windows er av",
+    "wset_nla": "Eksternt skrivebord",
+    "wset_nla_weak": "Eksternt skrivebord: på, uten NLA (innlogging før sesjonen)",
+    "wset_nla_rdp_off": "Eksternt skrivebord: av",
+    "wset_nla_nla_on": "Eksternt skrivebord: ber om innlogging først (NLA)",
+    "wset_nla_not_set": (
+        "Eksternt skrivebord: en verdi er ikke satt, så det er ikke kjent om det kan nås uten NLA"
+    ),
+    "wset_nla_refused": "(men over nettverket ba serveren om innlogging først)",
+    "wset_lsa": "LSA-beskyttelse",
+    "wset_lsa_weak": "LSA-beskyttelse: slått av",
+    "wset_lsa_lsa_set": "LSA-beskyttelse: satt",
+    "wset_lsa_not_set": "LSA-beskyttelse: ikke satt",
+    "wset_lsa_contradictory": "LSA-beskyttelse: ikke kjent, de to verdiene motsier hverandre",
+    "wset_not_read": "{what}: ikke kjent; ikke lest: {values}",
+    "wset_not_run": "{what}: ikke kjent, innloggingen sluttet før det ble lest",
+    "wset_reason_refused": "kontoen har ikke lov til å lese det",
+    "wset_reason_unclear": "svaret lot seg ikke tolke",
+    "wset_reason_cut": "svaret ble kuttet",
+    "wset_reason_not_run": "innloggingen sluttet før den kom dit",
     "win_no_database": "ikke kontrollert: ingen sårbarhetsdatabase",
     "win_not_matched": "ikke kontrollert: skanningen ble ikke sammenlignet med sårbarhetsdataene",
     "win_not_checked": "ikke kontrollert: {reason}",
@@ -1722,6 +1817,27 @@ _NB: dict[str, str] = {
     "reason_superseded_by_distribution": "Distribusjonens egen advisory dekker nå pakken",
     "reason_module_not_checked": "Den nye skanningen kunne ikke se pakkens modul-stream",
     "reason_config_not_checked": "Konfigurasjonssjekken ble ikke kjørt i den nye skanningen",
+    "reason_setting_not_set": (
+        "Innstillingen er ikke der lenger, så Windows' egen standard gjelder; Sussus sier ikke at "
+        "verten er trygg"
+    ),
+    "reason_server_refuses": (
+        "Innstillingen er fortsatt svak, men nettverkssjekken viste at serveren ikke godtar en "
+        "slik tilkobling"
+    ),
+    "reason_setting_not_read": "Den nye skanningen leste ikke alle verdiene funnet bygger på",
+    "reason_setting_unclear": "Den nye skanningen leste verdiene, og de motsier hverandre",
+    "reason_setting_not_judged": (
+        "Innstillingen er fortsatt svak, men den nye skanningen sluttet før funnene ble laget"
+    ),
+    "reason_setting_other_machine": (
+        "Innloggingen i den nye skanningen nådde en annen maskin på adressen: det den leste, sier "
+        "ikke noe om denne"
+    ),
+    "reason_setting_two_machines": (
+        "Innstillingen er fortsatt svak. Den gamle skanningen viste to maskiner på adressen, så "
+        "svaret på nettverkssjekken kan være fra den andre"
+    ),
     "app_notes": "Merknader fra skanningen",
     "app_notes_none": "Det er ikke registrert merknader.",
     "app_tasks": "Oppgaver som ikke ble fullført",

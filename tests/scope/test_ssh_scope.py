@@ -263,7 +263,7 @@ async def test_a_windows_server_gets_only_windows_commands(
                     await session.run(command)
             for command in windows:
                 assert (await session.run(command)).stdout == UBR
-    assert len(windows) == 8 and lab.seen.commands == [COMMANDS[c].text for c in windows]
+    assert len(windows) == 18 and lab.seen.commands == [COMMANDS[c].text for c in windows]
     assert all(c.startswith("C:\\Windows\\System32\\reg.exe query ") for c in lab.seen.commands)
     assert records(audit_path, "ssh_login")[0]["platform"] == "windows"
     assert [r["command"] for r in records(audit_path, "ssh_command")] == windows
@@ -612,6 +612,30 @@ async def test_sudo_refusal_is_one_flag(
         assert lab.seen.commands[0].startswith("sudo -n /usr/")
 
 
+@pytest.mark.parametrize("lab", ["OpenSSH_for_Windows_9.5"], indirect=True)
+async def test_an_error_text_leaves_as_a_number(lab: Lab, audit_path: Path) -> None:
+    """The texts are in the host's language and can name what the account may not see. Only
+    which of the login's different texts it was leaves ``net/ssh.py``."""
+    absent, refused = "ERREUR : clé introuvable\r\n".encode(), b"ERREUR : Acc\xe8s refus\xe9.\r\n"
+    # A text that is only partly read cannot be compared.
+    texts = [b"", absent, refused, absent, b"x" * (net_ssh.STDERR_CAP + 1), refused, b""]
+    lab.output, lab.exit_status = b"", 1
+    seen = []
+    with AuditLog(audit_path) as audit:
+        for _ in range(2):  # the numbers belong to one login
+            guard = guard_for(lab, level="config")
+            ssh = ssh_for(guard, audit, key_auth(lab))
+            async with ssh.login("127.0.0.1", guard.engagement.ssh.targets[0]) as session:
+                for text in texts:
+                    lab.errors = text
+                    out = await session.run("win-lsa-protection")
+                    assert (out.exit_status, out.stdout) == (1, b"")
+                    assert "ERREUR" not in repr(out)
+                    seen.append(out.error_text)
+    assert seen == [0, 1, 2, 1, None, 2, 0] * 2
+    assert not any("ERREUR" in json.dumps(r) for r in records(audit_path, "ssh_command"))
+
+
 async def test_output_is_capped(lab: Lab) -> None:
     lab.output = b"x" * 200_000
     guard = guard_for(lab)
@@ -725,7 +749,7 @@ def test_host_key_lines_round_trip() -> None:
 def test_command_table_is_pinned() -> None:
     # Changing a command is a reviewed design decision (docs section 5.2):
     # update the digest only together with the design document.
-    assert table_digest() == "227884692b4880e797c5dc24fd7ff4dd2f86b86f7aab93bc665b0b3ca8d069d3"
+    assert table_digest() == "28fb0e3e0c1e72b2c3192afbd010adb10250a5eabe75f183735e5383968beab2"
 
 
 async def test_host_key_fetch_is_guarded_and_audited(tmp_path: Path) -> None:

@@ -45,6 +45,7 @@ from sussus.schedule.model import Schedule, ScheduleError
 from sussus.scope.targets import normalize_hostname
 from sussus.service.report import ReportError, write_reports
 from sussus.service.scan import (
+    NOT_COMPARED,
     ScanAborted,
     ScanRefused,
     ScanRequest,
@@ -54,6 +55,7 @@ from sussus.service.scan import (
     finalize_findings,
     open_scan,
     plan_scan,
+    ssh_confirmation_lines,
     ssh_credential_names,
     ssh_plan,
     store_path_for,
@@ -157,7 +159,10 @@ def _audit(audit_dir: Path, engagement_id: str, event: str, data: dict[str, Any]
         audit.write(event, data, durable=True)
 
 
-def confirmation_question(loaded: LoadedEngagement, setup: ScheduleSetup) -> str:
+def confirmation_question(
+    loaded: LoadedEngagement, setup: ScheduleSetup, profile: ScanProfile
+) -> str:
+    logins = "".join(f"{line}\n" for line in ssh_confirmation_lines(ssh_plan(loaded, profile)))
     info = loaded.engagement.info
     who = (
         "your own systems or lab"
@@ -168,6 +173,7 @@ def confirmation_question(loaded: LoadedEngagement, setup: ScheduleSetup) -> str
         f"Engagement {info.id}: {who}.\n"
         f"Sussus will scan it unattended, {setup.every}, within {setup.hours} local time, "
         "until the schedule expires.\n"
+        f"{logins}"
         "Type the engagement id to confirm the authorisation covers repeated scans: "
     )
 
@@ -202,7 +208,7 @@ def add_schedule(
     path = model.schedule_path(setup.data_dir, eng.info.id, name)
     if path.exists():
         raise ScheduleError(f"schedule {name!r} exists: remove it first")
-    if prompt(confirmation_question(loaded, setup)).strip() != eng.info.id:
+    if prompt(confirmation_question(loaded, setup, profile)).strip() != eng.info.id:
         raise ScheduleError("engagement id did not match; nothing was written")
     if prompt(f"Type '{SECOND_WORD}' to allow unattended runs: ").strip() != SECOND_WORD:
         raise ScheduleError(f"'{SECOND_WORD}' was not typed; nothing was written")
@@ -227,7 +233,10 @@ def add_schedule(
         expires=expires,
         notify=model.Notify(min_severity=setup.min_severity, toast=setup.toast),
         confirmed=model.Confirmation(
-            os_user=identity["os_user"], operator=identity["operator"], at=moment
+            os_user=identity["os_user"],
+            operator=identity["operator"],
+            at=moment,
+            login_list=model.LOGIN_LIST,
         ),
     )
     _audit(setup.audit_dir, eng.info.id, "schedule_confirmed", schedule.record())
@@ -687,6 +696,7 @@ def _run(
     except ScheduleError:
         profile = None
     window = loaded.engagement.info.window.state(started)
+    logins = None if profile is None else ssh_plan(loaded, profile)
     reason = model.refusal(
         schedule,
         now=started,
@@ -694,6 +704,7 @@ def _run(
         profile_hash=None if profile is None else model.profile_sha256(profile.record()),
         window_state=window,
         previous_run=model.last_run(path),
+        login_level=logins.level if logins is not None and logins.enabled else None,
     )
     if reason is None and profile is not None:
         creds = None if schedule.ssh_credentials is None else Path(schedule.ssh_credentials)
@@ -785,7 +796,8 @@ def _scan(
     result.notice.audit_head = outcome.audit_head
     findings = finalize_findings(summary, scan_id, store_path, db)
     if findings.error is not None:
-        result.notice.problems.append(f"findings could not be computed: {findings.error}")
+        what = NOT_COMPARED if findings.findings else "findings could not be computed"
+        result.notice.problems.append(f"{what}: {findings.error}")
     _compare(schedule, loaded, request, scan_id, summary.status, result, started)
 
 

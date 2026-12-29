@@ -25,7 +25,6 @@ from sussus.scan.profiles import BUILTIN_PROFILES
 from sussus.service.scan import ssh_plan
 from sussus.ssh.inventory import LOGGED_IN, NOT_LOGGED_IN, CommandRun, SshHostResult
 from sussus.ssh.parse import Kernel, OsRelease, Package
-from sussus.ssh.stage import CONFIG_IS_FOR_LINUX
 from sussus.ssh.windows import WindowsInfo
 from sussus.store.db import EngagementStore, VerdictRecord
 from tests.helpers import MATCHED, load, match_packages
@@ -415,7 +414,8 @@ def test_a_report_on_windows_only_does_not_tell_of_linux_commands(
     scan = store.create_scan(
         engagement_id="E", engagement_sha256="a" * 64, operator="o", engine="x"
     )
-    part = {"checked": False, "reason": CONFIG_IS_FOR_LINUX}
+    # A record from before Sussus read settings on Windows.
+    part = {"checked": False, "reason": "a Windows host: the config checks are for Linux"}
     refused = SshHostResult("10.20.0.7", "account_refused", platform="windows")
     config = {"sshd": part, "world_writable": part, "sudo": {"sshd": part, "sudoers": part}}
     windows = SshHostResult(

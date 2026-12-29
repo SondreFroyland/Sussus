@@ -59,12 +59,20 @@ is the answer to compare with.
    machine cannot restart in the middle of a job: on Windows Server 2022 Sussus then reports
    `windows-openssh-outdated`, which is right and is not compared.
 4. **Scan.** Sussus logs in to `127.0.0.1` with that account.
-5. **Compare.** `lab/realworld/windows_compare.py` asks one question for Windows itself and one for
-   .NET Framework: is a security update missing? The KB numbers are shown, not compared. The agent
-   can name an earlier update that must come first, and names .NET Framework's by another number.
-6. **Positive control.** GitHub updates its machines every week, so most weeks nothing is missing there.
+5. **Compare the updates.** `lab/realworld/windows_compare.py` asks one question for Windows itself and
+   one for .NET Framework: is a security update missing? The KB numbers are shown, not compared. The
+   agent can name an earlier update that must come first, and names .NET Framework's by another number.
+6. **Compare the settings** (level `config`, `docs/ssh-windows-config.md`).
+   `lab/realworld/windows_settings.ps1` asks Windows' own tools, as an administrator, about SMBv1,
+   Remote Desktop and LSA protection. Sussus must have the findings that this answer gives and no other,
+   and must have read all ten settings. Then the script makes them weak: it stops asking for the login
+   before a Remote Desktop session, switches LSA protection off, and adds the SMBv1 server where Windows
+   has its files. GitHub's machines do not, so the summary says that SMBv1 was not controlled. A second
+   scan must find what is weak now, and the job fails unless the first two are. Which settings are weak is
+   written out in the script that compares, without Sussus's own rule.
+7. **Positive control for the updates.** GitHub updates its machines every week, so most weeks nothing is missing there.
    Two older Windows Server Core images per job, pinned by digest, are therefore read in containers:
-   Sussus's eight registry commands on one side, the update agent with Microsoft's offline catalogue
+   Sussus's eight registry commands of level `inventory` on one side, the update agent with Microsoft's offline catalogue
    (`wsusscn2.cab`, its signature checked) on the other. Both must say that both updates are missing.
    There is no login in this part: the answers go straight to Sussus's reader and rule.
 
@@ -76,7 +84,8 @@ is the answer to compare with.
 | `data` | Only the agent has an update, and the database has nothing later: Microsoft's data lags its updates, or the update fixes no flaw. | no |
 | `restart` | Sussus reports an update and says that it waits for a restart. | no |
 
-A job also fails when the login or the inventory fails, when Windows or .NET Framework was not
+A job also fails when a setting was not read or the two disagree on one, when the login or the inventory
+fails, when Windows or .NET Framework was not
 judged, when Sussus read another build than the machine has, and when the agent gave no answer.
 The agent is asked up to three times. Previews and optional updates are not compared.
 

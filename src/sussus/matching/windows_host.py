@@ -11,10 +11,10 @@ and the end of support is that of the edition: Windows 11 version 24H2 ended on
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Any, Literal
 
 from sussus.findings.models import Confidence, Evidence, Finding, Severity
 from sussus.matching.distro import HostMatch
@@ -321,6 +321,20 @@ def can_be_build(f: Finding, build: int | None) -> bool:
     """Whether an end-of-life finding can be about a machine whose registry says ``build``."""
     seen = finding_build(f)
     return seen is not None and build is not None and same_files(seen, build)
+
+
+def another_machine(network: Iterable[Finding], record: Mapping[str, Any]) -> bool:
+    """Whether the network shows a Windows build at the address that cannot be the one the
+    login read: the SSH port leads to another machine. ``record``: the host's SSH record,
+    ``network``: the findings on its address."""
+    windows = record.get("windows")
+    build = windows.get("build") if isinstance(windows, dict) else None
+    seen = (
+        finding_build(f)
+        for f in network
+        if f.plugin_id in _NAMES_A_BUILD and not f.via.startswith("ssh:")
+    )
+    return isinstance(build, int) and any(s is not None and not same_files(s, build) for s in seen)
 
 
 def replaced_by_login(

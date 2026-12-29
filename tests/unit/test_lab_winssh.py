@@ -19,6 +19,7 @@ from sussus.net.backend import LiveBackend
 from sussus.net.guarded import GuardedNet
 from sussus.net.ssh import COMMANDS, GuardedSsh, SshAuth
 from sussus.ssh.stage import SshStage
+from sussus.ssh.windows_settings import CHECKS, judge, settings_of
 from tests.helpers import fast_limiter, make_guard
 
 ROOT = Path(__file__).parents[2]
@@ -48,7 +49,10 @@ def test_committed_answers_are_the_recording() -> None:
     for state in states.values():
         assert list(state) == [c.text for c in WINDOWS]
     differ = [c.id for c in WINDOWS if states["behind"][c.text] != states["updated"][c.text]]
-    assert differ == ["win-ubr", "win-packages"]
+    assert differ == [
+        "win-ubr", "win-packages",
+        "win-smb1-driver", "win-smb1", "win-nla", "win-nla-policy", "win-lsa-protection",
+    ]  # fmt: skip
 
 
 @pytest.fixture
@@ -108,15 +112,33 @@ async def test_a_scan_logs_in_once_and_reads_the_state(
     assert (record["status"], record["platform"]) == ("ok", "windows")
     assert record["inventory_complete"] is True
     assert (record["windows"]["build"], record["windows"]["revision"]) == (20348, 5870)
-    # The table's Windows commands and nothing else, at both levels: no sudo, no find.
-    assert [c[1:] for c in commands(home)] == [["sussus-scan", "tty=no", c.text] for c in WINDOWS]
+    # The table's Windows commands of the level and nothing else: no sudo, no find.
+    asked = [c for c in WINDOWS if level == "config" or c.level == "inventory"]
+    assert [c[1:] for c in commands(home)] == [["sussus-scan", "tty=no", c.text] for c in asked]
+    settings = settings_of(record)
+    if level == "config":
+        assert settings is not None
+        assert {k: v.verdict for k, v in judge(settings).items()} == dict.fromkeys(CHECKS, "weak")
+    else:
+        assert settings is None
     lines = capsys.readouterr().out.splitlines()
     assert sum(line.startswith("Connection from 127.0.0.1 port ") for line in lines) == 1
     (accepted,) = [line for line in lines if not line.startswith("Connection from ")]
     assert accepted.startswith("Accepted publickey for sussus-scan from 127.0.0.1 port ")
 
     (home / "state").write_text("updated\n", encoding="ascii")
-    assert (await scan(port, key, level))["windows"]["revision"] == 6019
+    record = await scan(port, key, level)
+    assert record["windows"]["revision"] == 6019
+    if level == "config":
+        settings = settings_of(record)
+        assert settings is not None
+        # The error texts came over the wire: an absent key is told from a refused one.
+        assert settings["win-smb1-driver"] == {"state": "absent", "missing": "key"}
+        assert {k: (v.verdict, v.why) for k, v in judge(settings).items()} == {
+            "windows-smb1-on": ("not_weak", "not_installed"),
+            "windows-nla-off": ("not_weak", "nla_on"),
+            "windows-lsa-protection-off": ("not_set", ""),
+        }
 
 
 async def test_another_key_is_refused(

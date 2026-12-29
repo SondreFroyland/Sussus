@@ -26,7 +26,7 @@ from typing import Any, Literal
 
 from sussus.engagement.ssh import SshPlatform
 from sussus.ssh.parse import Kernel, OsRelease, Package, PackageFormat
-from sussus.ssh.windows import WindowsInfo
+from sussus.ssh.windows import INVENTORY, WindowsInfo
 
 LOGGED_IN = "ok"
 NOT_LOGGED_IN = frozenset(
@@ -146,14 +146,15 @@ class SshHostResult:
     def inventory_complete(self) -> bool:
         """The package list is whole: its command ran to the end, exit 0, uncut. On
         Windows: the build, the revision, the installation type, the edition and the
-        update packages are known, and no command broke off (timeout, lost connection)."""
+        update packages are known, and none of the commands that read them broke off
+        (timeout, lost connection)."""
         if self.platform == "windows":
             info = self.windows
             return (
                 info is not None
                 and None not in (info.revision, info.installation_type, info.edition)
                 and info.packages is not None
-                and not any(c.error for c in self.commands)
+                and not any(c.error for c in self.commands if c.id in INVENTORY)
             )
         if self.package_format is None:
             return False

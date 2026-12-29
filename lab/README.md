@@ -83,7 +83,7 @@ negative recording. Always start the lab with `-f docker-compose.yml` plus every
 | .182 / .183 (22) | Alpine 3.17.0 (apk) / Rocky Linux 9.0 (rpm, `sshd_config` 0600), key login, nothing upgraded; sudo without a rule for the scan account / sudo with the documented scan rule | SSH package parsers, end-of-life OS |
 | .186 (22) | AlmaLinux 8.10 (rpm, `sshd_config` 0600) with the `nodejs:20` module stream, key login, nothing upgraded but openssh-server, sudo and the module; sudo with the documented scan rule | RHEL-family matching (`docs/ssh-rpm.md`): module packages by stream |
 | .187 (22) | openSUSE Leap 15.6 (rpm, `sshd_config` 0640, `sudoers.d` 0750), libopenssl3 and libxml2-2 put back to older update builds, openssh-server and sudo current; key login, sudo with the documented scan rule | SUSE matching (`docs/ssh-suse.md`) |
-| .188 (22) | **SYNTHETIC, not Windows**: a small asyncssh server (`sshauth/winssh/winssh.py`) that names itself `OpenSSH_for_Windows_9.5` and answers the eight registry commands from a recorded Windows Server 2022, one month behind; key login | Windows over SSH (`docs/ssh-windows.md`): `windows-update-missing`, `windows-dotnet-missing`, no Linux command sent |
+| .188 (22) | **SYNTHETIC, not Windows**: a small asyncssh server (`sshauth/winssh/winssh.py`) that names itself `OpenSSH_for_Windows_9.5` and answers the registry commands from a recorded Windows Server 2022, one month behind and with weak settings; key login | Windows over SSH (`docs/ssh-windows.md`): `windows-update-missing`, `windows-dotnet-missing`; at level config `windows-smb1-on`, `windows-nla-off`, `windows-lsa-protection-off`; no Linux command sent |
 | .184 / .185 (22) | Debian 12, in scope but not in the lab engagement's `ssh.targets` / listed with a pinned host key it does not serve | SSH canaries: no authentication attempt may reach either |
 | .190 / .193 / .194 (389) | OpenLDAP 2.5 (Debian 12) with the package's default access list / anonymous bind refused (`olcDisallows: bind_anon`) but searches answered / `olcRequires: bind` | LDAP family (`compose.d/ldap.yml`, `ldap/`): `ldap-anonymous-access`; the people in `ldap/tree.ldif` are report canaries |
 | .198 (389) | Two databases: `dc=lab,dc=example` closed as on .191, then `dc=open,dc=example` readable by anyone (the root DSE lists the closed one first) | LDAP family: every naming context is searched |
@@ -169,12 +169,14 @@ image removes it, as a real host's boot does.
 the exact command texts of `net/ssh.py`'s table from `sshauth/winssh/answers.json`, gives anything
 else cmd's "is not recognized", and writes the same two logs as the others (a shell, SFTP and a port
 forward are refused and logged too). `answers.json` is made
-from `tests/fixtures/ssh/windows/server2022.json` by `make_answers.py` and holds two states of the
-host. `/etc/sussus-lab/state` in the container says which one answers:
+from `tests/fixtures/ssh/windows/server2022.json` and `settings/server2022.json` beside it by
+`make_answers.py`, and holds two states of the host. `/etc/sussus-lab/state` in the container says which one answers:
 
 - `behind` (the start): build 20348.5870 with .NET Framework 4.8.1 update 9363, so December 2026's
-  updates are missing. The older values are typed in, the rest is the recording.
-- `updated`: the recording as it is, with nothing missing.
+  updates are missing, and at level config SMBv1 on, Remote Desktop without the login first and LSA
+  protection switched off. The older builds, the SMBv1 server's driver and the LSA value are typed in,
+  the rest is recorded.
+- `updated`: the recordings as they are, with nothing missing and nothing weak.
 
 ```sh
 docker compose -f lab/docker-compose.yml $(printf -- '-f %s ' lab/compose.d/*.yml) \

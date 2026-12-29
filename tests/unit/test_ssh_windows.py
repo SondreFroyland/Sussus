@@ -15,10 +15,11 @@ from typing import Any
 import pytest
 
 from sussus.net.ssh import COMMANDS, SshFailure
-from sussus.ssh.checks import CONFIG_PLUGIN_IDS, check_state, config_findings
+from sussus.ssh.checks import CONFIG_PLUGIN_IDS, ONLY_LINUX, check_state, config_findings
 from sussus.ssh.inventory import SshHostResult
-from sussus.ssh.stage import CONFIG_IS_FOR_LINUX, SshStage
+from sussus.ssh.stage import SshStage
 from sussus.ssh.windows import (
+    INVENTORY,
     WindowsInfo,
     parse_build,
     parse_edition,
@@ -30,12 +31,23 @@ from tests.helpers import NOW, FakeSshConnection
 from tests.unit.test_ssh_stage import entry, host, stage_for
 
 RECORDINGS = Path(__file__).parents[1] / "fixtures" / "ssh" / "windows"
-WINDOWS_COMMANDS = [c.id for c in COMMANDS.values() if c.platform == "windows"]
+WINDOWS_COMMANDS = [
+    c.id for c in COMMANDS.values() if c.platform == "windows" and c.level == "inventory"
+]
 
 
 def recorded(name: str) -> dict[str, Any]:
     data = json.loads((RECORDINGS / f"{name}.json").read_text("utf-8"))["commands"]
     return {k: (v["exit"], v["stdout"].encode("utf-8")) for k, v in data.items()}
+
+
+def recorded_settings(name: str, state: str = "default") -> dict[str, Any]:
+    """What a real host answered to the commands of level ``config``."""
+    data = json.loads((RECORDINGS / "settings" / f"{name}.json").read_text("utf-8"))["states"]
+    return {
+        k: (v["exit"], v["stdout"].encode("utf-8"), v["stderr"].encode("utf-8"))
+        for k, v in data[state].items()
+    }
 
 
 def recorded_packages(name: str) -> tuple[str, ...]:
@@ -101,14 +113,17 @@ def test_every_recording_says_where_it_comes_from() -> None:
         assert list(data["commands"]) == WINDOWS_COMMANDS, path.name
 
 
-async def test_level_config_and_sudo_add_no_command_on_windows() -> None:
+async def test_the_linux_checks_say_nothing_of_a_windows_host() -> None:
+    assert tuple(WINDOWS_COMMANDS) == INVENTORY
     stage, conn = windows_stage(recorded("server2025"), level="config")
     result = await stage.run(host())
-    assert conn.ran == WINDOWS_COMMANDS and result.inventory_complete
+    # Level config adds the settings (test_windows_settings.py) and nothing of the Linux checks.
+    assert conn.ran[: len(INVENTORY)] == WINDOWS_COMMANDS and result.inventory_complete
+    assert all(COMMANDS[c].platform == "windows" for c in conn.ran)
     assert config_findings(result, NOW) == []
     for plugin_id in CONFIG_PLUGIN_IDS:
         if plugin_id != "sudo-nopasswd-all":  # its record exists only with ssh.sudo
-            assert check_state(result.record(), plugin_id) == (False, CONFIG_IS_FOR_LINUX)
+            assert check_state(result.record(), plugin_id) == (False, ONLY_LINUX)
 
 
 @pytest.mark.parametrize("answer", [(127, b""), (0, b""), (0, b"Welcome to SRV1\r\n")])

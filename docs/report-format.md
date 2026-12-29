@@ -278,7 +278,18 @@ never stored; this is the parsed result:
 | `notes` | why something was not read |
 | `matching` | what matching against the distribution's advisories did (absent when the scan had no vulnerability database, or the comparison did not run): `release` (`debian:12`, `ubuntu:24.04`, `alpine:3.20`, `rhel:9`, `rocky:9`, `almalinux:8`, or null for a distribution without advisory data), `data` (the local database had advisories for that release), `packages_matched`, `packages_missing_updates`, `no_fix_cves` (CVEs the release's tracker lists without a fix: counted, not findings), `kernel` (the running kernel's image package and version, "" when not found), `kernel_source` and `kernel_sources` (the kernel source matched, and those set aside; none set aside on rpm hosts), `module_packages`, `modules_not_checked` and `unchecked_sources` (RPM module packages judged in their stream, those whose stream was not known, and their source RPMs; `docs/ssh-rpm.md`), `upstream_fixes` (Rocky and AlmaLinux: source packages with a Red Hat fallback finding, `ssh-package-upstream-fix`; null when Red Hat's advisories were not read, `docs/ssh-rhel-fallback.md`), `eol_checked` (whether the end of support could be judged; on Windows `notes` says why not, elsewhere false means that the local database did not have the release's dates; null in a Linux record from before 2026-12-26), `notes`. On Windows `release` is a name like `windows:server-2022`, or null when the release could not be told (`notes` says why), and `data` is true when Microsoft's update data covers the release. Windows hosts also have `updates`, `dotnet`, `esu` and `answered`, see below |
 | `package_summary` | only for a host with open `ssh-package-update` findings (`docs/report-package-summary.md`): `packages` (their count), `kev_packages` (package names with a CVE in KEV), `epss_at_least_0_1`, `highest_severity` (null when none is rated), `upstream_fixes` (Red Hat fallback findings, not counted in `packages`), `command` and `security_only` (one command that installs the updates, and whether it installs security updates only), `reboot`, `top_finding_ids` (the five highest-ranked package findings) |
-| `config` | level config only (null otherwise): `sshd` (`checked`, `reason`; when checked, `values` with the general value of `permitrootlogin`, `passwordauthentication` and `permitemptypasswords`, each `{value, file, line, match, default, unread_before}` (`unread_before`: a file that sshd reads before the value and Sussus could not, or ""), `narrowed` (the same keyword set inside a specific Match block), `unread_includes`, `unreadable`, `notes`) and `world_writable` (`checked`, `reason`, `paths` (at most 200), `count`, `count_at_least` (true when `count` is a lower bound: the output was cut at `max_output` or 10,000 paths were read), `partial`); with `ssh.sudo` also `sudo`: `sshd` (`checked`, `reason`, `values`: the three keywords as `sshd -T` printed them) and `sudoers` (`checked`, `reason`, `grants` (at most 50) of `{users, excluded, hosts, runas, why, certain, notes}`, `count`, `notes`) |
+| `config` | level config only (null otherwise): `sshd` (`checked`, `reason`; when checked, `values` with the general value of `permitrootlogin`, `passwordauthentication` and `permitemptypasswords`, each `{value, file, line, match, default, unread_before}` (`unread_before`: a file that sshd reads before the value and Sussus could not, or ""), `narrowed` (the same keyword set inside a specific Match block), `unread_includes`, `unreadable`, `notes`) and `world_writable` (`checked`, `reason`, `paths` (at most 200), `count`, `count_at_least` (true when `count` is a lower bound: the output was cut at `max_output` or 10,000 paths were read), `partial`); with `ssh.sudo` also `sudo`: `sshd` (`checked`, `reason`, `values`: the three keywords as `sshd -T` printed them) and `sudoers` (`checked`, `reason`, `grants` (at most 50) of `{users, excluded, hosts, runas, why, certain, notes}`, `count`, `notes`). A Windows host has `settings` instead, see below |
+
+On a Windows host at level config `config.settings` holds one entry per command, by its id
+(`docs/ssh-windows-config.md` 3.1; ten, from `win-smb1-driver` to `win-lsa-policy`). `state` is one of:
+
+| `state` | With | Meaning |
+|---|---|---|
+| `set` | `value` (a number) | the value as read |
+| `absent` | `missing`: `value` or `key` | the value, or the whole key, is not there |
+| `not_read` | `reason`: `refused` (the account may not read it), `unclear` (the answer cannot be told apart), `cut`, `not_run` (the login ended before it), or a failure of the login such as `timeout` | nothing is known |
+
+Records of Windows hosts from before 2026-12-29 have `sshd` and `world_writable` there, both not checked.
 
 On a Windows host (`docs/ssh-windows.md`) `matching` also has:
 
@@ -304,12 +315,22 @@ the host's edition and replaces the network's `windows-eol` when the two builds 
 finding. `windows-update-missing` (`via` `ssh:win-build`) and `windows-dotnet-missing` (`via`
 `ssh:win-packages`) are one finding per host each, with every missing CVE in `cve`, the exploited
 ones first and then by EPSS. `windows-openssh-outdated` stands on the server's port and needs no login.
+At level config `windows-smb1-on`, `windows-nla-off` (Medium) and `windows-lsa-protection-off` (Low)
+have `via` `ssh:settings` and confidence probable. The first two are left out when `smbv1-enabled` or
+`rdp-no-nla` found the same weakness from the network (its evidence then names the setting too), and when
+the server refused it there. A diff treats the two of each pair as one finding.
 
-The diff decides them by the SSH rules S1-S5, SM, SU, SC, SW, WU and SE in
+The diff decides them by the SSH rules S1-S5, SM, SU, SC, SW, SW1, WU and SE in
 `report/diff.py` (reasons `ssh_not_run`, `login_failed`, `host_key_unverified`,
 `command_failed`, `no_database`, `support_not_judged`, `kernel_not_matched`, `module_not_checked`,
 `upstream_not_checked`, `superseded_by_distribution`, `config_not_checked`, `updates_not_judged`,
-`replaced`). Under SC an
+`setting_not_read` (with the values as detail), `setting_unclear` (the values contradict each other),
+`setting_not_judged` (still weak, but the new scan ended before its findings were made),
+`setting_other_machine` (the new login reached another machine),
+`setting_two_machines` (still weak, and the old scan showed two machines at the address, so that the
+network's answer may be from the other),
+`setting_not_set` (the value is no longer there), `server_refuses` (the setting is as weak as before, and
+the server refused the network check), `replaced`). Under SC an
 sshd finding closes when the files or `sshd -T` were checked, and `sudo-nopasswd-all` only
 when cvtsudoers ran. Each entry in `commands` also has `seconds` (since S3).
 A guess from the network (`windows-kev`, `windows-kev-other`) that the newer login answered closes with

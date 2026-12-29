@@ -210,6 +210,7 @@ class TestHost:
             "unchecked_sources": [],
             "upstream_fixes": None,
             "eol_checked": False,  # no endoflife.date data here
+            "named_sources": ["openssl"],
             "notes": [],
         }
         # The id is stable per host and source package.

@@ -156,6 +156,9 @@ jobs:
           uv run sussus report work/engagement.yaml --data-dir work/data --format json --lang en --out work/rep-2
           cp work/rep-2/*.json work/report-2.json
           uv run python lab/realworld/expect_finding.py work/report-2.json kernel-reboot-pending
+          if [ "${{ matrix.pm }}" = apt ]; then
+            uv run python lab/realworld/update_check.py restart work/report-2.json
+          fi
       - name: The report's command and a restart leave nothing that apt can update
         if: ${{ matrix.pm == 'apt' }}
         run: |

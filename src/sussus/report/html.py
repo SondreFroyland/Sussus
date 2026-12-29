@@ -825,9 +825,11 @@ def _package_views(report: ReportData, listed: Mapping[str, tuple[str, str]]) ->
                 "host": s.host,
                 "text": " ".join(facts),
                 "upstream": t(lang, "pkg_upstream", n=s.upstream) if s.upstream else "",
-                "command": s.command,
+                "command": "" if s.restart_only else s.command,
                 "command_all": "" if s.security_only else t(lang, "pkg_command_all"),
-                "reboot": t(lang, "pkg_reboot") if s.reboot else "",
+                "reboot": t(lang, "act_restart" if s.restart_only else "pkg_reboot")
+                if s.reboot
+                else "",
                 "top": [
                     {
                         "anchor": f"f-{i.finding.id}",

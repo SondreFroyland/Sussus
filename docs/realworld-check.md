@@ -35,7 +35,7 @@ Each job then does the following:
    - `apt list --upgradable`, where a suite ending in `-security` counts;
    - `dnf updateinfo list --security`.
 5. **Compare.** `lab/realworld/compare.py` compares the two answers per source package (see below) and writes a summary to the job page.
-6. **Positive control.** The job installs a newer kernel without a reboot, scans again and requires a `kernel-reboot-pending` finding. On Rocky and AlmaLinux it runs `dnf upgrade kernel-core`. On Debian and Ubuntu it runs the report's own command for the host's updates, exactly as the report writes it (`lab/realworld/update_check.py command`): one line, as root, with apt's questions answered beforehand.
+6. **Positive control.** The job installs a newer kernel without a reboot, scans again and requires a `kernel-reboot-pending` finding. On Rocky and AlmaLinux it runs `dnf upgrade kernel-core`. On Debian and Ubuntu it runs the report's own command for the host's updates, exactly as the report writes it (`lab/realworld/update_check.py command`): one line, as root, with apt's questions answered beforehand. The list of actions must then ask for the restart alone, unless a finding about another package is left (`update_check.py restart`).
 7. **The restart (Debian and Ubuntu).** The job restarts the VM, waits for a new boot, and scans a third time. It fails when `kernel-reboot-pending` is still there, or when a package finding is left that apt can still update (`update_check.py after`): then the report's command does not do what the report says. A finding that apt has nothing for is the advisory data's, and is only printed.
 
 The reports, the package manager's output and the console log are kept as artifacts for 30 days.

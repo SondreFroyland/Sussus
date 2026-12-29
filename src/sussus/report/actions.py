@@ -36,8 +36,6 @@ from sussus.matching.distro import (
 )
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
-from sussus.matching.pkgversion import BadVersion, PackageFormat
-from sussus.matching.pkgversion import compare as compare_packages
 from sussus.matching.program_findings import EOL_PLUGIN_ID as PROGRAM_EOL_PLUGIN_ID
 from sussus.matching.program_findings import NO_UPDATE_PLUGIN_ID as PROGRAM_NO_UPDATE_PLUGIN_ID
 from sussus.matching.program_findings import program_of
@@ -52,7 +50,7 @@ from sussus.matching.windows_settings import subject as setting_of
 from sussus.report.diff import Change, DiffEntry
 from sussus.report.i18n import t
 from sussus.report.model import PRODUCT_PLUGIN_ID, ReportData, ReportFinding
-from sussus.report.packages import upgrade_command
+from sussus.report.packages import only_the_kernel, upgrade_command
 from sussus.ssh.checks import CONFIG_PLUGIN_IDS as LOGIN_CHECKS
 from sussus.ssh.inventory import LOGGED_IN, SshHostResult
 from sussus.ssh.windows_settings import SETTINGS_PLUGIN_IDS
@@ -140,8 +138,6 @@ _RATED = (
 _NAMED = 3  # packages beside a host
 
 # Titles and advice of matching/distro.py, eol.py and program_findings.py.
-_FIXED_IN = re.compile(r"\(installed \S+, fixed in (\S+)\)")
-_KERNEL_INSTALLED = re.compile(r"^Reboot pending: kernel (\S+) installed, ")
 _CYCLE = re.compile(r"^(.+) (\S+) is end-of-life$")
 _EXAMPLE = re.compile(r", for example (.+)\.$")
 _WAY_ON = re.compile(r"^Upgrade to (.+) or later, or remove the program\.")
@@ -505,7 +501,8 @@ class _Builder:
             text = self.t("act_check_distribution")
             return [_Part(PACKAGES, host, "update", text, tuple(items))]
         kernel, fmt = str(matching.get("kernel_source") or ""), record.get("package_format")
-        if reboot and _only_the_kernel(packages, reboot[0].finding, kernel, fmt):
+        titles = [i.finding.title for i in packages]
+        if reboot and only_the_kernel(titles, reboot[0].finding.title, kernel, fmt):
             ordered = (*reboot, *(i for i in items if i not in reboot))  # it links to the restart
             return [_Part(PACKAGES, host, "update", self.t("act_restart"), ordered)]
         command, _ = upgrade_command(str(fmt or ""), str(matching.get("release") or ""))
@@ -770,26 +767,6 @@ def _package(item: _Item) -> str:
         return name
     # "Exploited, no update yet: linux (installed 6.1.94-1)"
     return title.partition(": ")[2].partition(" (")[0]
-
-
-def _only_the_kernel(packages: list[_Item], reboot: Finding, kernel: str, fmt: object) -> bool:
-    """Whether the restart is all that is left: every other package finding is about the kernel
-    that runs, and fixed in the one that is installed. Sussus judges the kernel that runs, so
-    its finding stays until the restart."""
-    installed = _KERNEL_INSTALLED.match(reboot.title)
-    if installed is None or fmt not in ("dpkg", "rpm", "apk"):
-        return not packages
-    known: PackageFormat = fmt
-    for item in packages:
-        fixed = _FIXED_IN.search(item.finding.title)
-        if fixed is None or not kernel or _package(item) != kernel:
-            return False
-        try:
-            if compare_packages(known, fixed[1], installed[1]) > 0:
-                return False
-        except BadVersion:
-            return False
-    return True
 
 
 def _way_on(f: Finding) -> str:

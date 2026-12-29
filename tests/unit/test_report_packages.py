@@ -174,6 +174,27 @@ def test_apt_host_says_the_command_installs_everything(tmp_path: Path) -> None:
     assert "<details" not in page  # one finding, in the top list
 
 
+@pytest.mark.parametrize(("installed", "only"), [("4.18.0-600", True), ("4.18.0-1", False)])
+def test_a_host_that_only_needs_a_restart_is_told_that(
+    tmp_path: Path, installed: str, only: bool
+) -> None:
+    """The kernel that runs is judged, so its finding stays until the restart."""
+    kernel = package("kernel")
+    title = kernel.title.replace("fixed in 2", "fixed in 4.18.0-553")
+    pending = f"Reboot pending: kernel 0:{installed} installed, 4.18.0-513 running"
+    store, scan = _store(
+        tmp_path,
+        kernel.model_copy(update={"title": title}),
+        reboot().model_copy(update={"title": pending}),
+    )
+    report = build_report(store, scan, lang="en", plugins={}, now=NOW)
+    (record,) = report_to_dict(report)["ssh_hosts"]
+    assert record["package_summary"]["restart_only"] is only
+    page = render_html(report)
+    assert ("dnf upgrade --security" in page) is not only
+    assert ("Restart the host. The update is installed" in page) is only
+
+
 def test_nothing_without_package_findings(tmp_path: Path) -> None:
     store, scan = _store(tmp_path, reboot())
     report = build_report(store, scan, lang="en", plugins={}, now=NOW)

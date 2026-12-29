@@ -64,6 +64,19 @@ def test_the_command_is_the_reports_own(check: ModuleType) -> None:
         check.command(report(command="apt-get upgrade"))
 
 
+def test_the_list_asks_for_the_restart_alone(check: ModuleType) -> None:
+    missing = "Security updates missing: {} (installed 1, fixed in 2)"
+    kernel = ("ssh-package-update", missing.format("linux"))
+    after = report(kernel)
+    after["ssh_hosts"][0]["matching"] = {"kernel_source": "linux"}
+    assert check.restart(after)  # the command is still there
+    after["action_list"]["actions"][1]["groups"] = [{"command": None, "advice": "Restart."}]
+    assert check.restart(after) == []
+    more = report(kernel, ("ssh-package-update", missing.format("vim")))
+    more["ssh_hosts"][0]["matching"] = {"kernel_source": "linux"}
+    assert check.restart(more) == []
+
+
 def test_what_must_not_be_left(check: ModuleType) -> None:
     missing = "Security updates missing: {} (installed 1, fixed in 2)"
     reboot = ("kernel-reboot-pending", "Reboot pending: kernel 2 installed, 1 running")

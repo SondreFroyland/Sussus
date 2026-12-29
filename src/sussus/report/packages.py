@@ -9,6 +9,8 @@ Findings, counts, JSON and CSV rows and the diff are unchanged.
 
 from __future__ import annotations
 
+import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -21,12 +23,17 @@ from sussus.matching.distro import (
     UPSTREAM_PLUGIN_ID,
     finding_package,
 )
+from sussus.matching.pkgversion import BadVersion, PackageFormat, compare
 from sussus.matching.program_findings import OUTDATED_PLUGIN_ID
 from sussus.report.model import ReportData, ReportFinding
 
 EPSS_OPEN = 0.1  # a package finding with at least this EPSS keeps its article open
 LISTED = 5  # package findings named in a host's summary
 RATED = (Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM, Severity.LOW)
+
+# Titles of matching/distro.py.
+_FIXED_IN = re.compile(r"\(installed \S+, fixed in (\S+)\)")
+_KERNEL_INSTALLED = re.compile(r"^Reboot pending: kernel (\S+) installed, ")
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,6 +49,7 @@ class PackageSummary:
     command: str  # one command that installs the updates
     security_only: bool  # the command installs security updates only
     reboot: bool  # the running kernel needs an update or a reboot
+    restart_only: bool  # the updates are installed: only the restart is left
     top: tuple[ReportFinding, ...]  # the LISTED highest-ranked package findings
 
     def record(self) -> dict[str, Any]:
@@ -54,6 +62,7 @@ class PackageSummary:
             "command": self.command,
             "security_only": self.security_only,
             "reboot": self.reboot,
+            "restart_only": self.restart_only,
             "top_finding_ids": [item.finding.id for item in self.top],
         }
 
@@ -71,6 +80,29 @@ def upgrade_command(package_format: str, release: str) -> tuple[str, bool]:
     # apt has no security-only switch without unattended-upgrades. Without --with-new-pkgs it
     # installs no package that is not there already, and a new kernel is one (apt-get(8)).
     return "apt-get update && apt-get upgrade --with-new-pkgs", False
+
+
+def only_the_kernel(packages: Iterable[str], reboot: str, kernel: str, fmt: object) -> bool:
+    """Whether the restart is all that is left: every package finding is about the kernel that
+    runs, and fixed in the one that is installed. Sussus judges the kernel that runs, so its
+    finding stays until the restart. ``packages`` and ``reboot`` are the findings' titles."""
+    installed = _KERNEL_INSTALLED.match(reboot)
+    known: PackageFormat
+    match fmt:
+        case "dpkg" | "rpm" | "apk":
+            known = fmt
+        case _:
+            return not any(packages)
+    for title in packages:
+        fixed = _FIXED_IN.search(title)
+        if installed is None or fixed is None or not kernel or finding_package(title) != kernel:
+            return False
+        try:
+            if compare(known, fixed[1], installed[1]) > 0:
+                return False
+        except BadVersion:
+            return False
+    return True
 
 
 def package_summaries(report: ReportData) -> list[PackageSummary]:
@@ -94,6 +126,8 @@ def package_summaries(report: ReportData) -> list[PackageSummary]:
         command, security_only = upgrade_command(str(record.get("package_format") or ""), release)
         kernel_source = str(matching.get("kernel_source") or "")
         ratings = {i.finding.severity for i in packages}
+        reboot = [i.finding.title for i in items if i.finding.plugin_id == REBOOT_PLUGIN_ID]
+        titles = [i.finding.title for i in packages]
         summaries.append(
             PackageSummary(
                 host=host,
@@ -110,11 +144,10 @@ def package_summaries(report: ReportData) -> list[PackageSummary]:
                 upstream=sum(1 for i in items if i.finding.plugin_id == UPSTREAM_PLUGIN_ID),
                 command=command,
                 security_only=security_only,
-                reboot=any(i.finding.plugin_id == REBOOT_PLUGIN_ID for i in items)
-                or any(
-                    kernel_source and finding_package(i.finding.title) == kernel_source
-                    for i in packages
-                ),
+                reboot=bool(reboot)
+                or any(kernel_source and finding_package(t) == kernel_source for t in titles),
+                restart_only=bool(reboot)
+                and only_the_kernel(titles, reboot[0], kernel_source, record.get("package_format")),
                 top=tuple(packages[:LISTED]),
             )
         )

@@ -7,7 +7,7 @@ import asyncio
 
 import pytest
 
-from sussus.plugins.api import HttpResponse
+from sussus.plugins.api import HttpResponse, NoResult
 from sussus.plugins_builtin.web_js_libraries import PLUGIN, refused
 
 REFUSED = (
@@ -65,7 +65,7 @@ class Ctx:
 
 @pytest.mark.parametrize("path", REFUSED)
 def test_refused_paths(path: str) -> None:
-    assert refused(path)
+    assert refused(Ctx(b""), path)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(
@@ -80,7 +80,7 @@ def test_refused_paths(path: str) -> None:
     ],
 )
 def test_ordinary_scripts_are_fetched(path: str) -> None:
-    assert not refused(path)
+    assert not refused(Ctx(b""), path)  # type: ignore[arg-type]
 
 
 def test_a_page_cannot_steer_the_check_to_a_debug_endpoint() -> None:
@@ -90,3 +90,22 @@ def test_a_page_cannot_steer_the_check_to_a_debug_endpoint() -> None:
     found = asyncio.run(PLUGIN.run(ctx))  # type: ignore[arg-type]
     assert ctx.paths == ["/", "/js/jquery.js"]
     assert [o.discriminator for o in found] == ["jquery@3.4.1"]
+
+
+def test_a_script_that_is_not_answered_keeps_the_others() -> None:
+    class Drops(Ctx):
+        async def http(self, method: str, path: str, **kwargs: object) -> HttpResponse:
+            if path == "/js/slow.js":
+                raise ConnectionError("ReadTimeout")
+            return await super().http(method, path)
+
+    ctx = Drops(
+        b'<script src="/js/jquery.js"></script><script src="/js/slow.js"></script>'
+        b'<script src="/js/bootstrap-3.3.7.min.js"></script>'
+    )
+    with pytest.raises(NoResult, match=r"no answer to GET /js/slow\.js") as raised:
+        asyncio.run(PLUGIN.run(ctx))  # type: ignore[arg-type]
+    found = [o.discriminator for o in raised.value.observations]
+    assert found == ["bootstrap@3.3.7", "jquery@3.4.1"]
+    # The host stopped answering, so the third script is named by its path, not fetched.
+    assert ctx.paths == ["/", "/js/jquery.js"]

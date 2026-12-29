@@ -395,6 +395,7 @@ class Ctx:
     def __init__(self, site: dict[str, HttpResponse | Exception], *names: str) -> None:
         self.site = site
         self.hostnames = names
+        self.web_exclude: tuple[str, ...] = ()
         self.asked: list[str] = []
         self.visit = WebVisit()
 
@@ -441,29 +442,63 @@ def to(path: str) -> HttpResponse:
 
 async def test_the_check_follows_three_redirects_and_no_more() -> None:
     ctx = Ctx({"/": to("/1"), "/1": to("/2"), "/2": to("/3"), "/3": to("/4")})
-    assert await PLUGIN.run(ctx) == []  # type: ignore[arg-type]
+    with pytest.raises(NoResult, match="a page that this check did not read"):
+        await PLUGIN.run(ctx)  # type: ignore[arg-type]
     assert ctx.asked == ["/", "/1", "/2", "/3", "/favicon.ico"]
 
 
 async def test_the_check_leaves_a_redirect_loop_and_moves_an_icon_once() -> None:
     ctx = Ctx({"/": to("/a"), "/a": to("/"), "/favicon.ico": to("/i"), "/i": to("/j")})
-    assert await PLUGIN.run(ctx) == []  # type: ignore[arg-type]
+    with pytest.raises(NoResult, match="a page that this check did not read"):
+        await PLUGIN.run(ctx)  # type: ignore[arg-type]
     assert ctx.asked == ["/", "/a", "/favicon.ico", "/i"]
+
+
+async def test_a_start_page_that_is_not_read_is_a_gap_unless_the_rest_names_the_program() -> None:
+    """The deny list, and the paths the engagement excludes: an answer does not choose them."""
+    page = answer("<title>Uptime Kuma</title>")
+    for target in ("/install.php", "/app/"):
+        ctx = Ctx({"/": to(target), target: page, "/favicon.ico": to("/app/i.png")})
+        ctx.web_exclude = ("/app/",)
+        with pytest.raises(NoResult, match="a page that this check did not read"):
+            await PLUGIN.run(ctx)  # type: ignore[arg-type]
+        assert ctx.asked == ["/", "/favicon.ico"]
+    named = Ctx({"/": answer('<title>Uptime Kuma</title><link rel="icon" href="/app/i.png">')})
+    named.web_exclude = ("/app/",)
+    assert len(await PLUGIN.run(named)) == 1  # type: ignore[arg-type]
+    assert named.asked == ["/", "/favicon.ico"]
+    # Another service, here the one with TLS: that page is not this one's.
+    for elsewhere in ("https://10.20.0.5/", "http://10.20.0.6:8080/"):
+        assert await PLUGIN.run(Ctx({"/": to(elsewhere)})) == []  # type: ignore[arg-type]
 
 
 async def test_the_check_goes_by_the_start_page_when_the_rest_fails() -> None:
     page = answer('<title>Uptime Kuma</title><link rel="icon" href="/i.png">')
-    ctx = Ctx({"/": page, "/i.png": ConnectionResetError()})
-    (found,) = await PLUGIN.run(ctx)  # type: ignore[arg-type]
-    assert found.title == "Uptime Kuma recognised" and found.discriminator == "uptime kuma"
-    assert ctx.asked == ["/", "/i.png"]
     # A server that sends an icon byte by byte runs into the client's deadline.
-    slow = Ctx({"/": page, "/i.png": TimeoutError()})
-    assert len(await PLUGIN.run(slow)) == 1  # type: ignore[arg-type]
+    for silent in (ConnectionResetError(), TimeoutError()):
+        ctx = Ctx({"/": page, "/i.png": silent})
+        with pytest.raises(NoResult, match="no answer to a page or an icon") as raised:
+            await PLUGIN.run(ctx)  # type: ignore[arg-type]
+        (found,) = raised.value.observations  # the program is named, and the rest is a gap
+        assert found.title == "Uptime Kuma recognised" and found.discriminator == "uptime kuma"
+        assert ctx.asked == ["/", "/i.png"] and "i.png" not in raised.value.detail
     unknown = answer('<link rel="icon" href="/i.png">')
     for site in ({"/": ConnectionResetError()}, {"/": unknown, "/i.png": ConnectionResetError()}):
         with pytest.raises(ConnectionError):  # a coverage gap, not "nothing found"
             await PLUGIN.run(Ctx(site))  # type: ignore[arg-type]
+
+
+async def test_a_start_page_that_was_cut_off_is_a_gap_unless_it_names_the_program() -> None:
+    """The server stalled, or the page is longer than what is read of one."""
+    for body, count in ((b"<p>" + b"x" * 200_000, 0), (b"<title>InfluxDB</title>", 1)):
+        cut = HttpResponse(URL, 200, tuple(HTML.items()), body, True, None)
+        if count:
+            assert len(await PLUGIN.run(Ctx({"/": cut}))) == count  # type: ignore[arg-type]
+        else:
+            with pytest.raises(NoResult, match="not read to its end"):
+                await PLUGIN.run(Ctx({"/": cut}))  # type: ignore[arg-type]
+        whole = replace(cut, truncated=False)
+        assert len(await PLUGIN.run(Ctx({"/": whole}))) == count  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("status", [429, 500, 503])
@@ -601,7 +636,13 @@ async def test_a_version_path_is_asked_for_only_once_the_program_is_recognised()
 async def test_a_program_that_hides_its_version_is_still_named(
     said: HttpResponse | Exception,
 ) -> None:
-    (found,) = await PLUGIN.run(Ctx({"/": GRAFANA, "/api/health": said}))  # type: ignore[arg-type]
+    ctx = Ctx({"/": GRAFANA, "/api/health": said})
+    if isinstance(said, Exception):  # it did not hide it: whether it would is not known
+        with pytest.raises(NoResult, match="no answer to GET /api/health") as raised:
+            await PLUGIN.run(ctx)  # type: ignore[arg-type]
+        (found,) = raised.value.observations
+    else:
+        (found,) = await PLUGIN.run(ctx)  # type: ignore[arg-type]
     assert found.title == "Grafana recognised" and "did not read its version" in found.summary
     assert found.component is not None and found.component.version == ""
 
@@ -756,6 +797,35 @@ async def test_a_name_that_cannot_be_asked_does_not_cost_the_others() -> None:
         await PLUGIN.run(Ctx(site, "a.test"))  # type: ignore[arg-type]
 
 
+@pytest.mark.parametrize(
+    ("page", "why"),
+    [
+        (answer("error", 500), "the start page answered 500"),
+        (answer("wait", 503), "the start page answered 503"),
+        (to("/"), "the start page redirects to a page that this check did not read"),
+        (answer('<link rel="icon" href="/i.png">'), "ConnectionResetError"),  # its icon
+    ],
+)
+async def test_an_address_that_could_not_tell_is_a_gap_next_to_a_name(
+    page: HttpResponse, why: str
+) -> None:
+    influx = answer("<title>InfluxDB</title>")
+    site: dict[str, HttpResponse | Exception] = {
+        "/": page,
+        "/i.png": ConnectionResetError(),
+        "a.test/": influx,
+    }
+    with pytest.raises(NoResult) as raised:
+        await PLUGIN.run(Ctx(site, "a.test"))  # type: ignore[arg-type]
+    assert raised.value.detail == f"asked by address: {why}"
+    assert [o.title for o in raised.value.observations] == ["InfluxDB recognised"]
+    site["b.test/"] = answer("wait", 503)
+    with pytest.raises(NoResult) as raised:  # both
+        await PLUGIN.run(Ctx(site, "a.test", "b.test"))  # type: ignore[arg-type]
+    by_name = "asked by name: b.test (the start page answered 503)"
+    assert raised.value.detail == f"asked by address: {why}; {by_name}"
+
+
 async def test_text_of_a_refusal_is_not_taken_for_a_version() -> None:
     path = "/api/server/version"
     blocked = "Request blocked. Your address:\n10.20.0.77\n"
@@ -779,7 +849,10 @@ async def test_a_version_path_without_an_answer_is_not_asked_for_again() -> None
         },
         *("a.test", "b.test"),
     )
-    (found,) = await PLUGIN.run(ctx)  # type: ignore[arg-type]
+    with pytest.raises(NoResult) as raised:
+        await PLUGIN.run(ctx)  # type: ignore[arg-type]
+    (found,) = raised.value.observations
+    assert raised.value.detail == "asked by address: no answer to GET /initialize.json"
     assert found.title == "Sonarr recognised"
     assert "not in GET /initialize.json (no answer)" in found.excerpt
     assert [a for a in ctx.asked if "initialize" in a] == ["/initialize.json"]

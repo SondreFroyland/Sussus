@@ -22,7 +22,16 @@ from sussus.findings.models import (
     ProgramSeen,
     Reference,
 )
-from sussus.plugins.api import Component, NoResult, Observation, Plugin, ProbeContext, band
+from sussus.plugins.api import (
+    Component,
+    NoResult,
+    NothingFound,
+    NotRun,
+    Observation,
+    Plugin,
+    ProbeContext,
+    band,
+)
 from sussus.plugins.cvss import base_score
 from sussus.plugins.programs import (
     PRODUCT_CHECK,
@@ -218,7 +227,7 @@ class CheckEngine:
             )
         )
         if part.version and self._on_component is not None:
-            via = {"via": plugin.meta.id}
+            via = {"via": plugin.meta.id, "component": part.key}
             result.findings += [
                 f.model_copy(update=via) for f in self._on_component(host, service, part)
             ]
@@ -297,14 +306,31 @@ class CheckEngine:
         record = partial(_record, result.checks, host, service)
         where = f"{plugin.meta.id} on {host.address}:{service.port}"
         gap = ""  # what the check could not tell, next to what it found
+        detail = ""  # what a clean run leaves open
         try:
             async with asyncio.timeout(self._timeout):
                 observations = await plugin.run(ctx)
+            # A 503 is an answer, but not the application's (api.NOT_SERVED).
+            gap = getattr(ctx, "http_gap", "")
+            if gap:
+                result.notes.append(f"{where}: no result ({gap})")
         except _STOP:
             raise
         except HostDegradedError:
             record(plugin, "no_result", "host stopped answering")
             raise
+        except NotRun as exc:
+            # Nothing was sent, so this says nothing about the port. No note: it
+            # follows from the engagement, and would be one line per port.
+            result.runs -= 1
+            record(plugin, "not_run", exc.detail)
+            return
+        except NothingFound as exc:
+            # An answer, and no finding; what the answer leaves open is for the
+            # diff and the correlation, not a gap.
+            if gap := getattr(ctx, "http_gap", ""):
+                result.notes.append(f"{where}: no result ({gap})")
+            observations, detail = [], exc.detail
         except NoResult as exc:
             # The port answered, but the check cannot vouch for "not found".
             result.notes.append(f"{where}: no result ({exc.detail})")
@@ -325,9 +351,6 @@ class CheckEngine:
             port.silent = 0  # it got an answer, one it could not read
             return
         port.silent = 0
-        if plugin.meta.per_host and not gap:
-            answered[plugin.meta.id] = service.port
-            _settle_earlier_ports(result, plugin, host, service.port)
         failed = False
         for obs in observations[:MAX_OBSERVATIONS]:
             try:
@@ -345,8 +368,11 @@ class CheckEngine:
         # the check cannot vouch for "nothing found".
         if failed:
             record(plugin, "error", "ValueError")
-        else:
-            record(plugin, "no_result" if gap else "ran", gap)
+            return
+        if plugin.meta.per_host and not gap:
+            answered[plugin.meta.id] = service.port
+            _settle_earlier_ports(result, plugin, host, service.port)
+        record(plugin, "no_result" if gap else "ran", gap or detail)
 
     async def _check_programs(
         self, host: Host, service: Service, ctx: ProbeContext, result: HostResult

@@ -8,6 +8,7 @@ audit ``check`` field: the log shows which check sent what.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
@@ -18,7 +19,7 @@ from sussus.discovery.models import Host, Service
 from sussus.net.guarded import GuardedNet
 from sussus.net.http import TRANSPORT_ERRORS, GuardedHttpClient, HttpResult
 from sussus.net.session import TlsResult
-from sussus.plugins.api import HttpResponse, Session, WebVisit
+from sussus.plugins.api import HttpResponse, Session, WebVisit, http_gap
 from sussus.ratelimit.limiter import HostDegradedError
 from sussus.scope.guard import OutOfScopeError, PermitError
 
@@ -104,7 +105,9 @@ class LiveProbeContext:
         *,
         hostnames: tuple[str, ...] = (),
         nse: NseRunner | None = None,
+        web_exclude: tuple[str, ...] = (),
     ) -> None:
+        self.web_exclude = web_exclude  # path prefixes never requested because an answer says so
         self._net = net
         self._nse = nse
         self._http = http
@@ -113,6 +116,7 @@ class LiveProbeContext:
         self._check = check
         self._hostnames = hostnames
         self._visit = WebVisit()
+        self._statuses: list[int] = []
 
     def for_check(self, check: str) -> LiveProbeContext:
         other = LiveProbeContext(
@@ -123,6 +127,7 @@ class LiveProbeContext:
             check,
             hostnames=self._hostnames,
             nse=self._nse,
+            web_exclude=self.web_exclude,
         )
         other._visit = self._visit
         return other
@@ -130,6 +135,10 @@ class LiveProbeContext:
     @property
     def visit(self) -> WebVisit:
         return self._visit
+
+    @property
+    def http_gap(self) -> str:
+        return http_gap(self._statuses, self._visit.own_statuses)
 
     @property
     def address(self) -> str:
@@ -187,6 +196,7 @@ class LiveProbeContext:
             # Refused, reset, malformed answer (e.g. plain HTTP sent to a TLS
             # port): the check got no usable answer, like a failed TCP session.
             raise ConnectionError(type(exc).__name__) from exc
+        self._statuses.append(result.status)
         return _response(result)
 
     async def tls(self) -> TlsResult:
@@ -200,6 +210,14 @@ class LiveProbeContext:
         return await self._nse(
             self._address, self._service.port, scripts, self._check, self.hostname
         )
+
+
+# The engine's time limit cancels the call it hits: live that is a TimeoutError.
+_FAILURES = (OSError, asyncio.CancelledError)
+
+
+def _failure_name(exc: BaseException) -> str:
+    return "TimeoutError" if isinstance(exc, asyncio.CancelledError) else type(exc).__name__
 
 
 class _RecordingSession:
@@ -217,8 +235,8 @@ class _RecordingSession:
         self._steps.append(step)
         try:
             data = await call
-        except OSError as exc:
-            step["error"] = type(exc).__name__
+        except _FAILURES as exc:
+            step["error"] = _failure_name(exc)
             raise
         if data is not None:
             step["data"] = _b64(data)
@@ -250,6 +268,7 @@ class RecordingContext:
 
     def __init__(self, inner: LiveProbeContext) -> None:
         self._inner = inner
+        self.web_exclude = inner.web_exclude
         self.events: list[dict[str, Any]] = []
         self._check = ""  # set for a check of a recognised program: its events say so
 
@@ -261,6 +280,10 @@ class RecordingContext:
     @property
     def visit(self) -> WebVisit:
         return self._inner.visit
+
+    @property
+    def http_gap(self) -> str:
+        return self._inner.http_gap
 
     @property
     def address(self) -> str:
@@ -285,9 +308,9 @@ class RecordingContext:
         try:
             async with self._inner.tcp() as session:
                 yield _RecordingSession(session, event["steps"])
-        except OSError as exc:
+        except _FAILURES as exc:
             if not event["steps"]:
-                event["error"] = type(exc).__name__
+                event["error"] = _failure_name(exc)
             raise
 
     def tcp(self) -> AbstractAsyncContextManager[Session]:
@@ -326,8 +349,8 @@ class RecordingContext:
                 enough=enough,
                 hostname=hostname,
             )
-        except OSError as exc:
-            event["error"] = type(exc).__name__
+        except _FAILURES as exc:
+            event["error"] = _failure_name(exc)
             raise
         event["response"] = {
             "url": response.url,
@@ -344,8 +367,8 @@ class RecordingContext:
         self.events.append(event)
         try:
             result = await self._inner.tls()
-        except OSError as exc:
-            event["error"] = type(exc).__name__
+        except _FAILURES as exc:
+            event["error"] = _failure_name(exc)
             raise
         event["result"] = {
             "version": result.version,

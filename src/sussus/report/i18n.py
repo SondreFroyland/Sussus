@@ -711,6 +711,10 @@ _EN: dict[str, str] = {
         "The new scan lists it in the summary of exploited vulnerabilities this host shows no "
         "way in for; it was set aside, not fixed"
     ),
+    "reason_found_directly": (
+        "It was a guess from the Windows version; the new scan confirmed it with a direct test"
+    ),
+    "reason_name_not_checked": "The new scan did not check this name of the host",
     "reason_callback_not_proof": (
         "SSRF is seen only when the target calls back; no call is not proof it is fixed"
     ),
@@ -718,7 +722,9 @@ _EN: dict[str, str] = {
     "reason_login_failed": "The new scan could not log in to the host",
     "reason_host_key_unverified": "The host key could not be verified in the new scan",
     "reason_command_failed": "The command the finding rests on did not complete",
-    "reason_no_database": "The new scan had no advisory data for the host's release",
+    "reason_no_database": (
+        "The new scan's vulnerability database lacked the data behind the finding"
+    ),
     "reason_support_not_judged": "The new scan could not judge the host's end of support",
     "reason_kernel_not_matched": "The new scan found no package for the running kernel",
     "reason_upstream_not_checked": "The new scan did not read Red Hat's advisories for the host",
@@ -1448,6 +1454,11 @@ _NB: dict[str, str] = {
         "Den nye skanningen fører den opp i samlefunnet for utnyttede sårbarheter verten ikke "
         "viser noen vei inn for; den ble lagt til side, ikke rettet"
     ),
+    "reason_found_directly": (
+        "Det var en antakelse ut fra Windows-versjonen; den nye skanningen bekreftet den med en "
+        "direkte test"
+    ),
+    "reason_name_not_checked": "Den nye skanningen kontrollerte ikke dette navnet på verten",
     "reason_callback_not_proof": (
         "SSRF sees bare når målet kobler tilbake; at det ikke kom noe kall, beviser ikke "
         "at det er rettet"
@@ -1456,7 +1467,7 @@ _NB: dict[str, str] = {
     "reason_login_failed": "Den nye skanningen fikk ikke logget inn på verten",
     "reason_host_key_unverified": "Vertsnøkkelen kunne ikke kontrolleres i den nye skanningen",
     "reason_command_failed": "Kommandoen funnet bygger på, ble ikke fullført",
-    "reason_no_database": "Den nye skanningen hadde ikke advisory-data for vertens versjon",
+    "reason_no_database": "Den nye skanningens sårbarhetsdatabase manglet dataene funnet bygger på",
     "reason_support_not_judged": "Den nye skanningen kunne ikke avgjøre om støtten er slutt",
     "reason_kernel_not_matched": "Den nye skanningen fant ingen pakke for kjernen som kjører",
     "reason_upstream_not_checked": "Den nye skanningen leste ikke Red Hats advisories for verten",

@@ -183,7 +183,8 @@ def match_components(
                 memo[key] = windows_findings(db, host, service, part, now, scanned)
             else:
                 memo[key] = component_findings(db, host, service, part, now)
-        out += [f.model_copy(update={"via": seen.plugin_id}) for f in memo[key]]
+        via = {"via": seen.plugin_id, "component": part.key}
+        out += [f.model_copy(update=via) for f in memo[key]]
     return out
 
 

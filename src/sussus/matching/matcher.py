@@ -37,7 +37,15 @@ from sussus.findings.models import (
     Reference,
     Severity,
 )
-from sussus.matching.eol import eol_finding, observed, packaged_by, plain, versioned_cpes
+from sussus.matching.eol import (
+    eol_finding,
+    observed,
+    own_name,
+    packaged_by,
+    plain,
+    product_key,
+    versioned_cpes,
+)
 from sussus.matching.versions import comparators, compare, in_range, is_prerelease
 from sussus.plugins.api import Component
 from sussus.vulndb.db import VulnDb
@@ -617,9 +625,7 @@ def _match_findings(
     names = [parse_cpe23(cpe) for cpe in service.cpe23]
     for match in match_service(db, service):
         cpe = parse_cpe23(match.cpe)
-        # One product can match under several vendors' names: the first is its name here.
-        own = next((name for name in names if same_product(name, cpe)), cpe)
-        products.setdefault(f"{own.vendor}:{own.product}", []).append(match)
+        products.setdefault(product_key(own_name(service, cpe)), []).append(match)
     findings = []
     for product, matches in products.items():
         cpe = parse_cpe23(matches[0].cpe)
@@ -712,7 +718,7 @@ def unknown_versions(
     """
     known = {(c.host, c.proto, c.port, c.product) for c in seen if c.version}
     known |= {
-        (host.address, service.proto, service.port, f"{name.vendor}:{name.product}")
+        (host.address, service.proto, service.port, product_key(name))
         for host in hosts
         for service in host.services
         for cpe in versioned_cpes(service)

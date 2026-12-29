@@ -133,6 +133,7 @@ from sussus.plugins.api import (
     Confidence,
     HttpResponse,
     LocalizedText,
+    NoResult,
     Observation,
     Plugin,
     PluginMeta,
@@ -140,6 +141,7 @@ from sussus.plugins.api import (
     Severity,
     debug_endpoint,
     denied_name,
+    path_refusal,
 )
 
 BUILDINFO = "/api/v1/status/buildinfo"
@@ -577,6 +579,8 @@ class PrometheusNoAuth(Plugin):
             )
             if named is None:
                 return []  # not a redirect to a usable prefix
+            if path_refusal(ctx, named + BUILDINFO) == "excluded":
+                raise NoResult(f"GET {ROOT} redirects to {named}, which the engagement excludes")
             prefix = named
             learned.append(
                 f"GET {BUILDINFO}: HTTP 404; GET {ROOT} -> {root.status} Location: {locations[0]}"

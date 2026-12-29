@@ -17,18 +17,18 @@ import socket
 import struct
 import sys
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager, nullcontext
 
 import pytest
 
 from sussus.discovery.models import Host, Service
 from sussus.findings.models import Confidence, Evidence, Finding, Severity
-from sussus.matching.windows import KEV_PLUGIN_ID, correlate
+from sussus.matching.windows import KEV_PLUGIN_ID, NO_SMBV1, correlate
 from sussus.net.backend import LiveBackend
 from sussus.net.guarded import GuardedNet
 from sussus.net.http import GuardedHttpClient
 from sussus.net.session import TcpSession
-from sussus.plugins.api import NoResult, Plugin, ProbeContext, Session
+from sussus.plugins.api import NoResult, NothingFound, Plugin, ProbeContext, Session
 from sussus.plugins.context import LiveProbeContext, RecordingContext
 from sussus.plugins.engine import CheckEngine, HostResult
 from sussus.plugins.replay import ReplayContext, transcript
@@ -218,9 +218,12 @@ async def test_a_refusal_or_a_closed_connection_is_no_finding(
     async with server(behave) as (port, seen):
         result, replay = await scan(port, monkeypatch, *case)
     [run] = result.checks
-    assert (run.status, run.detail, result.findings) == ("ran", "", [])
+    # The EternalBlue check says that it never got to its question.
+    detail = NO_SMBV1 if case[0] is MS17 else ""
+    assert (run.status, run.detail, result.findings) == ("ran", detail, [])
     assert seen == [REQUEST]
-    assert await case[0].run(replay) == []
+    with pytest.raises(NothingFound) if detail else nullcontext():
+        assert await case[0].run(replay) == []
     replay.finish()
 
 
@@ -238,21 +241,27 @@ async def test_an_accepting_server_is_found_whatever_it_does_next(
     replay.finish()
 
 
+STOPPED = "the answer to an SMBv1 negotiate request stopped after 36 of 69 bytes"
+
+
 @pytest.mark.parametrize(
-    ("check", "detail"),
+    ("check", "sent", "detail"),
     [
-        pytest.param(SMBV1, "ConnectionResetError", id="smbv1-enabled"),
-        pytest.param(
+        (SMBV1, ACCEPTS[:40], STOPPED),
+        (MS17, ACCEPTS[:40], STOPPED),
+        # Only the length arrived, so there is nothing to count.
+        (SMBV1, ACCEPTS[:4], "ConnectionResetError"),
+        (
             MS17,
+            ACCEPTS[:4],
             "the connection was reset inside the answer to an SMBv1 negotiate request",
-            id="smb-ms17-010",
         ),
     ],
 )
 async def test_a_reset_inside_the_answer_is_a_gap(
-    check: Plugin, detail: str, monkeypatch: pytest.MonkeyPatch
+    check: Plugin, sent: bytes, detail: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async with server(says(ACCEPTS[:40], reset_later)) as (port, _):
+    async with server(says(sent, reset_later)) as (port, _):
         result, _ = await scan(port, monkeypatch, check)
     assert [(r.status, r.detail) for r in result.checks] == [("no_result", detail)]
 

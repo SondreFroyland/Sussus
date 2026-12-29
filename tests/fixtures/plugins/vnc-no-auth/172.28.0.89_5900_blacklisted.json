@@ -40,7 +40,7 @@
   }
  ],
  "expect": {
-  "observations": 0,
-  "note": "The open server after Xvnc blacklisted the scanner (default BlacklistThreshold 5): RFB 3.3 with security type 0. Nothing can be concluded, so nothing is reported."
+  "no_result": "the server did not name its security types",
+  "note": "The open server after Xvnc blacklisted the scanner (default BlacklistThreshold 5): RFB 3.3 with security type 0. Nothing can be concluded: a coverage gap."
  }
 }

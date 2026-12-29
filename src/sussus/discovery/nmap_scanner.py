@@ -564,4 +564,5 @@ class NmapScanner:
             up_reason=reason,
             complete=not problems,
             note="; ".join(problems)[:_MAX_NOTE],
+            udp_ports=UDP_PORTS if self._info.raw_port_scan else (),
         )

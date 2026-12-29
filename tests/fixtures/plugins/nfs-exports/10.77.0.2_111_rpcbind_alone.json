@@ -1,0 +1,53 @@
+{
+ "format": 1,
+ "plugin": "nfs-exports",
+ "address": "10.77.0.2",
+ "hostname": null,
+ "service": {
+  "port": 111,
+  "proto": "tcp",
+  "state": "open",
+  "name": "rpcbind",
+  "product": "",
+  "version": "2-4",
+  "extra_info": "RPC #100000",
+  "os_hint": "",
+  "banner": "2-4 (RPC #100000)",
+  "tls": false,
+  "cpe23": [],
+  "detection": "probed",
+  "confidence": 10
+ },
+ "events": [
+  {
+   "type": "nse",
+   "scripts": [
+    "nfs-showmount"
+   ],
+   "result": {}
+  },
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "send",
+     "data": "gAAAKFNVU1MAAAAAAAAAAgABhqAAAAACAAAABAAAAAAAAAAAAAAAAAAAAAA="
+    },
+    {
+     "op": "read_exactly",
+     "max": 4,
+     "data": "gAAAlA=="
+    },
+    {
+     "op": "read_exactly",
+     "max": 148,
+     "data": "U1VTUwAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAQABhqAAAAAEAAAABgAAAG8AAAABAAGGoAAAAAMAAAAGAAAAbwAAAAEAAYagAAAAAgAAAAYAAABvAAAAAQABhqAAAAAEAAAAEQAAAG8AAAABAAGGoAAAAAMAAAARAAAAbwAAAAEAAYagAAAAAgAAABEAAABvAAAAAA=="
+    }
+   ]
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "Recorded in a network namespace (not the lab): Ubuntu 24.04's rpcbind 1.2.6 and rpc.mountd 2.6.4, Nmap 7.94. No NFS: the script prints nothing, and rpcbind lists no mountd."
+ }
+}

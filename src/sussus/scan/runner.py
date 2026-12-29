@@ -485,6 +485,12 @@ class ScanRunner:
             # task stays "skipped", so the report lists it as incomplete.
             self._store.save_findings(self._scan_id, result.findings)
             self._store.save_check_runs(self._scan_id, result.checks)
+            # The name these checks asked about (SNI, the zone), for the diff: a resume can
+            # change the host's names after the checks are done. No await in between, so
+            # hosts checked in parallel do not overwrite each other.
+            asked = dict(self._store.scan_info(self._scan_id).get("checked_names") or {})
+            asked[host.address] = self._guard.listed_name(host.hostnames)
+            self._store.update_scan_info(self._scan_id, checked_names=asked)
             self._store.save_components(self._scan_id, result.components)
             self._store.save_programs(self._scan_id, result.programs)
             for note in result.notes:

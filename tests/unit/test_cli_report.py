@@ -100,6 +100,33 @@ def test_report_writes_every_format_with_a_baseline(tmp_path: Path) -> None:
     assert (out / f"LAB-2026-001-{old}-en.json").is_file()
 
 
+def test_a_certificate_finding_for_another_name(tmp_path: Path) -> None:
+    """The scans asked by different names: the report says which, and does not date the new
+    finding from the old name's."""
+    engagement, data, old, new = _setup(tmp_path)
+    store = EngagementStore(data / "LAB-2026-001" / "engagement.sqlite")
+    for scan, when, name in ((old, T1, "a.lab.test"), (new, T2, "b.lab.test")):
+        mismatch = _finding("tls-cert-hostname-mismatch", 80, "x", when)
+        store.save_findings(scan, [mismatch.model_copy(update={"hostname": name})])
+    store.close()
+    out = tmp_path / "out"
+    base = [str(engagement), "--data-dir", str(data)]
+    result = runner.invoke(app, ["report", *base, "--out", str(out), "--baseline", old])
+    assert result.exit_code == 0, result.output
+    stem = f"LAB-2026-001-{new}-nb"
+    section = (out / f"{stem}.html").read_text(encoding="utf-8").split('id="changes"', 1)[1]
+    assert '<span class="muted small mono">(b.lab.test)</span>' in section
+    document = json.loads((out / f"{stem}.json").read_text(encoding="utf-8"))
+    assert document["diff"]["counts"] == {
+        "new": 1, "closed": 1, "not_retested": 1, "unchanged": 1,
+    }  # fmt: skip
+    first = {f["plugin_id"]: f["first_seen_any_scan"] for f in document["findings"]}
+    assert first == {
+        "redis-no-auth": T1.isoformat(),
+        "tls-cert-hostname-mismatch": T2.isoformat(),
+    }
+
+
 def test_report_refuses_bad_options(tmp_path: Path) -> None:
     engagement, data, _, _ = _setup(tmp_path)
     base = ["report", str(engagement), "--data-dir", str(data)]

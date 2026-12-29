@@ -5,9 +5,9 @@
 
 Per host, every finished scan of the last ``MAX_AGE`` is matched again with the data of
 now, oldest first. What an older scan has and the next one lacks is judged by the rules of
-``diff`` (``report/diff.py``): closed is dropped, "not re-tested" is kept with its date. A
-vulnerability is news when no scan and no earlier comparison told about it, or told about it
-at a lower step (``steps.py``).
+``diff`` (``report/diff.py``): closed is dropped, "not re-tested" is kept with its date,
+unless the newer scan tells it in another finding. A vulnerability is news when no scan and
+no earlier comparison told about it, or told about it at a lower step (``steps.py``).
 """
 
 from __future__ import annotations
@@ -30,7 +30,14 @@ from sussus.matching.stored import (
     fingerprint,
     match_components,
 )
-from sussus.report.diff import Change, ScanSnapshot, certainly_probed, diff_scans
+from sussus.report.diff import (
+    Change,
+    DiffEntry,
+    ScanSnapshot,
+    certainly_probed,
+    diff_scans,
+    port_it_moved_to,
+)
 from sussus.scan.plan import PlanError, parse_ports
 from sussus.store.db import EngagementStore, StepsRecord, TriageRecord, decision_on
 from sussus.vulndb.db import VulnDb
@@ -176,6 +183,7 @@ class _View:
     read: Read
     facts: HostFacts
     waits: Set[_Stage]  # read after the scan's findings were computed: left out of it
+    info: Mapping[str, Any]  # the scan's own; ``snapshot`` has it without its database
 
 
 @dataclass(slots=True)
@@ -447,9 +455,12 @@ def _view(
         for s in host.services
         for plugin_id in (MATCH_PLUGIN_ID, EOL_PLUGIN_ID)
     ]
+    # ``diff`` keeps a finding whose source the newer scan's database lacked. Here both scans
+    # were matched with the same data.
+    of_the_scan = {"vulndb", "component_sources"}
     snapshot = ScanSnapshot(
         scan=whole.scan,
-        info=whole.info,
+        info={key: value for key, value in whole.info.items() if key not in of_the_scan},
         hosts=[host],
         findings=[*derived.findings, *derived.no_update],
         check_runs=[*(r for r in runs if r.plugin_id not in MATCHED_PLUGIN_IDS), *matched],
@@ -462,7 +473,7 @@ def _view(
         checks=read.checks if checked else read.services,
         login=read.login if "login" not in waits else read.services,
     )
-    return _View(snapshot, read, HostFacts.of(host, derived, components), waits)
+    return _View(snapshot, read, HostFacts.of(host, derived, components), waits, whole.info)
 
 
 def _ports(snapshot: ScanSnapshot) -> frozenset[int] | None:
@@ -502,6 +513,8 @@ def _fold(views: Iterable[_View]) -> dict[str, _Held]:
             old = replace(group[0].view.snapshot, findings=[one.finding for one in group])
             for entry in diff_scans(old, now).entries:
                 if entry.change is Change.NOT_RETESTED:
+                    if _taken_over(entry, now):
+                        continue
                     one = held[entry.finding.id]
                     one.not_seen |= _something_else(one, view)
                     left[entry.finding.id] = one
@@ -513,6 +526,13 @@ def _fold(views: Iterable[_View]) -> dict[str, _Held]:
             seen = (*seen_before.get(finding.id, ()), (now.scan.id, finding.id))
             held[finding.id] = _Held(finding, view, tuple(dict.fromkeys(seen)))
     return held
+
+
+def _taken_over(entry: DiffEntry, newer: ScanSnapshot) -> bool:
+    """Whether the newer scan tells it in another finding: the test that confirmed a guess, or
+    the same one on another port of the host."""
+    moved = port_it_moved_to(entry.finding, newer) is not None
+    return moved or entry.reason == "found_directly"
 
 
 def _something_else(held: _Held, newer: _View) -> bool:
@@ -544,11 +564,11 @@ def _something_else(held: _Held, newer: _View) -> bool:
 def _same_data(out: Comparison, held: _Held, last: tuple[str, dict[str, Any]] | None) -> bool:
     """Whether the data is what it was when this host was last compared: then what is new
     comes from a change in Sussus."""
-    scan = held.view.snapshot
-    if last is not None and scan.scan.id in (last[1].get("scans") or {}):
+    view = held.view
+    if last is not None and view.snapshot.scan.id in (last[1].get("scans") or {}):
         then, code = _sources(last), last[1].get("matching")
     else:
-        then, code = _scan_sources(scan.info), scan.info.get("matching")
+        then, code = _scan_sources(view.info), view.info.get("matching")
     return then == out.sources and code != fingerprint()
 
 

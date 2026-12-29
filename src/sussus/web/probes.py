@@ -29,6 +29,11 @@ target's active budget), so it is tested without a socket. At web level
 XSS there is ``web-xss-reflected-post``. Three 5xx answers
 in a row stop a target's probes, unless the parameter's original value still
 gets a good answer (rechecked at most ten times per parameter).
+
+A parameter is ``probed`` only when the application answered every probe of it. No
+answer, a 429, 502, 503 or 504 (``api.NOT_SERVED``: a proxy or a rate limiter) and,
+with a session, an answer that the session is over say nothing about the parameter;
+``sussus diff`` closes a finding only on a probed one. A 403 is an answer.
 """
 
 from __future__ import annotations
@@ -39,8 +44,8 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 from sussus.findings.models import Confidence
-from sussus.net.http import HttpResult
-from sussus.plugins.api import PluginMeta, Severity
+from sussus.net.http import HttpResult, unreadable_header
+from sussus.plugins.api import NOT_SERVED, PluginMeta, Severity
 from sussus.web.checks import ERROR_SIGNATURES, Seen, web_meta
 from sussus.web.crawl import REDIRECTS, CrawlTarget
 from sussus.web.html import decode_body
@@ -58,6 +63,7 @@ from sussus.web.reflect import (
     new_marker,
     reflections,
 )
+from sussus.web.session import session_ended
 from sussus.web.urls import ACTION_PARAMS, WebUrl, inside, skipped_extension
 
 PROBE_BODY = 512 * 1024
@@ -239,17 +245,48 @@ class ProbeResult:
     errors: int = 0
     stopped: str = ""  # "", "budget", "server_errors"
     refetched: int = 0
+    not_refetched: int = 0  # pages that gave no usable answer after the probes
+    unanswered: int = 0  # parameters with a probe the application did not answer
+    # Parameter key -> the masked page it was probed on. A key is a path and a name, and
+    # with a front controller (/index.php?page=...) several pages share one.
+    probed_on: dict[str, str] = field(default_factory=dict)
 
     def summary(self) -> dict[str, object]:
         return {
             "params": self.params,
             "probed": self.probed,
+            "probed_on": self.probed_on,
             "not_probed": self.params - len(self.probed),
             "requests": self.requests,
             "errors": self.errors,
             "stopped": self.stopped,
             "refetched": self.refetched,
+            "not_refetched": self.not_refetched,
+            "unanswered": self.unanswered,
         }
+
+
+class Tally:
+    """Which parameter keys were probed to the end: with every parameter that has the key
+    (two forms can post the same field to one path)."""
+
+    def __init__(self, params: Sequence[AnyParam]) -> None:
+        self._left: dict[str, int] = {}
+        for param in params:
+            self._left[param.key] = self._left.get(param.key, 0) + 1
+
+    def done(self, param: AnyParam) -> bool:
+        """Count one parameter as answered; whether its key is finished."""
+        self._left[param.key] -= 1
+        return self._left[param.key] == 0
+
+
+@dataclass(slots=True)
+class Stored:
+    """Where a marker sent in ``param`` came back later."""
+
+    param: AnyParam
+    pages: list[WebUrl] = field(default_factory=list)  # empty: only in answers to a POST
 
 
 class Prober:
@@ -263,10 +300,12 @@ class Prober:
         budget_error: type[Exception],
         stop_errors: tuple[type[Exception], ...] = (),
         poster: FormPoster | None = None,
+        session: bool = False,
     ) -> None:
         """``stop_errors``: what ends the probes but keeps what they found (the
         rate limiter giving up on a host that stopped answering). ``poster``
-        sends the probes of form fields; without one they send nothing."""
+        sends the probes of form fields; without one they send nothing.
+        ``session``: the requests carry a login that can end meanwhile."""
         self._fetcher = fetcher
         self._poster = poster
         self._target = target
@@ -274,19 +313,28 @@ class Prober:
         self._transport_errors = transport_errors
         self._budget_error = budget_error
         self._stop_errors = stop_errors
+        self._session = session
         self._baselines: dict[ProbeRequest, HttpResult] = {
-            p.url: p.result for p in pages if p.status
+            p.url: p.result for p in pages if p.status and self._served(p.result)
         }
-        self._issued: dict[str, tuple[str, str]] = {}  # marker -> (parameter key, masked URL)
+        self._issued: dict[str, AnyParam] = {}  # marker -> the parameter it was sent in
+        self.stored: dict[str, Stored] = {}  # by the discriminator of a STORED observation
         self._server_errors = 0
         self._current: AnyParam | None = None  # the parameter being probed
         self._rechecks = 0
+        self._gap = False  # a request since the last reset got no usable answer
         # check id -> discriminator -> index in result.seen[check]
         self._keys: dict[str, dict[str, int]] = {}
         self.reflected: set[str] = set()  # parameter keys whose first marker came back
         self.result = ProbeResult()
 
     # -- plumbing -----------------------------------------------------------------------
+
+    def _served(self, response: HttpResult) -> bool:
+        """Whether the application itself answered, and still knew the session."""
+        if response.status in NOT_SERVED:
+            return False
+        return not (self._session and session_ended(response))
 
     def _add(self, check: str, seen: Seen) -> None:
         """One observation per check and discriminator; a later one replaces an
@@ -332,7 +380,7 @@ class Prober:
 
     def _marker(self, param: AnyParam) -> str:
         marker = new_marker()
-        self._issued[marker] = (param.key, param.location)
+        self._issued[marker] = param
         return marker
 
     async def _request(self, request: ProbeRequest, check: str, max_body: int) -> HttpResult:
@@ -344,15 +392,24 @@ class Prober:
             return await self._poster.post(request, max_body=max_body, check=check)
         return await self._fetcher.fetch(request, max_body=max_body, check=check)
 
-    async def _send(self, url: ProbeRequest, check: str) -> HttpResult | None:
+    async def _send(
+        self, url: ProbeRequest, check: str, *, line_break: bool = False
+    ) -> HttpResult | None:
+        """``line_break``: the value sent has one, so a header the answer cannot be read
+        for is the application's answer to it (it wrote the value there), not a gap."""
         try:
             response = await self._request(url, check, PROBE_BODY)
-        except self._transport_errors:
+        except self._transport_errors as exc:
             self.result.errors += 1
+            if not (line_break and unreadable_header(exc)):
+                self._gap = True
             return None
         except ValueError:  # a URL the client refuses: nothing was sent
+            self._gap = True
             return None
         self.result.requests += 1
+        if not self._served(response):
+            self._gap = True
         if response.status >= 500:
             self._server_errors += 1
             if self._server_errors >= SERVER_ERROR_STOP and not await self._still_up():
@@ -363,7 +420,8 @@ class Prober:
         return response
 
     async def _get(self, param: AnyParam, value: str, check: str) -> HttpResult | None:
-        response = await self._send(param.with_value(value), check)
+        line_break = "\n" in value or "\r" in value
+        response = await self._send(param.with_value(value), check, line_break=line_break)
         if response is not None and _INCLUDE_ERROR.search(_text(response)):
             base = self._baselines.get(param.original)
             if base is None or not _INCLUDE_ERROR.search(_text(base)):
@@ -378,7 +436,7 @@ class Prober:
         return response
 
     def _start(self, param: AnyParam) -> None:
-        self._current, self._rechecks = param, 0
+        self._current, self._rechecks, self._gap = param, 0, False
 
     async def _still_up(self) -> bool:
         """Whether to go on after three server errors in a row. A value that
@@ -405,28 +463,34 @@ class Prober:
     def _look_for_stored(self, url: ProbeRequest, response: HttpResult) -> None:
         sent = str(url)
         for marker in set(_MARKER.findall(_text(response))):
-            origin = self._issued.get(marker)
-            if origin is None or marker in sent:
+            param = self._issued.get(marker)
+            if param is None or marker in sent:
                 continue
-            key, where = origin
+            discriminator = f"{param.key} -> {_path(url)}"
+            stored = self.stored.setdefault(discriminator, Stored(param))
+            if isinstance(url, WebUrl) and url not in stored.pages:
+                stored.pages.append(url)
             self._add(
                 STORED,
                 Seen(
-                    f"{key} -> {_path(url)}",
-                    where,
-                    f"A marker sent in the parameter {key.split('?', 1)[1]!r} of {where} "
+                    discriminator,
+                    param.location,
+                    f"A marker sent in the parameter {param.name!r} of {param.location} "
                     f"came back in a later answer for {_masked(url)}: the input was stored.",
                     excerpt=f"seen on: {_masked(url)}",
                     confidence=Confidence.POSSIBLE,
-                    parameter=key.split("?", 1)[1],
+                    parameter=param.name,
+                    request=param.request_line,
                 ),
             )
 
     async def _baseline(self, param: AnyParam) -> HttpResult | None:
+        """The answer to the original request: the crawl's, or asked for again when that one
+        was a 429 or the like. ``None`` (and a gap) when there still is none to compare with."""
         original = param.original
         if original not in self._baselines:
             response = await self._send(original, "web-probe-baseline")
-            if response is None:
+            if response is None or not self._served(response):
                 return None
             self._baselines[original] = response
         return self._baselines[original]
@@ -435,11 +499,16 @@ class Prober:
 
     async def run(self, params: Sequence[AnyParam]) -> ProbeResult:
         self.result.params = len(params)
+        self.result.probed_on = {p.key: p.location for p in params if isinstance(p, Param)}
+        tally = Tally(params)
         try:
             for param in params:
                 self._start(param)
                 await self._probe(param)
-                self.result.probed.append(param.key)
+                if self._gap:
+                    self.result.unanswered += 1
+                elif tally.done(param):
+                    self.result.probed.append(param.key)
             await self._refetch()
         except StopProbes as stop:
             self.result.stopped = stop.reason
@@ -458,8 +527,12 @@ class Prober:
     async def _refetch(self) -> None:
         for page in self._pages:
             if page.html is not None and page.status < 400:
+                self._gap = False
                 await self._send(page.url, STORED)
-                self.result.refetched += 1
+                if self._gap:
+                    self.result.not_refetched += 1
+                else:
+                    self.result.refetched += 1
 
     async def _probe(self, param: AnyParam) -> None:
         first = self._marker(param)

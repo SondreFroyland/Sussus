@@ -27,10 +27,10 @@ The suggestion, first rule that applies:
 3. **likely_not_vulnerable**: nothing above; only low and informational
    findings, or none, on a host checked to the end.
 
-Checks that did not run because they do not apply (``not_run``: needs Nmap,
-no web stage) are not gaps here: the report's coverage section lists them. The same
-goes for a check of one web program whose finding is a note, such as open
-registration, when it could not tell (``report.verdict.counted_runs``).
+Checks that did not run because they do not apply (``not_run``: needs Nmap, needs
+a name for the host in scope) are not gaps here: the report's coverage section lists
+them. The same goes for a check of one web program whose finding is a note, such as
+open registration, when it could not tell (``report.verdict.counted_runs``).
 """
 
 from __future__ import annotations

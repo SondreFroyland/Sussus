@@ -54,6 +54,7 @@ from sussus.plugins.api import (
     Confidence,
     LocalizedText,
     NoResult,
+    NothingFound,
     Observation,
     Plugin,
     PluginMeta,
@@ -166,6 +167,11 @@ def peek_request(tid: int, uid: int) -> bytes:
     data = b"\\PIPE\\\x00"
     body = bytes([len(words) // 2]) + words + struct.pack("<H", len(data)) + data
     return frame(header(CMD_TRANSACTION, tid=tid, uid=uid, mid=4) + body)
+
+
+# The host was not asked the real question: worth nothing beside a finding that it speaks
+# SMBv1 after all (matching/windows.py, report/diff.py).
+NO_SMBV1 = "no SMBv1 server answered"
 
 
 def tree_disconnect_request(tid: int, uid: int) -> bytes:
@@ -350,7 +356,7 @@ class SmbMs17010(Plugin):
             await session.send(negotiate_request())
             reply = await read_negotiate_reply(session)
             if not reply or refuses_smb1(reply):
-                return []  # no SMBv1 server here
+                raise NothingFound(NO_SMBV1)
             session_key = parse_negotiate(reply)
             if session_key is None:
                 raise NoResult(

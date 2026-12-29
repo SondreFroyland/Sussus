@@ -170,11 +170,12 @@ def changes(
             worse = {c: s for c, s in worse.items() if s is Step.EXPLOITED}
             if decision.state != "accepted_risk" or not worse:
                 continue
+        where = finding.location or f"{finding.host}:{finding.port}"
         row = {
             "id": finding.id,
             "severity": finding.severity.value,
             "title": finding.title,
-            "where": finding.location or f"{finding.host}:{finding.port}",
+            "where": f"{where} ({entry.detail})" if entry.detail else where,
         }
         if entry.change is Change.NEW and decision is None:
             told = finding.id in urgency.compared and not worse

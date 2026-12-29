@@ -31,7 +31,7 @@
   }
  ],
  "expect": {
-  "observations": 0,
-  "note": "Negative control: busybox httpd on port 23 (named telnet by Nmap's port table) sends nothing."
+  "no_result": "the server sent nothing",
+  "note": "HTTP on port 23 (named telnet by Nmap's port table) sends nothing. A Telnet server that is slow to greet looks the same, so this is a gap and never a finding."
  }
 }

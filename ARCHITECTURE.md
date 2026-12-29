@@ -1604,9 +1604,9 @@ Versions matched against known vulnerabilities:
   page that answers 200 (in up to eight same-origin scripts it may fetch): when it ran and
   reported nothing, the library is normally gone and its matches close (final review:
   otherwise removing jQuery 1.x would never close its CVEs). A start page that no longer
-  answers 200 (a login redirect, a 503 during maintenance), or a library moved to a ninth or
-  refused script, closes them too: the check cannot yet report "no result" without an
-  exception; accepted. A via finding
+  answers 200 (a login redirect; not a 503 during maintenance since 2026-12-27, see "No
+  answer is not nothing found"), or a library moved to a ninth or
+  refused script, closes them too: accepted. A via finding
   without a component (version unreadable this time) still closes the match: accepted,
   rare, and visible in the newer scan's evidence.
 
@@ -3954,7 +3954,7 @@ Everything else raises `NoResult` with the reason: silence for 10 seconds, an an
 
 - A host with only port 139 open, or scanned without 445, gets a coverage gap when Nmap does not list SMBv1.
 - A filter that resets the connection, or closes it, looks like a server without SMBv1. For `smb-ms17-010` that also removes the guesses.
-- An answer of one to three bytes followed by a reset counts as a reset without an answer, in both checks: `read_exactly` loses what it had read when the connection is reset. A reset after the 4-byte length is `no_result`, and `smb-ms17-010` says so in words, because its reason ends up in the evidence of the guesses.
+- An answer of one to three bytes followed by a reset counts as a reset without an answer, in both checks: `read_exactly` loses what it had read when the connection is reset. A reset after the 4-byte length is `no_result`, and `smb-ms17-010` says so in words, because its reason ends up in the evidence of the guesses. (Since 2026-12-27 `read_exactly` keeps what arrived before a reset: one to three bytes are "not an SMB message", and a longer cut answer "stopped after 36 of 69 bytes".)
 
 **Checked.** `tests/unit/test_smbv1_answers.py`: servers on 127.0.0.1 that are silent, close, reset, refuse, accept and send garbage, each with both checks, through the check engine and then replayed from the recording. The tests for silence and unreadable answers, and those for a reset, fail on the old checks. `sussus scan` with Nmap 7.94, old and new code, between two network namespaces:
 
@@ -4012,6 +4012,177 @@ Everything else raises `NoResult` with the reason. What counts as a finding is u
 - A missing row in the table is read as a refusal. That holds for the script of Nmap 7.94, which ends with an error text when a request gets no readable answer. Other versions were not read.
 
 **Checked.** Unit tests, with three new recordings of the stand-ins; the new tests fail on the old code. `sussus scan` with Nmap 7.94, old and new code against the same six stand-ins (the lab's Windows 6.1.7601 replay on port 445 gave the BlueKeep guess): the four above went from `ran` to `no_result`, each with its reason in the report's Coverage gaps and in the note, while the one that requires NLA and the one that accepts TLS came out as before. The three RDP lab hosts (.102-.104), built from the lab's Dockerfiles in a scratch network and scanned from the host: both xrdp servers are found, and FreeRDP with NLA only is `ran` without a finding. The lab job passed on GitHub's runner (25808f3, 2026-12-27: 30 passed, 4 skipped, pytest 29 minutes). It requires the findings on .102 and .103 and none on .104, but it does not look at the status of the check, and no RDP host in the lab is silent. Not verified: a Windows host.
+
+### No answer is not "nothing found" (2026-12-27)
+
+**Why.** A check that returns nothing is recorded as `ran`, which means "looked, not there". The assessment reads it that way, and `sussus diff` closes an earlier finding on it. On 2026-12-26 this was fixed for RDP, SMBv1 and MS17-010, one check at a time. All 56 checks were then run against stand-ins that never give a usable answer: 16 more recorded `ran` for silence, and all 29 checks that use HTTP did so for a 429, 502, 503 or 504. Reproduced with `sussus scan` against real servers in a network namespace: Redis and vsftpd stopped with SIGSTOP and nginx answering 503 gave "Closed (5)" in the diff, an open Redis (critical) and an exposed Git repository (high) among them. Nothing had been fixed.
+
+**The rule.** `[]` is for an answer that says no: a refusal, or another protocol. Everything else is `no_result` with the reason. Three things in the plugin API carry it:
+
+- **`Plugin.no_answer`** raises `NoResult`. On a port where Nmap recognised another service by its answer it returns `[]` instead: the check came by the port number alone (HTTP on 6379), and a gap there would be noise.
+- **`NoResult` takes observations.** What a check found before it had to stop becomes a finding, and the check is still a gap for the rest. The five checks that ask for several paths lost what they had found when a later path was not answered.
+- **429, 502, 503 and 504** come from a rate limit, a proxy or a server in maintenance. The engine records the check as `no_result` when one of its requests got such an answer, so new checks and YAML checks follow without doing anything. A 500 is the application's own answer and still counts. This ends the exception that a 503 on the start page closed the matches of `web-js-libraries`.
+
+**What counts as an answer, per check.**
+
+- **Redis:** the known refusals. A TLS alert, "max number of clients" and a renamed `INFO` are gaps.
+- **Memcached:** with `-S` (SASL, which the check's own remediation recommends) or `-B binary` a server says nothing to the text protocol. Silence is now followed by the same read-only question in the binary protocol. "Auth failure." is the refusal, and an open binary-only server, which was never found before, is a finding.
+- **MongoDB:** code 13 (Unauthorized) is the refusal. A secondary answers 13435 to a client that did not say it may read there, so the check asks once more with `$readPreference: secondaryPreferred`. Before, an open secondary was never found.
+- **FTP:** a 5xx to the login, unless the text asks for TLS or says that the server is full (ProFTPD's `MaxClients` uses 530). Any other answer but 230, and a login reply that never came, is a gap. A login reply that comes only after `QUIT` was sent is read as the login reply.
+- **VNC, rsync, SSH, DNS:** half a greeting or none, "Exceeded MaxStartups" and an unreadable DNS message are gaps. Unbound refuses a client with a bare header, without the question; that is a refusal.
+- **Telnet:** silence is a gap. So is a greeting without option negotiation from a server that Nmap knew as Telnet by that greeting ("Another telnet session is in progress"). Negotiation after some text now counts there too.
+- **TLS versions and ciphers:** an alert is a refusal. A closed or reset connection is one only on a port that speaks TLS, shown by another answer or by one ordinary handshake that is made only then. Two alerts may be about the host name (`unrecognized_name`, `internal_error`) and need the same handshake. A warning alert is skipped, as a TLS client does: OpenSSL can send one about the name and then complete the handshake, and TLS 1.0 was missed behind it. Silence is a gap. One silent probe now costs the check its `ran`; the findings of the others stay.
+- **NFS:** Nmap's script prints nothing both without NFS and when mountd hangs. The check then asks rpcbind for its list of programs, as the script itself does first. No mountd in the list is an answer, so a host that only runs rpcbind gets no gap. The check no longer applies to mountd's own port: the script crashes there (Nmap 7.94) and never gave a result.
+- **A reset after some data:** what came before it is the answer (`net/session.py`). Redis in protected mode writes `-DENIED` and closes with the command unread, so its refusal was lost about every other time.
+- **YAML checks:** a TCP check that read nothing is a gap.
+
+**The contract.** `tests/unit/test_plugins_silence.py` runs every built-in check, on every service name and port it applies to, against a service that is silent, closes or resets, and every HTTP check against the four statuses. A check that is added later fails there until it tells the two apart. `rdp-no-nla` was an expected failure there until the entry above was merged. For `smbv1-enabled` and `smb-ms17-010` a closed connection is the answer "no" (the entry above), so only silence is tried on them.
+
+**Effect.** More gaps, all of them questions that got no answer. A host with one is at least "somewhat vulnerable". A web port that always answers 503 (a load balancer without a backend) gets a gap for each web check. A scan made before this change keeps its `ran` records.
+
+**Known limits.**
+
+- `dns-zone-transfer` and `tls-cert-hostname-mismatch` need a name in scope. Without one they sent nothing and still recorded `ran`; the next entry fixes this.
+- A mountd behind a filter and one that hangs look the same, so both are gaps.
+- A telnet server that only ever sends text gets a gap in every scan.
+- `https-hsts-missing` judges the page it gets, a 401 or 404 included. nginx leaves the header out of those unless `add_header` says `always`.
+
+**Checked.** Unit and scope tests. The two scans above, repeated: the healthy host has the same nine findings and no gap in its 27 check runs, and after the servers hang the diff says "Closed: 0, Not re-tested: 9". Old and new code against real servers, through the engine: vsftpd (full, TLS only, anonymous off), Redis (password, TLS, full, `INFO` renamed), Memcached (password, SASL, full, binary only), a MongoDB 7.0 replica set, Unbound, rpcbind with and without mountd, and for TLS nginx (TLS 1.3 only, 1.2 and 1.3, client certificates, unknown names rejected), Go, Java, Node and OpenSSL. Every healthy or refusing server gives the same result as before, or the one described above. 63 of the lab's hosts (.10-.114 and LDAP), built from the lab's files in a scratch network and scanned with both versions: the same 612 check runs with the same status and detail, and the same 133 findings. Not verified: the lab job itself, the lab's other families, Windows servers.
+
+**Reviewed** by a second reader, who ran the change against stand-ins and real servers. Ten findings, each reproduced and fixed. Four were new: Unbound's refusal, mountd's own port and Memcached with SASL gave gaps on healthy servers, and MongoDB's error code went unfiltered into the reason, so a server could write control characters to the operator's terminal (`NoResult` now removes them for every check). Six were older cases of the same fault: the warning alert, telnet greetings, ProFTPD's 530, the lost data before a reset, `web-js-libraries` and YAML checks.
+
+### A check without a name to ask about did not run (2026-12-27)
+
+**Why.** `dns-zone-transfer` asks for the zone that the host's name lies in, and `tls-cert-hostname-mismatch` compares the certificate with that name. Two things made the diff close findings that were still open, both seen with BIND and nginx:
+
+- **No name in scope.** Both checks sent nothing and recorded `ran`. A scan of the same host by address alone "closed" an open zone transfer.
+- **Another name.** Both ask about the first of the host's names, which is the one listed last in `scope.include`. Adding a name for the same address changed the question, so the finding about the old name was "closed" by an answer about the new one.
+
+**What was built.**
+
+- **`NotRun`** in the plugin API, for a check that lacks something on Sussus's side. It is raised before anything is sent. The engine records `not_run` with the reason, as it does for "needs Nmap". Nothing was sent, so it does not count as a check that ran, nor for or against the port being silent.
+- **`name_not_checked`** in the diff, for these two checks (since the next entry, for every check whose answer depends on the name): a finding is closed only when the newer scan asked about the same name. The name comes from the host's names and the scan's `resolved_names`, which are stored already. The rule also covers scans made before this change, which recorded `ran` without a name.
+
+**`not_run`, not `no_result`.** The report lists both under Coverage gaps, and the diff closes nothing on either. The difference is the assessment: `no_result` makes a host at least "somewhat vulnerable". Most scans list addresses only, and there every TLS port would do that because of how the scope is written, not because of the host.
+
+**Effect.** In a scan by address, Coverage gaps has one row per check with the TLS and DNS ports it did not run on, and the count in the summary includes them. No line per port is written to the terminal.
+
+**Known limits.**
+
+- Only the first name is checked, also when the host has several.
+- `ns1.example.org` and `ns2.example.org` lead to the same zone. When the scope goes from one to the other, a zone transfer that was fixed is "not re-tested" and not "closed".
+
+**Checked.** Unit and scope tests, and BIND and nginx on 127.0.0.1 with and without a name in scope. The review of this change is the next entry.
+
+### More checks that called something else a no (2026-12-27)
+
+**Why.** The two entries above end the cases where silence was read as "not there". A review then looked for the rest of the family: a check, or `diff`, that gets an answer, but to another question than the finding asks. Several agents searched, and others tried to reproduce every hit against real servers (BIND, Redis, nginx, PHP, Go, Node, OpenSSH, Chromium). What they reproduced is fixed here, apart from the three at the end.
+
+**Checks that now see more.**
+
+| Check | Before | Now |
+|---|---|---|
+| `dns-zone-transfer` | stopped after the first open zone, so the second one looked closed | asks for the parent zone and the name itself; one finding for each |
+| `dns-open-resolver` | NXDOMAIN for the test name was a no | NXDOMAIN with recursion offered is an answer from a resolver |
+| `redis-no-auth` | `-NOPERM` was a no | `no_result`: an ACL that closes `INFO` may leave the rest open |
+| `kubernetes-anonymous-access`, `jenkins-anonymous-read` | a list longer than the read limit did not parse, and was a no | read as far as it goes |
+| `vnc-no-auth` | only the security type "None" | also VeNCrypt's types without a password (`TLSNone`, `X509None`) |
+| `http-exposed-env`, `http-exposed-backup` | one byte outside UTF-8, or a comment before `<configuration>`, hid the file | both are read |
+| `symfony-profiler-exposed` | the prefix was read from the headers of `/` only, which another server may answer | also from the application's own 404 for `/_profiler/` |
+| `rsync-modules-listed`, `nfs-exports` | names outside ASCII, exports after the fiftieth | read, and counted |
+| `http-security-headers`, `http-insecure-cookie`, `http-cors-misconfig` | judged `/` alone, also when it only redirects to `/login` | follow a redirect on the same service, at most `MAX_HOPS` times (`plugins.api.landing`) |
+| `web-js-libraries` | missed a script written with the site's full URL, without quotes, or far down the page | reads all three |
+
+**A clean run can say what it leaves open.** `NothingFound(detail)` in the plugin API records `ran` with a detail. Three checks use it: `http-ms15-034` against a web server that is not IIS (it no longer sets the KEV guess for CVE-2015-1635 aside), `couchdb-no-auth` when the list of databases is closed (an open database it found earlier may still be open), and `smb-ms17-010` when the server ended the negotiation (worth nothing when `smbv1-enabled` found SMBv1 in the same scan).
+
+**What `diff` asks before it writes "closed".** The rules are in the docstring of `report/diff.py`; new are:
+
+- **The same name**, for all TLS checks as well as zone transfers. A server chooses certificate, protocols and ciphers by the name it is asked for. The name is stored when the checks run (`checked_names` in `scan_info`), because a resumed scan can have another scope.
+- **The same product.** `web-app-versions` reports several. When PHP hides its version and WordPress does not, the CVE for PHP was closed on the word of WordPress. Findings carry `component` now.
+- **The same sources.** A database without `eol`, `kev` or a CVE source that the older scan had closes nothing that rests on it. Neither does an older copy of a source (`component_sources` in `scan_info`).
+- **As much of the version.** "Apache/2.4" after "Apache/2.4.48" matches no range.
+- **UDP only when UDP was scanned** (`udp_ports` per host). The port list names TCP ports.
+- **sshd files.** An unreadable file that sshd reads before the value can hold another one; sshd uses the first.
+- **Web applications.** A page or probe that got a 429, 502, 503 or 504, lost its connection or met the end of the session was not tested. A 403 is an answer. A page the browser did not load to the end, or whose script was not served, was not visited. Stored XSS, CSRF and remote includes are closed only by their own test (rule 0). A finding on one page of a front controller (`/index.php?page=...`) is not closed by a probe of another.
+
+**Effect.** More rows say "not re-tested" and fewer say "closed". A few checks send more: the HTTP checks up to three GETs more to a service that redirects, `symfony-profiler-exposed` one, and `dns-zone-transfer` asks for both zones each time. The web stage sends what it did, plus the original request of a parameter once more when the crawl got a 429, 502, 503 or 504 for it, and one GET for each further page (at most five) that showed a stored marker at the same path. Scans from before this change can be compared as before, but a CSRF, stored XSS or DOM XSS finding is closed only by a scan made after it.
+
+**Known limits.**
+
+- A weakness fixed at the same time as the scope got another name is "not re-tested" in that one comparison.
+- A firewall that answers payloads with 429 or 503 keeps a web finding "not re-tested" for good.
+- A page that needs more than 15 s to load is never tested for DOM XSS. A note says how many.
+- `.env` and `web.config` in UTF-16 are not recognised.
+- Scripts under a site name that is not in scope are not fetched.
+- A query parameter is probed on one page per path. With a front controller, `q` on a second page is neither probed nor closed; `diff` names the page that was probed.
+- The shorter version is noticed on the service itself, not on a component (`PHP/8.1` after `PHP/8.1.2`).
+
+**Paths from an answer.** A check that asks for a path an answer chose (a redirect, a script, a prefix) puts it through `path_refusal`: the web stage's gate, the engagement's `exclude` for that service included (`WebConfig.excluded_at`). What a redirect carries is masked in evidence and gap texts (`shown_path`): it can be a session id or a one-time code.
+
+**Checked.** All unit and scope tests pass. Each verifier's script was run again against the real servers with the fixed code: every false "closed" is gone, and a finding that was really fixed still closes. 63 of the lab's hosts, in a scratch network in a cloud session, scanned with this code and with the code on `main`: 612 check runs, the same 133 findings, and three kinds of difference, all meant (15 zone transfer and certificate name checks are `not_run` without a name, and `http-ms15-034` says what it leaves open on three hosts). The lab's web application, in a scratch network too, at level full with intrusive probes and Chromium and with stand-ins for its two databases: the same 41 findings as with `main`, and no trap requested. Both ran again after the review below. Not verified: the lab job itself, a Windows server, and the lab families devops, debug, infra, ELMAH and SSH.
+
+**Reviewed.** Three reviewers tried to break the result, one for `diff`, one for the checks and one for the web stage, and reproduced 19 defects. All are fixed, with a test for each, and the reviewers' own scripts were run again. The ones that matter most:
+
+- `nfs-exports` got a list cut at 16 KB, and the export at the cut, its clients gone, was "open to every host". The last export of a cut list is dropped, and the run is a gap.
+- `landing` followed a redirect into a path the engagement excludes.
+- One 429 for the crawl's request to a page made that answer the baseline: no comparison worked, and a critical SQL injection was "closed".
+- A page whose script got a 503 loaded "to the end", so its DOM XSS was "closed".
+- A session that ended after the probes confirmed nothing and closed a stored XSS, and gave a protected form a "verified" CSRF. While at it: two redirects with the same empty body no longer count as the same answer when they lead to different places.
+- The stored text was looked for on the last page with that path, not on the one that had shown it.
+- A dropped connection in the last form checks lost every finding of the form phase.
+
+Running the lab's web application afterwards showed one more, in this change itself: a page that writes the value into a header with its line break answers with something that is not HTTP, and the intrusive probes called that no answer, on every scan. It is an answer to the value (`net.http.unreadable_header`), as long as the value had a line break; anything else that cannot be read is still a gap.
+
+**Reviewed again after the merge of `main`** (the entry on silent SMB servers above). Two reviewers looked for what the two changes do to each other, and two others tried to refute them. The merge itself broke nothing, but twelve older defects in the same code came up. Eight are fixed, each with a test that fails without the fix, and the reviewers' scripts and scans (Nmap against stand-in SMB servers in a network namespace) were run again:
+
+- `smb-ms17-010` read a reset as "no SMBv1", also when `smbv1-enabled` had just found SMBv1 on the same host: EternalBlue was "closed" and its KEV guesses dropped. Now the finding is "not re-tested" and the guesses stay, with a note.
+- A guess that the newer scan confirmed was "closed". It is "not re-tested", with the confirmed finding named (`found_directly`).
+- A finding of a check that asks once per host was "closed" with its port (139), although the check could not tell on 445, or still reported there.
+- A check whose finding was lost to an error on 445 still answered for 139.
+- `ldap-anonymous-access` read silence after a refused bind as a closed directory. Only a close is one now.
+- `tls-legacy-protocol` and `tls-weak-cipher` read a reset inside a ServerHello, or before the question was sent, as "refused".
+- A recording did not replay as the scan had gone: a reset at connect, a read cut by the time limit, a 503, the paths the engagement excludes. This touches recordings and tests only.
+
+Left as they are:
+
+- **A server on 445 that ends every connection, SMB2 too,** closes the SMBv1 findings (known since the entry on silent SMB servers).
+- **A second SMB server on another port of the address** answers for the host, as the rule for such checks says. A silent 445 beside a patched 1445 closes EternalBlue.
+- **A port where another service now answers** gives a gap on a reset and none on a close. For SMB it is always a gap, because another service on 445 must not answer for the host. Both err on the careful side.
+
+**Reproduced, but not fixed.** Proposed for a pull request of its own: ask again by the name, when the site itself points to a name that is in scope and belongs to the same address.
+
+- **A site that sends everyone to its own name** (`http://10.0.0.5/` to `https://www.example.org/`, both in scope): the path checks ask by address and record that the file is not there. Host and SNI are the address by an earlier decision. Counting it as a gap would give every healthy site of this kind one gap per check, so this needs a decision, not a patch.
+
+**Two more, on the owner's word.** Both were on that list until the owner chose:
+
+- **MS15-034 behind a hidden `Server` header.** `http-ms15-034` read the vulnerable answer without the header as another web server's, so `diff` closed the finding of a host that had only hidden it. It is `no_result` now. It is no finding: a proxy can hide the header of nginx too, whose answer has the same words (seen on nginx 1.24). The price is a gap on such a server. A patched HTTP.sys is recognised by its text, header or not.
+- **A certificate mismatch for another name.** The finding's id does not hold the name, so a mismatch for `b` after one for `a` was "unchanged". `diff` compares the names: the one for `b` is new, the one for `a` "not re-tested", under one id. The id stays as it is, because a name in it would call every such finding closed and new after the upgrade and drop the triage decisions on them. A decision on the id therefore still holds for both names.
+
+Checked with whole scans (Nmap, the CLI, two network namespaces) of a stand-in IIS and a TLS server under two names, before and after: "closed" and "unchanged" became "not re-tested", and the patched answer still closes the finding.
+
+**What two reviewers and a verifier found in those two.** All seven confirmed by reproduction, and fixed:
+
+- **A nameless server that gives any other answer** (200, a redirect, 404) still counted as "another web server", and `diff` closed the finding. The run is clean, so there is no gap on every server that sends no `Server` header, but it carries `UNNAMED_SERVER`: `diff` closes nothing on it, and the KEV guess stays. The patched answer closes as before.
+- **Two `Server` headers.** Only the first was read, so `edge` before `Microsoft-IIS/8.5` was another web server. All are read. Seen from a stand-in only: HAProxy and nginx put their own header last.
+- **Port 8080.** Nmap names it `http-proxy` when it does not know the server, and `http-ms15-034` did not ask such a port. It does, unless Nmap names another product.
+- **Apache does not answer 416** to this range: 2.4.49 and 2.4.62 send the whole page with 200. The texts name nginx only.
+- **Which name a new certificate finding is for** was in no text. It is the entry's detail in `diff`, the report and a schedule's notice.
+- **"New", first seen last month.** The report took the date from the id, so from the other name's finding. Such a finding no longer counts for the date.
+- **Another certificate for each name.** An expired, self-signed or weak certificate was "unchanged" also when the two names have one each. The excerpt tells them apart. Two certificates with one subject still look alike to `tls-cert-self-signed`.
+
+**A session in the evidence.** The lab job failed on this: `http-security-headers` now reads the page that `/` redirects to, and quoted its `Set-Cookie` with the value. It did so before too, for a cookie set at `/` itself. A YAML check that quotes headers now masks cookie values and cuts a redirect before its query and path parameters.
+
+**Merged with `main` (2026-12-28).** `main` had meanwhile got `web-product`, 93 checks of one web program each, `sussus watch` and store schema 9. All 150 checks are now held to the rule, by `test_plugins_silence.py`. Where the two sides met:
+
+- **The checks of one web program** get their pages from `web-product`, so they are run on a recording of their program, and then without the answers they rest on. A 429, 502, 503 or 504 is no sign that a program is closed, whatever its page says: an error page can carry a program's name and headers. A Drupal or Joomla in maintenance mode was called closed on such a page, and is "cannot tell" now. The exception is written in the row (`own_statuses`): a sealed Vault or OpenBao says with a 503 on its health path that it is initialised. A sign of a *weak* program still counts there, because TeamCity's first start is a 503.
+- **`web-product`** says "no result" when the start page sends the visitor to a page it did not read (refused, a loop, or the fourth redirect) and nothing names the program; AdGuard Home before its set-up is one. So it does when a page that names nothing was cut off (the server stalled, or the page is longer than 1 MB). It does not follow a redirect, or fetch an icon, into a path the engagement excludes. A program that was named stays a finding when a later request got no answer (its version path, the page `/` leads to, an icon), and that request is a gap, as a 503 to it is; `main` recorded a clean run. The same goes for an address that answered and could not be judged (a 500, a redirect loop) while a name showed a program. Only an address without any answer is no gap then: many servers show their programs by name only. A 503 on a version path that carries the program's version is no gap. A program named from a 503 start page is a finding and a gap, so the weekly job no longer counts that gap against TeamCity's first start.
+- **`web-product` in `diff`.** It asks by the address and by every name, so what it found closes only when every site that had shown the program was asked again (`site_not_asked`), and a match by the version only when each of them told a version again. When they did, a gap in the rest of the run does not hold the match open. Otherwise a proxy that answers 503 by address, an icon that never answers or a TeamCity that starts with a 503 would keep the CVE of a replaced version for good, and `sussus watch` would tell it as exploited after every update.
+- **`sussus watch`** matches both scans with the data of today, so the rule about a database that lacked a source is left out there. With it, a program that had been updated was still told as news. "Not re-tested" also covers two cases that `main` called closed, and where the newer scan has the vulnerability in another finding: a guess that a direct test confirmed (`found_directly`), and a finding of a per-host check that is now on another port. `watch` drops the older one, so that it is told once.
+- **Findings from a component** carry its product in the same words from a scan (`plugins/engine.py`) and from `watch` (`matching/stored.py`); the two are compared by it.
+- **Quoted headers.** Both sides had stopped `http-security-headers` from showing a session. Now a header the row does not ask about gives only its name, and one it asks about its value, masked as above.
+- **The Windows guesses.** "Answered for the host on port 445" on port 139 counted as an answer of its own, so a guess for MS17-010 was dropped although 445 had said only that no SMBv1 server answered and `smbv1-enabled` had found one.
+
+Checked with the unit and scope tests, and with whole scans (Nmap, the CLI, `diff` and `watch`) of a stand-in on 127.0.0.1 that shows Grafana by name and answers 503 by address. The lab job, real servers and Windows were not run again after the merge.
 
 ### GET links that create something or log in (2026-12-27)
 

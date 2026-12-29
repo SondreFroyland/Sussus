@@ -17,11 +17,12 @@ import pytest
 import yaml
 
 from sussus.audit.log import verify_audit_log
-from sussus.findings.models import Severity
+from sussus.findings.models import Confidence, Evidence, Finding, Severity
+from sussus.report.diff import ScanSnapshot, diff_scans
 from sussus.schedule import model, notice
 from sussus.schedule.model import Every, Hours, ScheduleError
 from sussus.service.schedule import ScheduleSetup, add_schedule, remove_schedule, run_schedule
-from sussus.store.db import EngagementStore
+from sussus.store.db import EngagementStore, ScanRecord
 from tests.helpers import LOOPBACK_LIMITS, engagement_dict
 
 ENGAGEMENT_ID = "LAB-2026-001"
@@ -399,6 +400,22 @@ def test_notice_headline_and_severity_floor() -> None:
     assert item.headline() == "2 new finding(s) (1 high, 1 medium)"
     assert notice.at_least(Severity.UNRATED, Severity.MEDIUM)
     assert not notice.at_least(Severity.LOW, Severity.MEDIUM)
+
+
+def test_a_notice_names_the_host_of_a_new_certificate_finding() -> None:
+    now = datetime.now(UTC)
+    finding = Finding(
+        id="f", host="10.0.0.1", hostname="b.lab.test", port=443,
+        plugin_id="tls-cert-hostname-mismatch", title="t", severity=Severity.MEDIUM,
+        severity_source="test", confidence=Confidence.CONFIRMED, evidence=Evidence(summary="s"),
+        first_seen=now, last_seen=now,
+    )  # fmt: skip
+    record = ScanRecord("s", ENGAGEMENT_ID, "x", "o", "nmap", "completed", now.isoformat(), None)
+    old = ScanSnapshot(record, {}, [], [], [])
+    comparison = diff_scans(old, ScanSnapshot(record, {}, [], [finding], []))
+    item = notice.Notice(now, ENGAGEMENT_ID, "nightly")
+    notice.changes(item, comparison, [], [], {}, Severity.LOW)
+    assert [f["where"] for f in item.new_findings] == ["10.0.0.1:443 (b.lab.test)"]
 
 
 def test_a_damaged_list_of_notices(tmp_path: Path) -> None:

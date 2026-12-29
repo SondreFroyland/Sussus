@@ -28,8 +28,8 @@ from typing import Any, TextIO
 
 from sussus.discovery.cpe import ANY, NA, parse_cpe23
 from sussus.net.sync_client import SyncClient, SyncHttpError
-from sussus.vulndb.db import VulnDb
-from sussus.vulndb.models import Affected, CveRecord, Metric
+from sussus.vulndb.db import READER_KEY, READERS, VulnDb
+from sussus.vulndb.models import Affected, CveRecord, Metric, joined_platforms
 from sussus.vulndb.source import SourceError, SyncResult
 
 FEED_BASE = "https://nvd.nist.gov/feeds/json/cve/2.0/nvdcve-2.0-"
@@ -120,7 +120,7 @@ def _metrics(cve: dict[str, Any]) -> tuple[Metric, ...]:
     return tuple(found.values())
 
 
-def _affected_row(match: dict[str, Any], conditional: bool) -> Affected | None:
+def _affected_row(match: dict[str, Any], conditional: bool, platforms: str) -> Affected | None:
     criteria = match.get("criteria")
     try:
         cpe = parse_cpe23(criteria) if isinstance(criteria, str) else None
@@ -152,7 +152,40 @@ def _affected_row(match: dict[str, Any], conditional: bool) -> Affected | None:
         end_incl=end_incl,
         end_excl=end_excl,
         conditional=conditional,
+        platforms=platforms,
     )
+
+
+def _without[T](items: list[T], index: int) -> list[T]:
+    return items[:index] + items[index + 1 :]
+
+
+def _system(match: dict[str, Any]) -> str:
+    """ "vendor:product" of the operating system an entry names, "" when it names none."""
+    criteria = match.get("criteria")
+    if not isinstance(criteria, str) or not criteria.startswith("cpe:2.3:o:"):
+        return ""
+    try:
+        cpe = parse_cpe23(criteria)
+    except ValueError:
+        return ""
+    if ANY in (cpe.vendor, cpe.product) or NA in (cpe.vendor, cpe.product):
+        return ""
+    return f"{cpe.vendor}:{cpe.product}".lower()
+
+
+def _systems(node: dict[str, Any]) -> list[str]:
+    """The operating systems that one side of an AND configuration asks for.
+
+    Empty when the side can also be something else ("Docker or Linux" in
+    CVE-2026-102490): the program then need not run on any of the systems.
+    """
+    if node.get("negate") is True:
+        return []
+    names = [_system(match) for match in _dicts(node.get("cpeMatch"))]
+    if node.get("operator") != "AND" and "" in names:
+        return []
+    return names
 
 
 def _affected(cve: dict[str, Any]) -> tuple[Affected, ...]:
@@ -168,6 +201,8 @@ def _affected(cve: dict[str, Any]) -> tuple[Affected, ...]:
       with AND. A lone node or a lone entry has nothing to be combined with.
     - vulnerable false marks the "running on / with" side and is not a
       statement that the product is affected, so it gives no row.
+    - platforms: the operating systems among what the entry must hold together
+      with, vulnerable or not.
     - negate true inverts a node or configuration ("not on ..."), which a row
       cannot express; emitting it would turn an exclusion into a match.
     """
@@ -177,13 +212,19 @@ def _affected(cve: dict[str, Any]) -> tuple[Affected, ...]:
         if config.get("negate") is True:
             continue
         config_and = config.get("operator") == "AND" and len(nodes) > 1
-        for node in nodes:
+        sides = [_systems(node) for node in nodes] if config_and else []
+        for number, node in enumerate(nodes):
             if node.get("negate") is True:
                 continue
             matches = _dicts(node.get("cpeMatch"))
-            conditional = config_and or (node.get("operator") == "AND" and len(matches) > 1)
-            for match in matches:
-                row = _affected_row(match, conditional) if match.get("vulnerable") is True else None
+            node_and = node.get("operator") == "AND" and len(matches) > 1
+            beside = [name for side in _without(sides, number) for name in side]
+            for position, match in enumerate(matches):
+                if match.get("vulnerable") is not True:
+                    continue
+                joined = _without(matches, position) if node_and else []
+                platforms = joined_platforms(beside + [_system(other) for other in joined])
+                row = _affected_row(match, config_and or node_and, platforms)
                 if row is not None:
                     rows[row] = None
     return tuple(rows)
@@ -401,6 +442,12 @@ class NvdSource:
     ) -> SyncResult:
         state = db.sync_state(self.name)
         cursor = dict(state.cursor)
+        if self.name in db.outdated_sources():
+            progress(
+                "the stored records were read by another version of Sussus:"
+                " every feed is read again, also the unchanged ones"
+            )
+            cursor = {}
         modified = self._meta(client, "modified")
         if modified is None:
             raise SourceError("HTTP 404 for nvdcve-2.0-modified.meta")
@@ -410,7 +457,7 @@ class NvdSource:
         try:
             gap = modified.built - datetime.fromisoformat(cursor["covered_until"])
         except (KeyError, ValueError, TypeError):
-            gap = None  # never synced
+            gap = None  # never synced, or not by this reader
         feeds = ["modified"]
         if gap is None or gap > MODIFIED_COVERS:
             # First load, or away for too long: every year feed is checked by
@@ -422,7 +469,7 @@ class NvdSource:
         for feed in feeds:
             meta = modified if feed == "modified" else self._meta(client, feed)
             if meta is None:
-                if feed != str(modified.built.year) or feed in cursor:
+                if feed != str(modified.built.year) or feed in state.cursor:
                     raise SourceError(f"HTTP 404 for nvdcve-2.0-{feed}.meta")
                 progress(f"nvdcve-2.0-{feed}: not published yet")  # first days of January
             elif cursor.get(feed) == meta.sha256:
@@ -459,6 +506,7 @@ class NvdSource:
                 written += count
                 cursor[feed] = meta.sha256
             cursor["covered_until"] = modified.built.isoformat()
+            cursor[READER_KEY] = READERS[self.name]
             detail = f"feeds as of {modified.built.isoformat()}, {len(ready)} feed(s) read"
             if malformed:
                 detail += f", {malformed} malformed record(s) skipped"

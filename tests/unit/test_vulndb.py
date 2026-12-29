@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import sqlite3
+from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from sussus.vulndb.db import VulnDb
+from sussus.vulndb.db import READERS, VulnDb
 from sussus.vulndb.models import (
     Affected,
     CveRecord,
@@ -109,6 +112,112 @@ def test_nvd_first_then_cve_list_fills_in_the_text(db: VulnDb) -> None:
     assert second is not None
     assert second.description.startswith("A flaw")
     assert second.nvd_status == "Analyzed"
+
+
+def test_platforms_are_kept_and_read_back(db: VulnDb) -> None:
+    row = Affected("nvd", "google", "chrome", end_excl="59", conditional=True)
+    rows = (replace(row, platforms="google:android"), replace(row, platforms="*"), row)
+    with db.transaction():
+        db.upsert_cves("nvd", [CveRecord("CVE-2017-5072", affected=rows)])
+    assert tuple(found for _, found in db.affected_for("google", "chrome")) == rows
+    assert tuple(db.affected_for_cve("CVE-2017-5072")) == rows
+
+
+# The table as schema 4 made it (Sussus up to 2026-12-29).
+AFFECTED_4 = """
+DROP TABLE affected;
+CREATE TABLE affected (
+    cve_id TEXT NOT NULL,
+    source TEXT NOT NULL,
+    vendor TEXT NOT NULL DEFAULT '',
+    product TEXT NOT NULL,
+    cpe TEXT NOT NULL DEFAULT '',
+    version TEXT NOT NULL DEFAULT '',
+    start_incl TEXT NOT NULL DEFAULT '',
+    start_excl TEXT NOT NULL DEFAULT '',
+    end_incl TEXT NOT NULL DEFAULT '',
+    end_excl TEXT NOT NULL DEFAULT '',
+    version_type TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'affected',
+    conditional INTEGER NOT NULL DEFAULT 0,
+    raw_product TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX affected_by_product ON affected (product, vendor);
+CREATE INDEX affected_by_cve ON affected (cve_id, source);
+INSERT INTO affected VALUES
+    ('CVE-2017-5072', 'nvd', 'google', 'chrome', 'cpe',
+     '', '', '', '', '59', '', 'affected', 1, 'x');
+UPDATE meta SET value = '4' WHERE key = 'schema_version';
+"""
+STORED_BY_4 = Affected(
+    "nvd", "google", "chrome", "cpe", end_excl="59", conditional=True, raw_product="x"
+)
+
+
+@pytest.fixture
+def schema_4(tmp_path: Path) -> Path:
+    path = tmp_path / "old.sqlite"
+    with VulnDb(path) as db, db.transaction():
+        for source in ("nvd", "cvelist", "kev"):
+            db.set_sync_state(source, cursor={"covered_until": "2026-12-28"}, records=1)
+    with closing(sqlite3.connect(path)) as raw:
+        raw.executescript(AFFECTED_4)
+    return path
+
+
+def columns(path: Path) -> list[str]:
+    with closing(sqlite3.connect(path)) as raw:
+        return [row[1] for row in raw.execute("PRAGMA table_info(affected)")]
+
+
+def test_a_schema_4_file_reads_without_platforms_and_is_left_alone(schema_4: Path) -> None:
+    before = schema_4.read_bytes()
+    with VulnDb(schema_4, read_only=True) as db:
+        assert db.affected_for("google", "chrome") == [("CVE-2017-5072", STORED_BY_4)]
+        assert db.affected_for_cve("CVE-2017-5072") == [STORED_BY_4]
+        assert db.outdated_sources() == ("nvd", "cvelist")
+    assert schema_4.read_bytes() == before
+
+
+def test_a_schema_4_file_gets_the_column_once_and_keeps_its_rows(schema_4: Path) -> None:
+    new = CveRecord("CVE-2025-1", affected=(replace(STORED_BY_4, platforms="apple:macos"),))
+    with VulnDb(schema_4) as db, db.transaction():
+        db.upsert_cves("nvd", [new])
+    with VulnDb(schema_4) as db:  # the second time there is nothing left to add
+        assert db.affected_for("google", "chrome") == [
+            ("CVE-2017-5072", STORED_BY_4),
+            ("CVE-2025-1", new.affected[0]),
+        ]
+        # A newer file is not newer data: only a sync of the two sources reads them again.
+        assert db.outdated_sources() == ("nvd", "cvelist")
+    assert columns(schema_4).count("platforms") == 1
+
+
+def test_an_upgrade_that_fails_leaves_a_schema_4_file(schema_4: Path) -> None:
+    with closing(sqlite3.connect(schema_4)) as raw:
+        raw.execute(
+            "CREATE TRIGGER stop BEFORE UPDATE ON meta BEGIN SELECT RAISE(ABORT, 'stopped'); END"
+        )
+    with pytest.raises(sqlite3.IntegrityError, match="stopped"):
+        VulnDb(schema_4)
+    assert "platforms" not in columns(schema_4)
+    with VulnDb(schema_4, read_only=True) as db:
+        assert db.affected_for_cve("CVE-2017-5072") == [STORED_BY_4]
+
+
+def test_sources_read_by_another_reader_are_named(db: VulnDb) -> None:
+    assert db.outdated_sources() == ()  # never synced: no rows to read again
+    with db.transaction():
+        db._db.execute("INSERT INTO source_sync (source) VALUES ('nvd')")  # and never finished
+    assert db.outdated_sources() == ()
+    with db.transaction():
+        for source in ("cvelist", "nvd", "kev"):  # kev has no reader number
+            db.set_sync_state(source, cursor={}, records=1)
+    assert db.outdated_sources() == ("nvd", "cvelist") == tuple(READERS)
+    with db.transaction():
+        db.set_sync_state("nvd", cursor={"reader": READERS["nvd"]}, records=1)
+        db.set_sync_state("cvelist", cursor={"reader": "0"}, records=1)
+    assert db.outdated_sources() == ("cvelist",)
 
 
 def test_failed_transaction_leaves_previous_data(db: VulnDb) -> None:

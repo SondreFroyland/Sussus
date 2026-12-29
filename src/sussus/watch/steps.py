@@ -7,7 +7,7 @@ and a second, exploited vulnerability in it is news although the finding is an o
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from enum import IntEnum, StrEnum
@@ -39,6 +39,7 @@ from sussus.matching.windows_missing import DOTNET_PLUGIN_ID, UPDATE_PLUGIN_ID
 from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
 from sussus.matching.windows_programs import PROGRAMS
 from sussus.ssh.inventory import SshHostResult
+from sussus.ssh.parse import Package
 from sussus.vulndb.db import VulnDb
 
 
@@ -211,6 +212,8 @@ class HostFacts:
     versions: dict[tuple[str, int | None, str, str], set[str]] = field(default_factory=dict)
     # ``listed_versions``, by finding id.
     listed: Mapping[str, set[str]] = field(default_factory=dict)
+    # ``_named``: a host has thousands of packages, and can have hundreds of matches.
+    stems: dict[str, list[Package]] | None = field(default=None, repr=False)
 
     @classmethod
     def of(
@@ -252,6 +255,17 @@ class HostFacts:
     def read_packages_from(self, other: HostFacts) -> None:
         """Another scan's login, for a scan without one."""
         self.login, self.match, self.os_ended = other.login, other.match, other.os_ended
+        self.stems = None
+
+    def _named(self, names: Iterable[str]) -> Iterator[Package]:
+        """The host's packages with one of these names, versions in the name aside."""
+        if self.stems is None:
+            self.stems = {}
+            for package in self.login.packages if self.login is not None else ():
+                for stem in {_stem(package.name), _stem(package.source)}:
+                    self.stems.setdefault(stem, []).append(package)
+        for name in names:
+            yield from self.stems.get(name, ())
 
     def packaged(self, finding: Finding) -> bool:
         """Whether the program came from a distribution, which fixes without a new number."""
@@ -283,9 +297,8 @@ class HostFacts:
         own = _OWN_RELEASE.get(self.login.package_format or "")
         ours = {
             _numbers(package.version)
-            for package in self.login.packages
-            if not names.isdisjoint({_stem(package.name), _stem(package.source)})
-            and not self.match.covered.isdisjoint({package.name, package.source})
+            for package in self._named(names)
+            if not self.match.covered.isdisjoint({package.name, package.source})
             and own is not None
             and own.search(package.version) is not None
             and _FOREIGN_RELEASE.search(package.version) is None

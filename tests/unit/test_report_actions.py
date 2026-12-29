@@ -40,6 +40,7 @@ from sussus.ssh.inventory import CommandRun, SshHostResult
 from sussus.ssh.parse import Kernel, OsRelease, Package
 from sussus.ssh.windows_settings import SETTINGS_PLUGIN_IDS
 from sussus.store.db import EngagementStore, TriageRecord
+from sussus.watch import steps
 from sussus.watch.compare import Found, Told
 from sussus.watch.steps import Doubt, Item, Step
 from sussus.web.checks import page_check_metas
@@ -442,6 +443,26 @@ def test_a_distributions_package_is_never_told_to_get_a_new_number(
     if expected == "packages":
         assert not group.command
         assert group.advice.startswith("Check that the distribution's updates are installed.")
+
+
+def test_a_host_with_many_packages_and_matches(lab: Lab, monkeypatch: pytest.MonkeyPatch) -> None:
+    """300 hosts with 1,500 packages each took 75 seconds, when every match read them all."""
+    read: list[str] = []
+    stem = steps._stem
+
+    def counted(name: str) -> str:
+        read.append(name)
+        return stem(name)
+
+    monkeypatch.setattr(steps, "_stem", counted)
+    packages = [
+        server_package("1:9.6p1-3ubuntu13"),
+        *(Package(f"p{n}", "1", "amd64", f"p{n}", "1") for n in range(200)),
+    ]
+    matches = [openssh(cve=(f"CVE-2026-{n}",)) for n in range(40)]
+    host = Host(address=ONE, services=(OPENSSH,))
+    actions = lab.actions(matches, [linux(packages=packages)], [host])
+    assert len(actions.kept) == 40 and len(read) == 2 * len(packages)
 
 
 @pytest.mark.parametrize("lang", ["en", "nb"])

@@ -1221,6 +1221,8 @@ class _Earlier:
         """The hosts where nothing is left of an action: because ``diff`` says that it was put
         right, and because this scan did not look (the host was down, or the port or the login
         gave no answer). What the data now says something else of is neither."""
+        if self._side is None:
+            return (), ()
         side, still = self._builder.side, set()
         for item in self._builder.report.all_findings():  # a decision does not put it right
             still.add((side.subject(item.finding), item.finding.host))

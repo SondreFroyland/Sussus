@@ -14,6 +14,7 @@ import yaml
 
 from sussus.engagement.models import LoadedEngagement, parse_engagement
 from sussus.engagement.ssh import HostKey, SshPlatform
+from sussus.matching.distro import HostMatch
 from sussus.net.backend import NmapCommand, ProcessResult, TcpStream
 from sussus.net.guarded import GuardedNet
 from sussus.net.session import TlsResult
@@ -31,6 +32,8 @@ from sussus.plugins.programs import ProgramCheck, ProgramSpec
 from sussus.ratelimit.limiter import RateLimiter
 from sussus.scope.addresses import IPAddress, normalize_ip
 from sussus.scope.guard import LoginPermit, Permit, ScopeDecision, ScopeGuard
+from sussus.ssh.inventory import LOGGED_IN
+from sussus.store.db import EngagementStore
 
 WINDOW_START = datetime(2026, 12, 5, 18, 0, tzinfo=UTC)
 WINDOW_END = datetime(2026, 12, 6, 6, 0, tzinfo=UTC)
@@ -219,8 +222,9 @@ class FakeSshConnection:
 
     ``outputs`` maps a command id to stdout (exit 0), to ``(exit status,
     stdout)``, to ``(exit status, stdout, True)`` for a sudo command sudo
-    refused, or to an ``SshFailure`` to raise. An unlisted command exits 127
-    with no output, as a shell does for a missing program.
+    refused, to ``(exit status, stdout, stderr)`` (bytes: the connection numbers
+    each different text, as the live one does), or to an ``SshFailure`` to raise. An
+    unlisted command exits 127 with no output, as a shell does for a missing program.
     """
 
     def __init__(
@@ -234,18 +238,36 @@ class FakeSshConnection:
         self.platform = platform
         self.ran: list[str] = []
         self.closed = False
+        self._error_texts: dict[bytes, int] = {}
 
     async def run(self, command: Any, seconds: float, max_output: int) -> CommandOutput:
         self.ran.append(command.id)
         value = self.outputs.get(command.id, (127, b""))
         if isinstance(value, SshFailure):
             raise value
-        status, data, *refused = (0, value) if isinstance(value, bytes) else value
-        cut = len(data) > max_output
-        return CommandOutput(status, data[:max_output], cut, 0.01, bool(refused and refused[0]))
+        status, data, *more = (0, value) if isinstance(value, bytes) else value
+        cut, number = len(data) > max_output, None
+        if more and isinstance(more[0], bytes):
+            text = more.pop(0)
+            number = self._error_texts.setdefault(text, len(self._error_texts) + 1) if text else 0
+        refused = bool(more and more[0])
+        return CommandOutput(status, data[:max_output], cut, 0.01, refused, error_text=number)
 
     async def close(self) -> None:
         self.closed = True
+
+
+# An SSH host record's ``matching`` when its packages were compared with advisories.
+MATCHED = HostMatch(release="debian:12", data=True).record()
+
+
+def match_packages(store: EngagementStore, scan_id: str) -> None:
+    """What ``service.scan.finalize_findings`` adds to the SSH host records after a scan,
+    with a database that has advisories for every host read to the end."""
+    for record in store.ssh_hosts(scan_id):
+        if record["status"] == LOGGED_IN:
+            matching = MATCHED if record["inventory_complete"] else HostMatch().record()
+            store.save_ssh_host(scan_id, record["host"], record | {"matching": matching})
 
 
 def fast_limiter() -> RateLimiter:

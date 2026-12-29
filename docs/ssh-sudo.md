@@ -108,7 +108,8 @@ Left out, and why:
   findings appear as before.
 - Diff, as rule SC: a sudo-based finding closes only when its command ran in the newer
   scan. Otherwise it is "not re-tested" (`config_not_checked`) with the reason.
-  `sshd-*` findings close when either source checked them. Without sudo on a Rocky host,
+  `sshd-*` findings close when either source checked them. For the files that also means
+  that no file sshd reads before the value was left unread (since 2026-12-27). Without sudo on a Rocky host,
   that means "not re-tested", as today.
 - The command table grows by two entries with level `sudo`, and the pinned digest
   changes.

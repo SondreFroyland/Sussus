@@ -133,6 +133,7 @@ from sussus.plugins.api import (
     Confidence,
     HttpResponse,
     LocalizedText,
+    NoResult,
     Observation,
     Plugin,
     PluginMeta,
@@ -140,6 +141,7 @@ from sussus.plugins.api import (
     Severity,
     debug_endpoint,
     denied_name,
+    path_refusal,
 )
 
 BUILDINFO = "/api/v1/status/buildinfo"
@@ -342,13 +344,18 @@ def _n(count: int | None, noun: str, *, more: bool = False) -> str:
     return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
 
 
-def _same_origin(scheme: str, authority: str, *, tls: bool, address: str, port: int) -> bool:
+def _same_origin(
+    scheme: str, authority: str, *, tls: bool, address: str, port: int, site: str = ""
+) -> bool:
     """Whether an absolute Location's scheme and authority are the service's own, as
-    ``ctx.http`` addresses it: the IP literal (IPv6 in brackets) and the port, which
-    may be left out only when it is the scheme's default."""
+    ``ctx.http`` addresses it: the IP literal (IPv6 in brackets), or the ``site`` asked by
+    name, and the port, which may be left out only when it is the scheme's default."""
     own_scheme = "https" if tls else "http"
     if scheme.lower() != own_scheme:
         return False
+    if site:
+        default = [site] if port == (443 if tls else 80) else []
+        return authority.lower() in (f"{site}:{port}", *default)
     match = _AUTHORITY.fullmatch(authority)
     if match is None:
         return False
@@ -366,7 +373,7 @@ def _same_origin(scheme: str, authority: str, *, tls: bool, address: str, port: 
 
 
 def route_prefix(
-    status: int, locations: list[str], *, tls: bool, address: str, port: int
+    status: int, locations: list[str], *, tls: bool, address: str, port: int, site: str = ""
 ) -> str | None:
     """The route prefix a root redirect names (``/prom``), or None.
 
@@ -382,7 +389,7 @@ def route_prefix(
     if match is None:
         return None
     if match["scheme"] is not None and not _same_origin(
-        match["scheme"], match["authority"], tls=tls, address=address, port=port
+        match["scheme"], match["authority"], tls=tls, address=address, port=port, site=site
     ):
         return None
     prefix = match["path"]
@@ -574,9 +581,12 @@ class PrometheusNoAuth(Plugin):
                 tls=ctx.service.tls,
                 address=ctx.address,
                 port=ctx.service.port,
+                site=ctx.site,
             )
             if named is None:
                 return []  # not a redirect to a usable prefix
+            if path_refusal(ctx, named + BUILDINFO) == "excluded":
+                raise NoResult(f"GET {ROOT} redirects to {named}, which the engagement excludes")
             prefix = named
             learned.append(
                 f"GET {BUILDINFO}: HTTP 404; GET {ROOT} -> {root.status} Location: {locations[0]}"

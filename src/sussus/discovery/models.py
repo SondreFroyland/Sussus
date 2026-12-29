@@ -41,3 +41,6 @@ class Host(_Model):
     # False when the scan of this host stopped early (timeout, backoff, window).
     complete: bool = True
     note: str = ""
+    # The UDP ports the scan covered; empty when it sent no UDP (no root, WSL, the
+    # connect engine). The engagement's port list names TCP ports only.
+    udp_ports: tuple[int, ...] = ()

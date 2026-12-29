@@ -38,7 +38,9 @@ from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.matching.windows import EOL_PLUGIN_ID as WINDOWS_EOL_PLUGIN_ID
 from sussus.matching.windows import KEV_OTHER_PLUGIN_ID as WINDOWS_KEV_OTHER_PLUGIN_ID
 from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV_PLUGIN_ID
-from sussus.report.diff import Change, DiffResult
+from sussus.matching.windows_missing import DOTNET_PLUGIN_ID, UPDATE_PLUGIN_ID
+from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
+from sussus.report.diff import NOT_DECIDED, Change, DiffEntry, DiffResult, gaps_of
 from sussus.report.i18n import (
     change_label,
     confidence_label,
@@ -55,10 +57,20 @@ from sussus.report.i18n import (
     t,
     verdict_reason_text,
 )
-from sussus.report.model import Lang, ReportData, ReportFinding, with_product
+from sussus.report.model import Lang, ReportData, ReportFinding, kev_known, with_product
 from sussus.report.packages import keeps_article, package_summaries
 from sussus.report.programs import place, program_rows
 from sussus.report.since import SinceScan
+from sussus.report.verdict import had_no_database
+from sussus.report.windows import (
+    open_windows_hosts,
+    openssh_gaps,
+    settings_lines,
+    settings_read,
+    shown_cves,
+    unread_settings_hosts,
+    update_lines,
+)
 from sussus.ssh.checks import (
     EMPTY_PASSWORDS_PLUGIN_ID,
     PASSWORD_AUTH_PLUGIN_ID,
@@ -66,6 +78,8 @@ from sussus.ssh.checks import (
     SUDO_NOPASSWD_PLUGIN_ID,
     WORLD_WRITABLE_PLUGIN_ID,
 )
+from sussus.ssh.inventory import LOGGED_IN, not_matched
+from sussus.ssh.windows_settings import SETTINGS_PLUGIN_IDS
 from sussus.store.db import TriageRecord, decision_on
 from sussus.watch import text as watch_text
 from sussus.web.urls import AUDITED_SKIPS
@@ -97,7 +111,12 @@ _KIND_LABEL = {
     WINDOWS_KEV_PLUGIN_ID: "label_windows_kev",
     WINDOWS_KEV_OTHER_PLUGIN_ID: "label_windows_kev",
     WINDOWS_EOL_PLUGIN_ID: "label_windows_eol",
+    UPDATE_PLUGIN_ID: "label_windows_updates",
+    DOTNET_PLUGIN_ID: "label_windows_updates",
+    OPENSSH_PLUGIN_ID: "label_windows_openssh",
+    **dict.fromkeys(SETTINGS_PLUGIN_IDS, "label_windows_settings"),
 }
+MAX_SITES_SHOWN = 3  # per port: a target can name a new one in every answer
 _LIMITS = (
     "global_rps",
     "per_host_rps",
@@ -159,7 +178,7 @@ def render_html(report: ReportData) -> str:
             for severity in SEVERITY_ORDER
         ],
         "total": len(report.findings),
-        "kev": sum(1 for f in report.findings if f.finding.kev),
+        "kev": _kev_count(report),
         "risk": _risk_statement(report),
         "scope": _scope(report),
         "method": _method(report),
@@ -174,10 +193,10 @@ def render_html(report: ReportData) -> str:
         "confidence_levels": [
             (confidence_label(lang, c), t(lang, f"conf_{c.value}_desc")) for c in Confidence
         ],
-        "findings": [_finding(lang, f) for f in report.findings],
+        "findings": [_finding(report, f) for f in report.findings],
         **_package_views(report),
         **_program_views(report),
-        "suppressed": [_finding(lang, f) for f in report.suppressed],
+        "suppressed": [_finding(report, f) for f in report.suppressed],
         "suppressed_count": len(report.suppressed),
         "suppressed_intro": t(lang, "suppressed_intro"),
         "suppressed_as_of": t(lang, "suppressed_as_of", n=len(report.suppressed)),
@@ -186,12 +205,15 @@ def render_html(report: ReportData) -> str:
         "verdicts": _verdicts(report),
         "ssh": (ssh_rows := _ssh(report)),
         "ssh_config": any(r["config"] for r in ssh_rows),
-        # What was done on Linux hosts is told only when there is one.
-        "ssh_linux": any(r["logged_in"] and not r["windows"] for r in ssh_rows),
+        # What was done on Linux hosts is told only when there is one, and how packages
+        # are matched only when some host's were.
+        "ssh_matching": any(r["advisory_data"] and not r["windows"] for r in ssh_rows),
         "ssh_config_text": any(r["config"] and not r["windows"] for r in ssh_rows),
         "ssh_sudo_text": any(r["sudo"] and not r["windows"] for r in ssh_rows),
         "ssh_windows": any(r["windows_read"] for r in ssh_rows),
-        "ssh_windows_eol": any(r["windows_read"] and r["matched"] for r in ssh_rows),
+        "ssh_windows_settings": any(map(settings_read, report.ssh_hosts)),
+        "ssh_windows_compared": any(r["windows_compared"] for r in ssh_rows),
+        "ssh_windows_eol": any(r["windows_read"] and r["judged"] for r in ssh_rows),
         "web": _web(report),
         "left_behind": _left_behind(report),
         "since": _since(report),
@@ -219,6 +241,11 @@ def _text(value: object) -> str:
 def _target(host: str, port: int | None, proto: str) -> str:
     shown = f"[{host}]" if ":" in host and port is not None else host
     return f"{shown}/{proto}" if port is None else f"{shown}:{port}/{proto}"
+
+
+def _run_target(run: CheckRun) -> str:
+    target = _target(run.host, run.port, run.proto)
+    return f"{target} ({run.site})" if run.site else target
 
 
 def _priority_text(lang: Lang, score: float | None) -> str:
@@ -358,13 +385,13 @@ def _risk_statement(report: ReportData) -> list[str]:
                 serious=_suppressed_serious(report),
             )
         )
-    gaps = sum(1 for run in report.check_runs if run.status != "ran")
+    gaps = len(gaps_of(report.check_runs))
     if gaps:
         sentences.append(t(lang, "risk_gaps", n=gaps))
     incomplete = sum(1 for host in report.hosts if not host.complete)
     if incomplete:
         sentences.append(t(lang, "risk_incomplete_hosts", n=incomplete))
-    if "vulndb" in report.info and report.info["vulndb"] is None:
+    if had_no_database(report.info):
         sentences.append(t(lang, "risk_no_vulndb"))
     return sentences
 
@@ -448,7 +475,8 @@ def _checks(report: ReportData) -> dict[str, Any]:
 def _gaps(report: ReportData) -> dict[str, Any]:
     """Checks that did not run or gave no answer, grouped by check, status and detail,
     hosts whose scan stopped early, hosts and web applications whose tests did not run
-    to the end, and hosts listed for SSH that were not read to the end: no check run is
+    to the end, and hosts listed for SSH that were not read to the end or whose packages
+    were compared with nothing: no check run is
     recorded for what such a scan missed, so the check runs alone would call the
     coverage complete. The same holds for a scan whose profile turned off the
     engagement's SSH login, or turned off or lowered its web testing."""
@@ -457,6 +485,11 @@ def _gaps(report: ReportData) -> dict[str, Any]:
     ssh = [
         {"address": g.host, "reason": verdict_reason_text(lang, ssh_reason(g))}
         for g in report.ssh_gaps
+    ]
+    ssh += [{"address": a, "reason": t(lang, "gaps_windows")} for a in open_windows_hosts(report)]
+    ssh += [
+        {"address": a, "reason": t(lang, "gaps_windows_settings")}
+        for a in unread_settings_hosts(report)
     ]
     off = report.info.get("checks_enabled") is False
     checks = [
@@ -475,7 +508,9 @@ def _gaps(report: ReportData) -> dict[str, Any]:
         "checks": checks,
         "web": web,
         "by_profile": [*_web_reduced(report), *_ssh_not_run(report)],
+        "sites": _sites_not_asked(report),
         "ssh": ssh,
+        "openssh": openssh_gaps(report),
     }
     if not report.check_runs:
         # Nothing recorded, and the lines above do not say why.
@@ -483,10 +518,9 @@ def _gaps(report: ReportData) -> dict[str, Any]:
         return {"text": text, "groups": [], **rows}
     names = _check_names(report.info)
     grouped: dict[tuple[str, str, str], list[str]] = {}
-    for run in report.check_runs:
-        if run.status != "ran":
-            key = (run.plugin_id, run.status, run.detail)
-            grouped.setdefault(key, []).append(_target(run.host, run.port, run.proto))
+    for run in gaps_of(report.check_runs):
+        key = (run.plugin_id, run.status, run.detail)
+        grouped.setdefault(key, []).append(_run_target(run))
     if not grouped:
         return {"text": "" if any(rows.values()) else t(lang, "gaps_none"), "groups": [], **rows}
     groups = [
@@ -500,6 +534,26 @@ def _gaps(report: ReportData) -> dict[str, Any]:
         for (plugin_id, status, detail), targets in sorted(grouped.items())
     ]
     return {"text": t(lang, "gaps_intro"), "groups": groups, **rows}
+
+
+def _sites_not_asked(report: ReportData) -> list[str]:
+    """The sites that ports send visitors to and nobody asked. The target chose the names, so
+    the advice is to look at the agreement, not to list them."""
+    lang = report.lang
+    named: dict[tuple[str, int], list[str]] = {}
+    for host, port, url in report.sites_not_asked:
+        named.setdefault((host, port), []).append(url)
+    lines = []
+    for (host, port), urls in named.items():
+        more = len(urls) - MAX_SITES_SHOWN
+        shown = ", ".join(urls[:MAX_SITES_SHOWN])
+        if more > 0:
+            shown = t(lang, "gaps_site_more", urls=shown, n=more)
+        lines.append(t(lang, "gaps_site", target=_target(host, port, "tcp"), urls=shown))
+    listed = report.info.get("resolved_names") or {}
+    if any(urlsplit(url).hostname not in listed for _, _, url in report.sites_not_asked):
+        lines.append(t(lang, "gaps_site_scope"))
+    return lines
 
 
 def _web_reduced(report: ReportData) -> list[str]:
@@ -599,8 +653,15 @@ def _triage(lang: Lang, record: TriageRecord | None) -> dict[str, str] | None:
     }
 
 
-def _finding(lang: Lang, item: ReportFinding) -> dict[str, Any]:
-    f = item.finding
+def _kev_count(report: ReportData) -> str:
+    """0 only when CISA's catalogue was there to say so, or when no finding names a CVE."""
+    count = sum(1 for f in report.findings if f.finding.kev)
+    unknown = not count and not kev_known(report) and any(f.finding.cve for f in report.findings)
+    return "–" if unknown else str(count)  # noqa: RUF001
+
+
+def _finding(report: ReportData, item: ReportFinding) -> dict[str, Any]:
+    lang, f = report.lang, item.finding
     kind = _KIND_LABEL.get(f.plugin_id)
     return {
         "id": f.id,
@@ -616,6 +677,8 @@ def _finding(lang: Lang, item: ReportFinding) -> dict[str, Any]:
         else "",
         "confidence": confidence_label(lang, f.confidence),
         "kev": f.kev,
+        # A CVE is only known not to be exploited when CISA's catalogue was in the database.
+        "no_kev": t(lang, "kev_unknown" if f.cve and not kev_known(report) else "no"),
         "epss": "" if f.epss is None else format_percent(lang, f.epss),
         "cvss": [
             {
@@ -626,10 +689,11 @@ def _finding(lang: Lang, item: ReportFinding) -> dict[str, Any]:
             }
             for m in f.cvss
         ],
-        "cve": ", ".join(f.cve),
+        "cve": shown_cves(lang, f, report),
         "cwe": ", ".join(f.cwe),
         "target": _where(f),
         "hostname": f.hostname or "",
+        "shown_as": f.shown_as,
         "first_seen": format_datetime(lang, item.first_seen),
         "check": f.plugin_id if not f.via else f"{f.plugin_id} ({f.via})",
         "evidence": {
@@ -721,7 +785,7 @@ def _program_views(report: ReportData) -> dict[str, Any]:
             summaries.append(s)
             row |= {
                 "matches": t(lang, "prog_at_least", n=s.matches) if r.at_least else s.matches,
-                "kev": s.kev,
+                "kev": "–" if s.kev is None else s.kev,  # noqa: RUF001
                 "epss_high": s.epss_high,
                 "highest": severity_label(lang, s.highest or Severity.UNRATED),
                 "css": _SEVERITY_CSS[s.highest or Severity.UNRATED],
@@ -757,7 +821,7 @@ def _package_views(report: ReportData) -> dict[str, Any]:
         if where is None and item.finding.host in folding:
             where = (item.finding.host,)
         if where is None or keeps_article(item, top_ids):
-            open_items.append(_finding(lang, item))
+            open_items.append(_finding(report, item))
         else:
             folded.setdefault(where, []).append(item)
     views = []
@@ -799,7 +863,7 @@ def _package_views(report: ReportData) -> dict[str, Any]:
         ),
         "findings_open": open_items,
         "findings_folded": [
-            {"label": _folded_label(lang, items), "findings": [_finding(lang, i) for i in items]}
+            {"label": _folded_label(lang, items), "findings": [_finding(report, i) for i in items]}
             for items in folded.values()
         ],
     }
@@ -872,6 +936,7 @@ def _count(value: object) -> int:
 def _ssh(report: ReportData) -> list[dict[str, Any]]:
     """One row per host the SSH stage handled (docs/ssh-auth-scanning.md 8.2)."""
     lang = report.lang
+    no_database = had_no_database(report.info)
     rows = []
     for record in report.ssh_hosts:
         status = _text(record.get("status"))
@@ -880,6 +945,7 @@ def _ssh(report: ReportData) -> list[dict[str, Any]]:
         packages = record.get("packages")
         commands = [c for c in record.get("commands") or [] if isinstance(c, dict)]
         matching = _dict(record.get("matching"))
+        unmatched = not_matched(record, no_database=no_database)
         config = _dict(record.get("config"))
         sshd = _dict(config.get("sshd"))
         writable = _dict(config.get("world_writable"))
@@ -900,6 +966,12 @@ def _ssh(report: ReportData) -> list[dict[str, Any]]:
                 "complete": bool(record.get("inventory_complete")),
                 "windows": record.get("platform") == "windows",
                 "windows_read": bool(record.get("windows")),
+                "windows_compared": bool(_dict(matching.get("updates")).get("checked")),
+                "windows_updates": (
+                    update_lines(lang, record, report)
+                    if record.get("platform") == "windows" and status == "ok"
+                    else []
+                ),
                 "commands": ", ".join(
                     _text(c.get("id"))
                     + (
@@ -911,9 +983,10 @@ def _ssh(report: ReportData) -> list[dict[str, Any]]:
                 ),
                 "notes": [_text(n) for n in record.get("notes") or []]
                 + [_text(n) for n in matching.get("notes") or []],
+                "judged": bool(matching),  # Windows: the end of support, with a database
                 # What matching against the distribution's advisories did (S2).
-                "matched": bool(matching),
-                "advisory_data": bool(matching.get("data")),
+                "advisory_data": status == LOGGED_IN and unmatched is None,
+                "unmatched": "" if unmatched is None else label(lang, "ssh_gap", unmatched),
                 "release": _text(matching.get("release")),
                 "missing": _count(matching.get("packages_missing_updates")),
                 "no_fix": _count(matching.get("no_fix_cves")),
@@ -927,6 +1000,7 @@ def _ssh(report: ReportData) -> list[dict[str, Any]]:
                 "kernel_package": _text(matching.get("kernel")),
                 # Level config (S3): whether each part ran, and why not.
                 "config": bool(config),
+                "settings": settings_lines(lang, record, report),
                 "sshd_checked": bool(sshd.get("checked")),
                 "sshd_reason": _text(sshd.get("reason")),
                 "ww_checked": bool(writable.get("checked")),
@@ -1080,6 +1154,14 @@ def _host_finding(lang: Lang, item: ReportFinding) -> dict[str, str]:
     }
 
 
+def _detail(lang: Lang, entry: DiffEntry) -> str:
+    if entry.reason == "updates_not_judged":
+        return label(lang, "win_reason", entry.detail)
+    if entry.detail.startswith(NOT_DECIDED):
+        return t(lang, "not_decided", names=entry.detail.removeprefix(NOT_DECIDED))
+    return entry.detail
+
+
 _STEP_CSS = {"exploited": "sev-critical", "serious": "sev-high", "listed": "sev-unrated"}
 
 
@@ -1157,7 +1239,7 @@ def _changes(report: ReportData, diff: DiffResult) -> dict[str, Any]:
                     "priority": _priority_text(lang, priority(f)),
                     "was": was,
                     "reason": reason,
-                    "detail": entry.detail,
+                    "detail": _detail(lang, entry),
                     "told": t(lang, "diff_told", date=format_date(lang, entry.told.date()))
                     if entry.told
                     else "",
@@ -1187,7 +1269,7 @@ def _changes(report: ReportData, diff: DiffResult) -> dict[str, Any]:
 
 def _check_run_row(lang: Lang, names: dict[str, str], run: CheckRun) -> dict[str, str]:
     return {
-        "target": _target(run.host, run.port, run.proto),
+        "target": _run_target(run),
         "check": _check_label(names, run.plugin_id),
         "status": status_label(lang, "check", run.status),
         "detail": run.detail,

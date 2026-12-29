@@ -141,6 +141,8 @@ SSH login: level INVENTORY as 'sussus-scan' (credential ops-key) on 10.20.0.10, 
            a Windows host instead gets only: reg.exe query, eight times (build, revision, type, edition, update packages, .NET version, OpenSSH, pending restart)
 ```
 
+At level `config` one more line says that a Windows host gets ten more commands, one named setting each.
+
 `scan_authorized` records the effective SSH plan (level, targets, users, credential names,
 host-key source; never a secret). A resume with another effective plan is refused, as with
 profiles and the web plan. A resumed scan redoes a host's SSH stage as a whole if it did
@@ -633,10 +635,17 @@ Findings use the existing `findings` table.
   reason: any `status` but `ok` (the list is in `docs/report-format.md`, `ssh_hosts`). So is a
   host where the run did not finish: a command failed and the rest were skipped, the package
   list or the module streams were not read whole, or there is no record (also when the scan
-  died before its SSH stage). So is a Windows host after a whole login, because Sussus does not
-  check yet which updates are missing. Such a host is never assessed as "most likely not vulnerable"
+  died before its SSH stage). So is a Windows host whose updates could not all be judged
+  (`matching/windows_gaps.py`). Such a host is never assessed as "most likely not vulnerable"
   (`ssh.inventory.ssh_gaps`). A listed name or single address that none of the scan's hosts
   has is a gap too.
+- So is a Linux host that was read to the end, but whose packages were compared with nothing
+  (`ssh_not_matched`): the scan had no vulnerability database, the comparison did not run,
+  the database has no advisories for the release, or Sussus has no source for the
+  distribution. The host's cell in the table's update column gives the same reason. A
+  distribution without a source (Fedora, CentOS, Oracle Linux, Amazon Linux, Debian testing)
+  can therefore never be suggested as "most likely not vulnerable" after a login (owner's
+  decision, 2026-12-26); the operator can still set that level.
 - `level_off_in_profile`: when the engagement's level is not `off` and the scan's profile
   turned SSH off (2.4), Coverage gaps says so once, names the profile and lists the hosts of
   the scan that an `ssh.targets` entry names. It is read from the engagement copy and the

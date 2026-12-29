@@ -34,6 +34,7 @@ CONFIG_PLUGIN_IDS = (*SSHD_PLUGIN_IDS, WORLD_WRITABLE_PLUGIN_ID, SUDO_NOPASSWD_P
 SUDOERS_MAN_PAGE = "https://www.sudo.ws/docs/man/sudoers.man/"
 SHOWN_PATHS = 50
 MAN_PAGE = "https://man.openbsd.org/sshd_config"
+ONLY_LINUX = "a Windows host: this check is for Linux"
 
 
 def _policy(text: str) -> str:
@@ -357,6 +358,8 @@ def config_findings(result: SshHostResult, now: datetime) -> list[Finding]:
 def check_state(record: dict[str, Any], plugin_id: str) -> tuple[bool, str]:
     """For the diff: whether ``plugin_id`` ran on the host in this scan (a
     missing finding then means it was fixed), and if not, why."""
+    if record.get("platform") == "windows":
+        return False, ONLY_LINUX
     config = record.get("config")
     if not isinstance(config, dict):
         return False, "level config not run"
@@ -375,4 +378,9 @@ def check_state(record: dict[str, Any], plugin_id: str) -> tuple[bool, str]:
         return False, "not run"
     if not part.get("checked"):
         return False, str(part.get("reason") or "not checked")
+    keyword = next((k for k, checked_by, *_ in _SSHD_CHECKS if checked_by == plugin_id), None)
+    value = (part.get("values") or {}).get(keyword)
+    if isinstance(value, dict) and value.get("unread_before"):
+        # sshd uses the first value it reads, and this file comes before the one found.
+        return False, f"{value['unread_before']} not read, and a value there comes first"
     return True, ""

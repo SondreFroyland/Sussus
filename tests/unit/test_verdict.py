@@ -16,6 +16,7 @@ from sussus.cli.main import app
 from sussus.discovery.models import Host, Service
 from sussus.findings.models import CheckRun, CheckStatus, Confidence, Evidence, Finding, Severity
 from sussus.findings.verdict import assess
+from sussus.matching.windows_gaps import openssh_untold, windows_gaps
 from sussus.report.exports import report_to_dict
 from sussus.report.html import render_html
 from sussus.report.i18n import t
@@ -23,7 +24,7 @@ from sussus.report.model import Lang, build_report
 from sussus.report.verdict import assess_hosts, host_verdicts
 from sussus.ssh.inventory import NOT_LOGGED_IN, CommandRun, SshGap, SshHostResult, ssh_gaps
 from sussus.store.db import EngagementStore, TriageRecord, VerdictRecord
-from tests.helpers import engagement_dict
+from tests.helpers import MATCHED, engagement_dict
 
 runner = CliRunner()
 WHEN = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)
@@ -108,6 +109,90 @@ class TestSuggestion:
         assert result.reasons[0].key == "host_incomplete"
         assert result.reasons[0].examples == ("host timeout",)
 
+    @pytest.mark.parametrize(
+        ("updates", "dotnet", "gaps"),
+        [
+            ({}, {}, ()),
+            ({"checked": False, "reason": "no_data"}, {}, ("windows-update-missing",)),
+            ({"undecided": [{"why": "separate"}]}, {}, ()),
+            ({"undecided": [{"why": "separate"}], "undecided_exploited": 1}, {},
+             ("windows-update-missing",)),
+            ({"undecided": [{"why": "kind_unknown"}]}, {}, ("windows-update-missing",)),
+            ({"data_ends": True}, {}, ("windows-update-missing",)),
+            ({}, {"checked": False, "reason": "version_unknown"}, ("windows-dotnet-missing",)),
+            ({}, {"checked": False, "reason": "in_windows"}, ()),
+            ({}, {"undecided": [{"why": "restart"}]}, ("windows-dotnet-missing",)),
+        ],
+    )  # fmt: skip
+    def test_what_a_windows_login_could_not_tell_is_a_gap(
+        self, updates: dict[str, Any], dotnet: dict[str, Any], gaps: tuple[str, ...]
+    ) -> None:
+        judged = {"checked": True, "undecided": []}
+        record = {
+            "host": ADDRESS, "platform": "windows", "status": "ok",
+            "matching": {"updates": judged | updates, "dotnet": judged | dotnet},
+        }  # fmt: skip
+        assert windows_gaps(HOST, record, []) == gaps
+        (verdict,) = assess_hosts([HOST], [], [], [], [], {}, {}, [record])
+        level = "somewhat_vulnerable" if gaps else "likely_not_vulnerable"
+        assert verdict.level == level
+        assert [(r.key, r.examples) for r in verdict.suggested.reasons] == (
+            [("check_gaps", gaps)] if gaps else []
+        )
+        # Another host's login, and a login on Linux, say nothing here.
+        for other in ({"host": "10.20.0.6"}, {"platform": "posix"}):
+            assert windows_gaps(HOST, None if "host" in other else record | other, []) == ()
+
+    @pytest.mark.parametrize(
+        ("version", "packages", "checked", "gap"),
+        [
+            ("for_Windows_9.5", ["OpenSSH-Server"], True, None),
+            ("for_Windows_9.5", ["OpenSSH-Server"], False, "no_login"),
+            ("for_Windows_9.5", [], True, "not_windows_own"),
+            ("for_Windows_9.5", None, True, "not_windows_own"),
+            # Windows' own server has never said this: the OpenSSH project's.
+            ("for_Windows_9.8", ["OpenSSH-Server"], True, "not_windows_own"),
+            ("for_Windows_8.1", [], True, "not_matched"),
+            ("9.6p1", [], True, None),
+        ],
+    )
+    def test_an_openssh_server_whose_updates_are_not_known(
+        self, version: str, packages: list[str] | None, checked: bool, gap: str | None
+    ) -> None:
+        server = Service(port=22, name="ssh", product="OpenSSH", version=version)
+        host = Host(address=ADDRESS, services=(server,))
+        judged = {"checked": checked, "undecided": []}
+        record = {
+            "host": ADDRESS, "platform": "windows", "status": "ok",
+            "windows": {"openssh_packages": packages},
+            "matching": {"updates": judged, "dotnet": judged},
+        }  # fmt: skip
+        assert openssh_untold(host, record, []) == ({22: gap} if gap else {})
+        alone = openssh_untold(host, None, [])
+        without = {"for_Windows_9": "no_login", "for_Windows_8": "not_matched"}.get(version[:13])
+        assert alone == ({22: without} if without else {})
+        assert ("windows-openssh-outdated (22)" in windows_gaps(host, record, [])) == bool(gap)
+
+    def test_an_old_openssh_server_is_a_gap_only_without_its_finding(self) -> None:
+        services = tuple(
+            Service(port=p, name="ssh", product="OpenSSH", version="for_Windows_8.1")
+            for p in (22, 445)
+        )
+        host = Host(address=ADDRESS, services=services)
+        found = finding("windows-openssh-outdated", Severity.HIGH)  # on port 445
+        assert openssh_untold(host, None, [found]) == {22: "not_matched"}
+        assert openssh_untold(host, None, [finding(), finding(host="10.20.0.6")]) == {
+            22: "not_matched",
+            445: "not_matched",
+        }
+        # Marked a false positive: the operator's answer, so no open question.
+        one = Host(address=ADDRESS, services=services[1:])
+        said = TriageRecord(found.id, "false_positive", "not that server", None, "o", "2026-12-04")
+        (verdict,) = assess_hosts([one], [found], [], [], [], {found.id: said}, {})
+        assert verdict.level == "likely_not_vulnerable"
+        (verdict,) = assess_hosts([one], [], [], [], [], {}, {})
+        assert verdict.level == "somewhat_vulnerable"
+
     def test_only_the_hosts_own_findings_and_runs_count(self) -> None:
         other = "10.20.0.6"
         assert assess(HOST, [finding(host=other)], [run("error", host=other)], [], []).level == (
@@ -119,6 +204,7 @@ class TestSuggestion:
         [
             SshGap(ADDRESS, "ssh_no_login", "auth_failed"),
             SshGap(ADDRESS, "ssh_incomplete", "dpkg: timeout"),
+            SshGap(ADDRESS, "ssh_not_matched", "no_database"),
         ],
     )
     def test_an_ssh_gap_is_never_likely_not_vulnerable(self, gap: SshGap) -> None:
@@ -196,7 +282,7 @@ def test_a_gap_of_a_check_that_only_notes_something_is_no_reason(tmp_path: Path)
 
 def ssh_record(status: str = "ok", *commands: CommandRun, **extra: object) -> dict[str, Any]:
     result = SshHostResult(ADDRESS, status, package_format="dpkg", commands=list(commands))
-    return result.record() | extra
+    return result.record() | {"matching": MATCHED} | extra
 
 
 OS_RELEASE, DPKG = CommandRun("os-release", 0, 200), CommandRun("dpkg", 0, 9000)
@@ -240,6 +326,34 @@ class TestSshGaps:
             config={"sshd": {"checked": False, "reason": "not readable as the scan account"}},
         )
         assert ssh_gaps([unreadable], [ADDRESS]) == []
+
+    @pytest.mark.parametrize(
+        ("matching", "reason"),
+        [
+            # A record from before the matching existed, or of a scan that was killed.
+            (None, "matching_not_run"),
+            (MATCHED | {"data": False}, "no_advisory_data"),
+            (MATCHED | {"data": False, "release": None}, "no_advisory_source"),
+            ({"release": "debian:12"}, "no_advisory_data"),  # only ``data: true`` counts
+        ],
+    )
+    def test_packages_compared_with_nothing(
+        self, matching: dict[str, object] | None, reason: str
+    ) -> None:
+        record = ssh_record("ok", OS_RELEASE, DPKG, matching=matching)
+        assert ssh_gaps([record], [ADDRESS]) == [SshGap(ADDRESS, "ssh_not_matched", reason)]
+        # Without a database only a host matched in an earlier run of the scan has a result.
+        without = "no_database" if matching is None else reason
+        assert ssh_gaps([record], [ADDRESS], no_database=True) == [
+            SshGap(ADDRESS, "ssh_not_matched", without)
+        ]
+        # A login that did not happen, or did not finish, says so itself.
+        failed = ssh_record("auth_failed", matching=matching)
+        cut = ssh_record("ok", OS_RELEASE, matching=matching)
+        assert [g.key for r in (failed, cut) for g in ssh_gaps([r], [ADDRESS])] == [
+            "ssh_no_login",
+            "ssh_incomplete",
+        ]
 
     def test_a_queued_host_without_a_record(self) -> None:
         assert ssh_gaps([ssh_record("ok", OS_RELEASE, DPKG)], ["10.20.0.6", ADDRESS]) == [

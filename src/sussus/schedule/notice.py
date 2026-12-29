@@ -16,11 +16,10 @@ from pathlib import Path
 from typing import Any
 
 from sussus.discovery.models import Host
-from sussus.findings.models import Severity
-from sussus.report.diff import Change, DiffResult
+from sussus.findings.models import Finding, Severity
 from sussus.schedule.model import WARN_BEFORE_EXPIRY
 from sussus.store.db import TriageRecord, decision_on
-from sussus.watch.steps import Step
+from sussus.watch.steps import Step, thing, told_step
 
 _RANK = {
     Severity.CRITICAL: 5,
@@ -35,21 +34,24 @@ MAX_LISTED = 50
 
 @dataclass(frozen=True, slots=True)
 class Urgency:
-    """The steps (``watch/steps.py``) that were told before a scan, and by it."""
+    """The steps (``watch/steps.py``) that were told before a scan, and by it. Findings are
+    named by their ``thing``."""
 
     before: Mapping[str, Mapping[str, Step]] = field(default_factory=dict)
     now: Mapping[str, Mapping[str, Step]] = field(default_factory=dict)
     compared: Set[str] = frozenset()  # findings that ``sussus watch`` told about
     decided: Set[str] = frozenset()  # findings that the host's package list decides
-    kept: bool = False  # the previous scan kept its steps (store schema 9)
+    kept: Set[str] = frozenset()  # findings of which it is known what was told
+    # By finding id: the host's names where a finding is new that was told at others.
+    new_at: Mapping[str, str] = field(default_factory=dict)
 
-    def worse(self, finding_id: str) -> dict[str, Step]:
+    def worse(self, what: str) -> dict[str, Step]:
         """The vulnerabilities that nobody told about, or only at a lower step."""
-        told = self.before.get(finding_id, {})
+        told = self.before.get(what, {})
         return {
             cve: step
-            for cve, step in self.now.get(finding_id, {}).items()
-            if step > told.get(cve, Step.NONE)
+            for cve, step in self.now.get(what, {}).items()
+            if step > told_step(what, told, cve)
         }
 
 
@@ -71,6 +73,7 @@ class Notice:
     kind: str = "quiet"
     scan_id: str | None = None
     previous_scan: str | None = None
+    previous_at: str | None = None  # when that run started
     status: str = ""
     new_findings: list[dict[str, Any]] = field(default_factory=list)
     # Known findings that are more urgent than they were: a vulnerability that is exploited
@@ -129,6 +132,7 @@ class Notice:
             "kind": self.kind,
             "scan_id": self.scan_id,
             "previous_scan": self.previous_scan,
+            "previous_at": self.previous_at,
             "status": self.status,
             "headline": self.headline(),
             "new_findings": self.new_findings[:MAX_LISTED],
@@ -144,25 +148,25 @@ class Notice:
 
 def changes(
     notice: Notice,
-    diff: DiffResult | None,
+    news: Iterable[Finding],
     old_hosts: Iterable[Host],
     new_hosts: Iterable[Host],
     triage: Mapping[str, TriageRecord],
     floor: Severity,
     urgency: Urgency | None = None,
+    known: Iterable[Finding] = (),
+    names: Mapping[str, str] | None = None,
 ) -> None:
-    """Fill the notice from the diff against the previous run of the same schedule.
-    The first run of a schedule has no previous run: nothing is "new" yet."""
-    if diff is None:
-        return
-    urgency = urgency or Urgency()
-    for entry in diff.entries:
-        finding = entry.finding
-        if entry.change not in (Change.NEW, Change.UNCHANGED):
+    """Fill the notice with what is new since the previous run of the same schedule. (The
+    first run of a schedule has none: nothing is "new" yet.) ``known``: the scan's other
+    findings, which are told only when one is more urgent than it was. What a run holds back
+    is in neither. ``names``: the host's name that a finding is new at, by finding id."""
+    urgency, names = urgency or Urgency(), names or {}
+    for finding, new in [*((f, True) for f in news), *((f, False) for f in known)]:
+        what = thing(finding)
+        if what in urgency.decided:
             continue
-        if finding.id in urgency.decided:
-            continue
-        worse = urgency.worse(finding.id)
+        worse = urgency.worse(what)
         decision = decision_on(finding, triage)
         if decision is not None:
             # As ``sussus watch`` does (docs/new-cves.md section 3): only what was accepted
@@ -170,18 +174,20 @@ def changes(
             worse = {c: s for c, s in worse.items() if s is Step.EXPLOITED}
             if decision.state != "accepted_risk" or not worse:
                 continue
+        where = finding.location or f"{finding.host}:{finding.port}{finding.only_at}"
+        name = urgency.new_at.get(finding.id) or names.get(finding.id)
         row = {
             "id": finding.id,
             "severity": finding.severity.value,
             "title": finding.title,
-            "where": finding.location or f"{finding.host}:{finding.port}",
+            "where": f"{where} ({name})" if name and not where.endswith(f"({name})") else where,
         }
-        if entry.change is Change.NEW and decision is None:
-            told = finding.id in urgency.compared and not worse
+        if new and decision is None:
+            told = what in urgency.compared and not worse
             urgent = Step.EXPLOITED in worse.values() or at_least(finding.severity, floor)
             if urgent and not told:
                 notice.new_findings.append(row)
-        elif worse and urgency.kept:
+        elif worse and what in urgency.kept:
             exploited = [cve for cve, step in worse.items() if step is Step.EXPLOITED]
             if exploited or at_least(finding.severity, floor):
                 cves = exploited or [cve for cve in worse if cve]
@@ -207,13 +213,31 @@ def housekeeping(
     stale: list[str],
     incomplete: list[str],
     status: str,
+    no_login: Mapping[str, str] | None = None,
+    unfinished: int = 0,
 ) -> None:
-    """Problems worth a notice even when nothing changed."""
+    """Problems worth a notice even when nothing changed. ``incomplete``: hosts whose port
+    scan, checks or web application tests did not finish. ``no_login``: hosts the scan was to
+    log in to and did not read to the end, with the reason.
+    ``unfinished``: runs since the previous one that ended before their notice."""
+    if unfinished:
+        problem = f"{unfinished} earlier run(s) did not finish"
+        if notice.previous_scan is None:
+            problem += ": no run to compare with, so nothing is told as new. Read the report"
+        notice.problems.append(problem)
     if status and status != "completed":
         notice.problems.append(f"the scan ended as '{status}'")
     if incomplete:
         notice.problems.append(
             f"{len(incomplete)} host(s) not scanned to the end: " + ", ".join(incomplete[:10])
+        )
+    if no_login:
+        hosts = [f"{host} ({why.replace('_', ' ')})" for host, why in sorted(no_login.items())]
+        more = len(hosts) - 10
+        notice.problems.append(
+            f"no complete SSH login on {len(hosts)} host(s): "
+            + ", ".join(hosts[:10])
+            + (f" and {more} more" if more > 0 else "")
         )
     if expires - now <= WARN_BEFORE_EXPIRY:
         days = max(0, (expires - now) // timedelta(days=1))

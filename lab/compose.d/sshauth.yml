@@ -1,6 +1,6 @@
 # Authenticated SSH scanning (docs/ssh-auth-scanning.md section 9): login targets,
-# 172.28.0.180-.187. Build contexts are relative to lab/. No ports are published.
-# Every target runs its commands through a ForceCommand that logs them
+# 172.28.0.180-.188. Build contexts are relative to lab/. No ports are published.
+# Every Linux target runs its commands through a ForceCommand that logs them
 # (/var/log/sussus-lab/commands.log) and sshd at LogLevel VERBOSE (docker logs: every
 # authentication attempt). The lab keys and password in sshauth/keys/ are lab-only.
 x-sshauth-debian-old: &debian-old "debian:bookworm-20230904-slim@sha256:050f00e86cc4d928b21de66096126fac52c2ea47885c232932b2e4c00f0c116d"
@@ -65,6 +65,17 @@ services:
       dockerfile: suse.Dockerfile
     networks:
       labnet: { ipv4_address: 172.28.0.187 }
+
+  # SYNTHETIC, NOT WINDOWS (docs/ssh-windows.md section 8): a small SSH server that names
+  # itself OpenSSH_for_Windows_9.5 and answers the eight registry commands from a recorded
+  # Server 2022, one month behind. It runs nothing and logs whatever it is asked, in the
+  # form of the other targets. Key login.
+  sshauth-windows:
+    build:
+      context: ./sshauth
+      dockerfile: winssh.Dockerfile
+    networks:
+      labnet: { ipv4_address: 172.28.0.188 }
 
   # Canary: in the lab engagement's scope with sshd open, but not in ssh.targets.
   # No authentication attempt may reach it.

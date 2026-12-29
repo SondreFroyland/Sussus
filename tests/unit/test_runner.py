@@ -336,6 +336,24 @@ async def test_resume_under_a_narrowed_scope_skips_the_removed_host(tmp_path: Pa
     assert any("10.20.0.3" in note for note in resumed.notes)
 
 
+async def test_the_name_the_checks_asked_about_is_stored_per_address(tmp_path: Path) -> None:
+    """The diff compares it: a resume can change a host's names after its checks ran."""
+    dns = {"db.lab.test": ["10.30.0.5"], "web.lab.test": ["10.30.0.5"]}
+    include = ["db.lab.test", "web.lab.test", "10.30.0.6"]
+    h = Harness(tmp_path, include, up=["10.30.0.5", "10.30.0.6"], dns=dns)
+
+    async def checks(host: Host) -> HostResult:
+        return HostResult(findings=[], runs=0, checks=[], degraded=False)
+
+    assert (await h.run(checks=checks)).status == "completed"
+    # The last listed name is the one the checks use for SNI (names per address, 2026-12-26).
+    asked = h.guard.listed_name(h.store.hosts(h.scan_id)[0].hostnames)
+    assert asked is not None
+    assert h.store.scan_info(h.scan_id)["checked_names"] == {
+        "10.30.0.5": asked, "10.30.0.6": None,
+    }  # fmt: skip
+
+
 async def test_resume_scans_a_host_through_the_name_still_in_scope(tmp_path: Path) -> None:
     dns = {"db.lab.test": ["10.30.0.5"], "web.lab.test": ["10.30.0.5"]}
     h = Harness(tmp_path, ["db.lab.test", "web.lab.test"], up=["10.30.0.5"], dns=dns)

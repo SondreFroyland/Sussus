@@ -20,7 +20,7 @@ echo, fetch Sussus's callback URL, read a known file) at ``active`` and ``full``
 from __future__ import annotations
 
 import ipaddress
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal
 from urllib.parse import SplitResult, urlsplit
@@ -276,6 +276,22 @@ class WebConfig(_Model):
     callback: WebCallback = WebCallback()
     targets: tuple[WebTarget, ...] = Field(default=(), max_length=50)
     limits: WebLimits = WebLimits()
+
+    def excluded_at(self, hosts: Collection[str], port: int, site: str = "") -> tuple[str, ...]:
+        """The paths never to be requested from the service on ``port`` of a host that is
+        known as ``hosts`` (its address and its names). Asked by one name, ``site``, those of
+        every application of that name count, and those of the host's applications on both
+        80 and 443: one application often answers to all names, on http and https alike."""
+
+        def same(at: int) -> bool:
+            return at == port or (bool(site) and {at, port} == {80, 443})
+
+        there = [
+            t
+            for t in self.targets
+            if t.origin.host == site or (t.origin.host in hosts and same(t.origin.port))
+        ]
+        return tuple(dict.fromkeys(path for t in there for path in t.exclude))
 
     @model_validator(mode="after")
     def _consistent(self) -> WebConfig:

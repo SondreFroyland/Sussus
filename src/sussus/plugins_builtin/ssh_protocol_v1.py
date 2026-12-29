@@ -198,8 +198,10 @@ class SshProtocolV1(Plugin):
     async def run(self, ctx: ProbeContext) -> list[Observation]:
         try:
             version, ident, _ = await converse(ctx, kexinit=False)
-        except SshError:
-            return []
+        except SshError as exc:
+            # Also "Exceeded MaxStartups" and "Not allowed at this time", which sshd
+            # writes instead of its identification when it turns a connection away.
+            return self.no_answer(ctx.service, f"no complete SSH answer: {exc}")
         if not version.startswith("1."):
             return []
         what = "protocol 1 as well as protocol 2" if version == "1.99" else "only protocol 1"

@@ -64,20 +64,20 @@ def write_reports(
     """Build the report of ``scan_id`` and write it in ``formats``. ``store`` stays open."""
     eng = loaded.engagement
     try:
-        comparison = None
-        if baseline is not None:
-            comparison = diff_scans(
-                ScanSnapshot.from_store(store, baseline), ScanSnapshot.from_store(store, scan_id)
+        with store.snapshot():  # the two parts tell of the same state
+            comparison = None
+            if baseline is not None:
+                old = ScanSnapshot.from_store(store, baseline)
+                comparison = diff_scans(old, ScanSnapshot.from_store(store, scan_id))
+            data = build_report(
+                store,
+                scan_id,
+                lang=lang,
+                plugins=plugins,
+                now=datetime.now(UTC),
+                engagement_file=loaded.raw,
+                diff=comparison,
             )
-        data = build_report(
-            store,
-            scan_id,
-            lang=lang,
-            plugins=plugins,
-            now=datetime.now(UTC),
-            engagement_file=loaded.raw,
-            diff=comparison,
-        )
     except (sqlite3.Error, ValueError) as exc:
         raise ReportError(f"cannot read scan data: {exc}") from exc
     stem = report_stem(eng.info.id, scan_id, lang)

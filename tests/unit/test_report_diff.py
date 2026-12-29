@@ -27,7 +27,9 @@ from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.matching.windows import EOL_PLUGIN_ID as WINDOWS_EOL
 from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV
+from sussus.matching.windows import NO_SMBV1, OTHER_SERVER, UNNAMED_SERVER
 from sussus.matching.windows import VIA_PLUGIN_ID as WINDOWS_VIA
+from sussus.plugins_builtin import couchdb_no_auth
 from sussus.report import diff
 from sussus.report.diff import (
     Change,
@@ -36,9 +38,13 @@ from sussus.report.diff import (
     diff_scans,
     diff_to_dict,
     render_diff_text,
+    shown_gone,
 )
 from sussus.report.i18n import reason_label
 from sussus.store.db import EngagementStore, ScanRecord, TriageRecord
+from sussus.web.intrusive import REMOTE_INCLUDE
+from sussus.web.probes import STORED
+from sussus.web.submit import CSRF, STORED_XSS
 
 NOW = datetime(2026, 12, 3, 12, 0, tzinfo=UTC)
 HOST = "10.0.0.5"
@@ -76,6 +82,10 @@ def finding(
     )
 
 
+def component(product: str, version: str, port: int, by: str) -> ComponentSeen:
+    return ComponentSeen(host=HOST, port=port, product=product, version=version, plugin_id=by)
+
+
 def run(
     plugin_id: str = "redis-no-auth",
     status: CheckStatus = "ran",
@@ -95,6 +105,12 @@ def host(*ports: int | Service, complete: bool = True, engine: str = "nmap") -> 
     )
 
 
+def web_service(name: str, *products: str) -> Service:
+    """A web server that shows ``products`` ("vendor:product:version") as CPEs."""
+    cpes = tuple(f"cpe:2.3:a:{product}:*:*:*:*:*:*:*" for product in products)
+    return Service(port=80, name="http", product=name, cpe23=cpes)
+
+
 def snapshot(
     scan_id: str,
     *,
@@ -103,6 +119,7 @@ def snapshot(
     runs: list[CheckRun] | None = None,
     info: dict[str, Any] | None = None,
     engine: str = "nmap",
+    ssh_hosts: dict[str, dict[str, Any]] | None = None,
 ) -> ScanSnapshot:
     record = ScanRecord(
         id=scan_id,
@@ -120,6 +137,7 @@ def snapshot(
         hosts=[host(6379)] if hosts is None else hosts,
         findings=findings or [],
         check_runs=runs or [],
+        ssh_hosts=ssh_hosts or {},
     )
 
 
@@ -252,6 +270,16 @@ class TestCoverageRules:
         entry = gone(old, new)
         assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "port_not_in_scan")
 
+    def test_a_udp_port_is_closed_only_when_udp_was_scanned(self) -> None:
+        """The same port list with root and without: the second scan sent no UDP."""
+        found = finding("nfs-exports", proto="udp", port=111)
+        old = snapshot("old", findings=[found], hosts=[host(Service(port=111, proto="udp"))])
+        entry = gone(old, snapshot("new", hosts=[host(22)]))
+        assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "port_not_in_scan")
+        scanned = host(22).model_copy(update={"udp_ports": (53, 111)})
+        entry = gone(old, snapshot("new", hosts=[scanned]))
+        assert (entry.change, entry.reason) == (Change.CLOSED, "port_closed")
+
     def test_tls_seen_differently_is_not_closed(self) -> None:
         # Nmap saw TLS on 443; the connect engine did not, so the web check spoke
         # plain HTTP to a TLS port and "ran" without seeing anything.
@@ -302,21 +330,26 @@ class TestCoverageRules:
         entry = gone(snapshot("old", findings=[f]), snapshot("new", runs=runs))
         assert (entry.change, entry.reason) == (Change.CLOSED, "check_ran")
 
-    def test_per_host_check_still_reporting_on_another_port_is_not_closed(self) -> None:
-        # 139 opened: the SMB check now answers there and only records "ran" on 445.
-        old = snapshot("old", findings=[finding("smbv1-enabled", port=445)], hosts=[host(445)])
+    @pytest.mark.parametrize(("before", "after"), [(445, 139), (139, 445)])
+    def test_per_host_check_still_reporting_on_another_port_is_not_closed(
+        self, before: int, after: int
+    ) -> None:
+        # The SMB check now answers on another port, and only records "ran" on the first.
+        old = snapshot(
+            "old", findings=[finding("smbv1-enabled", port=before)], hosts=[host(before)]
+        )
         runs = [
-            run("smbv1-enabled", port=139),
-            run("smbv1-enabled", port=445, detail="answered for the host on port 139"),
+            run("smbv1-enabled", port=after),
+            run("smbv1-enabled", port=before, detail=f"answered for the host on port {after}"),
         ]
-        moved = finding("smbv1-enabled", port=139)
+        moved = finding("smbv1-enabled", port=after)
         new = snapshot("new", findings=[moved], hosts=[host(139, 445)], runs=runs)
         result = diff_scans(old, new)
         assert only(result.of(Change.NEW)).finding is moved
         entry = only(result.of(Change.NOT_RETESTED))
         assert (entry.reason, entry.detail) == (
             "check_not_run",
-            "answered for the host on port 139, still reported there",
+            f"answered for the host on port {after}, still reported there",
         )
         assert result.of(Change.CLOSED) == []
 
@@ -407,6 +440,227 @@ class TestCoverageRules:
             "web-app-versions: no version reported",
         )
 
+    def test_a_component_match_needs_the_same_product_read_again(self) -> None:
+        """PHP hidden with expose_php=Off, WordPress still in the generator tag: the check
+        read a version, and not PHP's."""
+        php, wordpress = "php:php", "wordpress:wordpress"
+        runs = [run(MATCH_PLUGIN_ID, port=80), run("web-app-versions", port=80)]
+        old_match = finding(MATCH_PLUGIN_ID, port=80, via="web-app-versions")
+        for seen, was, reason, detail in (
+            (wordpress, php, "check_not_run", "web-app-versions: no version of php:php read"),
+            (php, php, "check_ran", ""),
+            (wordpress, "", "check_ran", ""),  # from before the component was stored
+        ):
+            f = old_match.model_copy(update={"component": was})
+            claim = finding("web-app-versions", port=80).model_copy(update={"component": seen})
+            new = snapshot("new", findings=[claim], hosts=[host(80)], runs=runs)
+            new.components.append(component(seen, "8.3.1", 80, "web-app-versions"))
+            entry = gone(snapshot("old", findings=[f], hosts=[host(80)]), new)
+            assert (entry.reason, entry.detail) == (reason, detail)
+
+    @pytest.mark.parametrize(
+        ("before", "after", "reason", "detail"),
+        [
+            ("2.4.48", "2.4", "check_not_run", "less of the version seen: 2.4.48 -> 2.4"),
+            ("2.4.48", "2", "check_not_run", "less of the version seen: 2.4.48 -> 2"),
+            ("2.4.48", "2.4.62", "check_ran", ""),
+            ("2.4.48", "2.4.4", "check_ran", ""),  # not a shorter spelling of 2.4.48
+            ("2.4", "2.4.62", "check_ran", ""),
+        ],
+    )
+    def test_a_shorter_version_is_no_upgrade(
+        self, before: str, after: str, reason: str, detail: str
+    ) -> None:
+        """``ServerTokens Minor``: "Apache/2.4" is in no range NVD lists."""
+
+        def httpd(version: str, product: str = "apache:http_server") -> Host:
+            return host(web_service(product, f"{product}:{version}"))
+
+        f = finding(MATCH_PLUGIN_ID, port=80)
+        runs = [run(MATCH_PLUGIN_ID, port=80)]
+        old = snapshot("old", findings=[f], hosts=[httpd(before)])
+        entry = gone(old, snapshot("new", hosts=[httpd(after)], runs=runs))
+        assert (entry.reason, entry.detail) == (reason, detail)
+        other = snapshot("new", hosts=[httpd("2", "f5:nginx")], runs=runs)
+        assert gone(old, other).reason == "check_ran"  # another product took the port
+
+    @pytest.mark.parametrize(
+        ("about", "after", "reason", "detail"),
+        [
+            # What Nmap 7.94 reports for "Apache", "Apache/2.4" and nothing, with
+            # "X-Powered-By: PHP/8.2.7" as before.
+            ("apache:http_server", "httpd php:php:8.2.7", "check_not_run", "no version of {} seen"),
+            ("apache:http_server", "httpd php:php:2.4", "check_not_run", "no version of {} seen"),
+            ("apache:http_server", " php:php:8.2.7", "check_not_run", "no version of {} seen"),
+            ("", "httpd php:php:8.2.7", "check_not_run", "no version of apache:http_server seen"),
+            ("php:php", "httpd php:php:8.2.9", "check_ran", ""),
+            ("php:php", "httpd php:php:9", "check_ran", ""),
+            (
+                "php:php",
+                "httpd php:php:2.4",  # Apache's version in PHP's place
+                "check_not_run",
+                "less of the version seen: 8.2.7 -> 2.4",
+            ),
+            # The header is gone, or PHP is: Sussus cannot tell.
+            (
+                "php:php",
+                "httpd apache:http_server:2.4.62",
+                "check_not_run",
+                "no version of {} seen",
+            ),
+            ("php:php", "nginx f5:nginx:1.27.5", "check_not_run", "no version of {} seen"),
+            ("apache:http_server", "nginx f5:nginx:1.27.5", "check_ran", ""),
+        ],
+    )
+    def test_one_product_of_a_service_does_not_speak_for_another(
+        self, about: str, after: str, reason: str, detail: str
+    ) -> None:
+        f = finding(MATCH_PLUGIN_ID, port=80, component=about)
+        runs = [run(MATCH_PLUGIN_ID, port=80)]
+        before = web_service("httpd", "apache:http_server:2.4.49", "php:php:8.2.7")
+        old = snapshot("old", findings=[f], hosts=[host(before)])
+        name, _, cpe = after.partition(" ")
+        entry = gone(old, snapshot("new", hosts=[host(web_service(name, cpe))], runs=runs))
+        assert (entry.reason, entry.detail) == (reason, detail.format(about))
+
+    @pytest.mark.parametrize(
+        ("check", "had", "has", "missing"),
+        [
+            (EOL_PLUGIN_ID, "eol nvd", "nvd", "eol"),
+            (EOL_PLUGIN_ID, "eol nvd", "eol", ""),
+            (MATCH_PLUGIN_ID, "cvelist kev nvd osv", "cvelist kev", "nvd, osv"),
+            (MATCH_PLUGIN_ID, "nvd", "nvd osv", ""),
+            (MATCH_PLUGIN_ID, "nvd eol", "nvd", ""),
+            (MATCH_PLUGIN_ID, "?", "kev", ""),  # the older scan did not say
+            (MATCH_PLUGIN_ID, "nvd", "?", ""),  # nor the newer
+            (WINDOWS_KEV, "kev nvd", "nvd", "kev"),
+            (WINDOWS_KEV, "kev nvd", "kev", "nvd"),
+            (WINDOWS_EOL, "eol", "kev", "eol"),
+        ],
+    )
+    def test_a_database_without_the_source_closes_nothing(
+        self, check: str, had: str, has: str, missing: str
+    ) -> None:
+        def info(sources: str) -> dict[str, Any]:
+            base: dict[str, Any] = {"checks_enabled": True, "ports": "top-1000"}
+            if sources == "?":
+                return base
+            states = [
+                {"source": s, "last_success": "2026-12-01T00:00:00+00:00", "records": 1}
+                for s in sources.split()
+            ]
+            # A source that was never synced is listed too.
+            return base | {"vulndb": [*states, {"source": "epss", "last_success": None}]}
+
+        via = WINDOWS_VIA if check.startswith("windows") else ""
+        cpe = "cpe:2.3:a:apache:http_server:2.4.62:*:*:*:*:*:*:*"
+        hosts = [host(Service(port=80, name="http", cpe23=(cpe,)))]
+        runs = [run(p, port=80) for p in (MATCH_PLUGIN_ID, EOL_PLUGIN_ID, WINDOWS_VIA)]
+        old = snapshot("old", findings=[finding(check, port=80, via=via)], info=info(had))
+        seen = [finding(WINDOWS_VIA, port=80)]
+        new = snapshot("new", findings=seen, hosts=hosts, runs=runs, info=info(has))
+        [entry] = [e for e in diff_scans(old, new).entries if e.change is not Change.NEW]
+        assert entry.reason == ("no_database" if missing else "check_ran")
+        assert entry.detail == missing
+
+    def test_an_older_copy_of_the_database_closes_nothing(self) -> None:
+        def info(**synced: str) -> dict[str, Any]:
+            states = [
+                {"source": s, "last_success": f"{at}T00:00:00+00:00"} for s, at in synced.items()
+            ]
+            return {"checks_enabled": True, "ports": "top-1000", "vulndb": states}
+
+        f = finding(MATCH_PLUGIN_ID, port=80)
+        hosts = [host(web_service("httpd", "apache:http_server:2.4.62"))]
+        runs = [run(MATCH_PLUGIN_ID, port=80)]
+        old = snapshot("old", findings=[f], info=info(nvd="2026-12-01", eol="2026-12-01"))
+        for new, reason, detail in (
+            (
+                info(nvd="2026-06-01"),
+                "no_database",
+                "nvd from 2026-06-01, the older scan's from 2026-12-01",
+            ),
+            (info(nvd="2026-12-01", eol="2026-06-01"), "check_ran", ""),  # eol is not its source
+            (info(nvd="2026-12-20"), "check_ran", ""),
+        ):
+            entry = gone(old, snapshot("new", hosts=hosts, runs=runs, info=new))
+            assert (entry.reason, entry.detail) == (reason, detail)
+
+    def test_an_openssh_server_is_judged_by_its_own_version(self) -> None:
+        """Microsoft's data only names its flaws: without it an old server is found too."""
+
+        def scan(name: str, synced: str, *found: Finding) -> ScanSnapshot:
+            source, _, day = synced.partition(" ")
+            state = {"source": source, "last_success": f"{day}T00:00:00+00:00"}
+            info = {"checks_enabled": True, "ports": "top-1000", "vulndb": [state]}
+            return snapshot(name, findings=list(found), hosts=[host(22)], runs=runs, info=info)
+
+        check = "windows-openssh-outdated"
+        f, runs = finding(check, port=22), [run(check, port=22)]
+        for before in ("msrc 2026-12-20", "nvd 2026-12-20"):
+            old = scan("old", before, f)
+            for after in ("msrc 2026-12-21", "msrc 2026-12-01", "nvd 2026-12-21"):
+                now = scan("new", after)
+                entry = gone(old, now)
+                assert (entry.change, entry.reason) == (Change.CLOSED, "check_ran")
+                assert shown_gone(f, old, now)
+
+    def test_looking_back_the_age_of_the_data_says_nothing(self) -> None:
+        """An earlier scan's data is always older than the scan's that asks."""
+
+        def scan(name: str, day: str, *found: Finding) -> ScanSnapshot:
+            state = {"source": "debian", "last_success": f"{day}T00:00:00+00:00"}
+            info = {"checks_enabled": True, "ports": "top-1000", "vulndb": [state]}
+            record = ssh_record() | {"matching": {"release": "debian:12", "data": True}}
+            return snapshot(
+                name, findings=list(found), hosts=[host(22)], ssh_hosts={HOST: record}, info=info
+            )
+
+        f = finding("ssh-package-update", port=None, via="ssh:dpkg")
+        now, earlier = scan("new", "2026-12-20", f), scan("old", "2026-12-01")
+        assert shown_gone(f, now, earlier)
+        assert gone(now, earlier).reason == "no_database"  # the other way round it does
+
+    def test_a_component_is_judged_by_the_database_its_check_had(self) -> None:
+        """An interrupted scan without a database, then ``db sync`` and a resume."""
+        when = "2026-12-01T00:00:00+00:00"
+        base: dict[str, Any] = {"checks_enabled": True, "ports": "top-1000"}
+        base["vulndb"] = [{"source": "eol", "last_success": when}]
+        check, php = "web-app-versions", "php:php"
+        f = finding(EOL_PLUGIN_ID, port=80, via=check, component=php)
+        hosts = [host(web_service("httpd", "apache:http_server:2.4.62"))]
+        runs = [run(p, port=80) for p in (EOL_PLUGIN_ID, check)]
+        seen = [finding(check, port=80, component=php)]
+        old = snapshot("old", findings=[f], info=base)
+        for during, reason in (
+            ({}, "no_database"),
+            ({"eol": when}, "check_ran"),
+            (None, "check_ran"),
+        ):
+            info = base if during is None else base | {"component_sources": during}
+            new = snapshot("new", findings=seen, hosts=hosts, runs=runs, info=info)
+            new.components.append(component(php, "8.3.1", 80, check))
+            [entry] = [e for e in diff_scans(old, new).entries if e.change is not Change.NEW]
+            assert entry.reason == reason, during
+
+    def test_a_closed_database_list_does_not_close_an_open_couchdb_database(self) -> None:
+        assert couchdb_no_auth.OPEN_TITLES == diff._COUCHDB_OPEN_TITLES
+        assert couchdb_no_auth.LIST_CLOSED == diff._COUCHDB_LIST_CLOSED
+        check = "couchdb-no-auth"
+        closed = [run(check, port=5984, detail=couchdb_no_auth.LIST_CLOSED)]
+        for title, runs, reason in (
+            (couchdb_no_auth.OPEN_TITLES[0], closed, "check_not_run"),
+            (couchdb_no_auth.OPEN_TITLES[1], closed, "check_not_run"),
+            (couchdb_no_auth.OPEN_TITLES[0], [run(check, port=5984)], "check_ran"),
+            ("CouchDB without an administrator", closed, "check_ran"),
+        ):
+            f = finding(check, port=5984, title=title)
+            new = snapshot("new", hosts=[host(5984)], runs=runs)
+            entry = gone(snapshot("old", findings=[f], hosts=[host(5984)]), new)
+            assert (entry.reason, entry.detail) == (
+                reason, runs[0].detail if reason == "check_not_run" else "",
+            ), title  # fmt: skip
+
     @pytest.mark.parametrize(
         ("seen", "reason"),
         [
@@ -446,10 +700,7 @@ class TestCoverageRules:
             # web-product reported something: that alone says nothing of the version.
             info = finding("web-product", port=3000)
             new = snapshot("new", findings=[info], hosts=[host(3000, 3001)], runs=runs)
-            new.components.extend(
-                ComponentSeen(host=HOST, port=port, product=product, version=version, plugin_id=by)
-                for product, version, port, by in seen
-            )
+            new.components.extend(component(*one) for one in seen)
             entry = gone(snapshot("old", findings=[f], hosts=[host(3000)]), new)
             assert entry.reason == reason, plugin_id
             assert (entry.change is Change.CLOSED) == (reason == "check_ran")
@@ -698,6 +949,38 @@ def test_web_snapshot_from_store(tmp_path: Path) -> None:
     assert snap.web_targets[WEB_TARGET]["checks"] == {}
 
 
+@pytest.mark.parametrize(
+    ("status", "stopped", "crawled"),
+    [
+        (200, "", True),
+        (404, "", True),
+        (500, "", True),  # the application's own error
+        (302, "", True),
+        (401, "", True),  # a page that asks for a login now
+        (0, "", False),
+        *[(status, "", False) for status in (429, 502, 503, 504)],
+        (302, "session_ended", False),
+        (401, "session_ended", False),
+        (200, "session_ended", True),  # crawled before the session ended
+    ],
+)
+def test_a_page_the_application_did_not_answer_was_not_crawled(
+    tmp_path: Path, status: int, stopped: str, crawled: bool
+) -> None:
+    store = EngagementStore(tmp_path / "e.sqlite")
+    scan = store.create_scan(engagement_id="E", engagement_sha256="a", operator="o", engine="x")
+    page = {"url": PAGE, "depth": 1, "status": status, "content_type": "", "sha256": "x"}
+    summary: dict[str, object] = {"label": WEB_TARGET, "checks": {}, "stopped": stopped}
+    store.save_web_target(scan, WEB_TARGET, summary, [page])
+    snap = ScanSnapshot.from_store(store, scan)
+    assert snap.web_pages == {WEB_TARGET: frozenset({PAGE} if crawled else ())}
+    assert snap.web_unanswered == {WEB_TARGET: frozenset(() if crawled else {PAGE})}
+    # Another page with the same masked URL was answered: which of them had the finding?
+    both = [page | {"status": 200}, page]
+    store.save_web_target(scan, WEB_TARGET, summary, both)
+    assert (PAGE in ScanSnapshot.from_store(store, scan).web_pages[WEB_TARGET]) == crawled
+
+
 def _probe_entry(probed: list[str] | None, *, pages: tuple[str, ...] = ()) -> DiffEntry:
     probe = web_finding("web-xss-reflected").model_copy(
         update={"location": "https://app.lab.test/shop/search?q=<5>", "parameter": "q"}
@@ -718,6 +1001,32 @@ def test_probe_finding_closes_only_when_its_parameter_was_probed_again() -> None
         assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "parameter_not_probed")
 
 
+def test_a_parameter_of_a_front_controller_closes_only_on_the_page_it_was_probed_on() -> None:
+    """/index.php?page=search&q= has the finding; the new scan met ?page=help&q= first."""
+    base = "https://app.lab.test/shop/index.php"
+    found, other = f"{base}?page=<6>&q=<1>", f"{base}?page=<4>&q=<1>"
+    longer = f"{base}?page=<6>&q=<2>"
+    probe = web_finding("web-xss-reflected").model_copy(
+        update={"location": found, "parameter": "q"}
+    )
+    key = "/shop/index.php?q"
+    for on, pages, unanswered, closed in (
+        (found, (found, other), (), True),
+        (other, (found, other), (), False),
+        (other, (other,), (found,), False),  # crawled, and a 503
+        (longer, (longer,), (), True),  # the page has another id now
+        (None, (found, other), (), True),  # a scan from before 2026-12-27 does not say
+    ):
+        new = web_scan("new", checks={"web-xss-reflected": "ran"}, pages=pages)
+        new = dataclasses.replace(new, web_unanswered={WEB_TARGET: frozenset(unanswered)})
+        new.web_targets[WEB_TARGET]["probes"] = {"probed": [key]}
+        if on is not None:
+            new.web_targets[WEB_TARGET]["probes"]["probed_on"] = {key: on}
+        (entry,) = diff_scans(web_scan("old", findings=[probe]), new).entries
+        assert (entry.change is Change.CLOSED) == closed, (on, pages)
+        assert closed or entry.reason == "parameter_not_probed"
+
+
 def test_dom_finding_closes_only_when_the_page_was_loaded_in_the_browser_again() -> None:
     dom = web_finding("web-xss-dom")
     for visited, change in (([PAGE], Change.CLOSED), ([], Change.NOT_RETESTED)):
@@ -728,13 +1037,19 @@ def test_dom_finding_closes_only_when_the_page_was_loaded_in_the_browser_again()
 
 
 def _intrusive_entry(
-    check: str, confidence: str, *, probes: list[str], intrusive: list[str] | None
+    check: str,
+    confidence: str,
+    *,
+    probes: list[str],
+    intrusive: list[str] | None,
+    excerpt: str = "signature: /etc/passwd",
 ) -> DiffEntry:
     found = web_finding(check).model_copy(
         update={
             "location": "https://app.lab.test/shop/item?id=<1>",
             "parameter": "id",
             "confidence": Confidence(confidence),
+            "evidence": Evidence(summary="seen", excerpt=excerpt),
         }
     )
     new = web_scan("new", checks={check: "ran"})
@@ -751,7 +1066,7 @@ def test_intrusive_finding_closes_only_when_probed_by_intrusive_probes_again() -
         ("web-sqli", "confirmed"),
         ("web-command-injection", "confirmed"),
         ("web-path-traversal", "confirmed"),  # a file read
-        ("web-file-inclusion", "confirmed"),  # a remote include
+        ("web-file-inclusion", "confirmed"),  # a file read
     ):
         entry = _intrusive_entry(check, confidence, probes=key, intrusive=key)
         assert entry.change == Change.CLOSED, entry
@@ -768,6 +1083,12 @@ def test_an_ssrf_finding_is_never_closed() -> None:
     the listener's limits) is not proof the hole is gone."""
     key = ["/shop/item?id"]
     entry = _intrusive_entry("web-ssrf", "confirmed", probes=key, intrusive=key)
+    assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "callback_not_proof")
+    # A remote include is seen the same way: the listener's port was taken in the newer scan.
+    remote = f"{REMOTE_INCLUDE}; call from: 10.0.0.5"
+    entry = _intrusive_entry(
+        "web-file-inclusion", "confirmed", probes=key, intrusive=key, excerpt=remote
+    )
     assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "callback_not_proof")
 
 
@@ -793,16 +1114,129 @@ def _form_entry(check: str, sections: dict[str, list[str]]) -> DiffEntry:
 
 def test_a_form_finding_closes_only_when_that_form_field_was_probed_again() -> None:
     form_key = ["POST /shop/comment?text"]
-    entry = _form_entry("web-xss-stored", {"forms": form_key})
+    entry = _form_entry("web-xss-reflected-post", {"forms": form_key})
     assert entry.change == Change.CLOSED, entry
     # A query parameter of the same name on the action path is another input.
-    entry = _form_entry("web-xss-stored", {"probes": ["/shop/comment?text"], "forms": []})
+    entry = _form_entry("web-xss-reflected-post", {"probes": ["/shop/comment?text"], "forms": []})
     assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "parameter_not_probed")
     # Intrusive findings of a form need the forms' intrusive section.
     entry = _form_entry("web-sqli", {"forms": form_key})
     assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "parameter_not_probed")
     entry = _form_entry("web-sqli", {"forms": form_key, "forms_intrusive": form_key})
     assert entry.change == Change.CLOSED
+
+
+@pytest.mark.parametrize("check", [STORED_XSS, STORED])
+def test_stored_script_is_closed_only_when_it_was_looked_for_to_the_end(check: str) -> None:
+    """The form budget was spent before the confirmation, and the finding was "closed"."""
+    form = check == STORED_XSS
+    key = "POST /shop/comment?text" if form else "/shop/comment?text"
+    shown = "https://app.lab.test/shop/list?page=<1>"
+    evidence = (
+        Evidence(
+            summary=f"The form field 'text' (https://app.lab.test/shop/comment) is stored and "
+            f"shown on {shown} in the text of an element; the characters came back.",
+            excerpt="is stored and shown on /elsewhere in ",  # the page's own words
+            request="POST https://app.lab.test/shop/comment",
+        )
+        if form
+        else Evidence(summary="A marker came back.", excerpt=f"seen on: {shown}")
+    )
+    found = web_finding(check).model_copy(
+        update={"location": f"{WEB_TARGET}comment", "parameter": "text", "evidence": evidence}
+    )
+    done: dict[str, Any] = {
+        "probed": [key], "stopped": "", "not_refetched": 0, "stored_unconfirmed": [],
+    }  # fmt: skip
+
+    def entry(section: dict[str, Any], pages: tuple[str, ...] = (WEB_TARGET, shown)) -> DiffEntry:
+        new = web_scan("new", checks={check: "ran"}, pages=pages)
+        new.web_targets[WEB_TARGET]["forms" if form else "probes"] = section
+        [only_one] = diff_scans(web_scan("old", findings=[found]), new).entries
+        return only_one
+
+    assert entry(done).change is Change.CLOSED
+    assert entry(done, pages=(f"{WEB_TARGET}list",)).change is Change.CLOSED
+    for section, pages, why in (
+        (done | {"stopped": "budget"}, (shown,), "stopped before"),
+        (done | {"not_refetched": 1}, (shown,), "not every page answered"),
+        ({"probed": [key], "stopped": ""}, (shown,), "not every page answered"),  # older
+        (done | {"stored_unconfirmed": [f"{key} -> /shop/list"]}, (shown,), "the confirmation"),
+        (done, (WEB_TARGET,), "the page that showed the text"),
+    ):
+        got = entry(section, pages)
+        assert (got.change, got.reason) == (Change.NOT_RETESTED, "check_not_run"), section
+        assert got.detail.startswith(why)
+    for other in ("POST /shop/comment?texts -> /shop/list", f"{key} -> /shop/comment"):
+        assert entry(done | {"stored_unconfirmed": [other]}).change is Change.CLOSED, other
+    # The budget ended in the CSRF check, after this one.
+    ended = done | {"stopped": "budget", "stored_looked_for": True}
+    assert entry(ended).change is Change.CLOSED
+    assert entry(done | {"probed": []}).reason == "parameter_not_probed"
+
+
+def test_text_seen_in_the_answer_to_a_form_is_closed_when_the_form_was_sent_again() -> None:
+    action = "https://app.lab.test/shop/comment?post=<2>"
+    evidence = Evidence(
+        summary="A marker came back.",
+        excerpt=f"seen on: POST {action}",
+        request=f"POST {action} (t)",
+    )
+    found = web_finding(STORED).model_copy(update={"parameter": "t", "evidence": evidence})
+    done = {
+        "probed": ["POST /shop/comment?t"], "stopped": "", "not_refetched": 0,
+        "stored_unconfirmed": [], "stored_looked_for": True,
+    }  # fmt: skip
+    for forms, closed in (
+        ([action], True),
+        ([action.replace("<2>", "<3>")], True),
+        (["https://app.lab.test/shop/other"], False),
+    ):
+        new = web_scan("new", checks={STORED: "ran"})
+        new.web_targets[WEB_TARGET]["forms"] = done | {"forms": forms}
+        (entry,) = diff_scans(web_scan("old", findings=[found]), new).entries
+        assert (entry.change is Change.CLOSED) == closed, forms
+
+
+def test_a_csrf_finding_follows_an_action_whose_id_has_grown() -> None:
+    def action(post: int, page: int = 7) -> str:
+        return f"https://app.lab.test/shop/index.php?page=<{page}>&post=<{post}>"
+
+    evidence = Evidence(summary="accepted", request=f"POST {action(2)}")
+    found = web_finding(CSRF).model_copy(update={"evidence": evidence})
+    for forms, answered, pages, closed in (
+        ([action(2)], [action(2)], (), True),
+        ([action(3)], [action(3)], (PAGE,), True),
+        ([action(3)], [action(3)], (), False),  # the form's page was not read
+        ([action(3)], [], (PAGE,), False),
+        ([action(3), action(3, 9)], [action(3)], (PAGE,), False),  # which of the two is it?
+        ([action(2), action(2)], [action(2)], (), False),
+        ([f"{action(3)}&x=<1>"], [f"{action(3)}&x=<1>"], (PAGE,), False),
+    ):
+        new = web_scan("new", checks={CSRF: "ran"}, pages=pages)
+        new.web_targets[WEB_TARGET]["forms"] = {"forms": forms, "csrf_answered": answered}
+        (entry,) = diff_scans(web_scan("old", findings=[found]), new).entries
+        assert (entry.change is Change.CLOSED) == closed, (forms, answered)
+
+
+def test_a_csrf_finding_is_closed_only_when_its_form_was_submitted_again() -> None:
+    action = "https://app.lab.test/shop/comment"
+    found = web_finding(CSRF).model_copy(
+        update={"evidence": Evidence(summary="accepted", request=f"POST {action}")}
+    )
+    for forms, closed in (
+        ({"csrf_answered": [action], "csrf_tested": 1}, True),
+        ({"csrf_answered": [f"{action}s"], "csrf_tested": 1}, False),
+        ({"csrf_answered": [], "csrf_tested": 1}, False),  # a 429, or an error
+        ({"csrf_tested": 1}, False),  # a scan from before 2026-12-27 does not say
+        (None, False),  # the form is no longer in forms.allow
+    ):
+        new = web_scan("new", checks={CSRF: "ran"})
+        if forms is not None:
+            new.web_targets[WEB_TARGET]["forms"] = {"forms": [action], **forms}
+        (entry,) = diff_scans(web_scan("old", findings=[found]), new).entries
+        assert (entry.change is Change.CLOSED) == closed, forms
+        assert closed or entry.reason == "check_not_run"
 
 
 # -- authenticated (SSH) findings: rules S1-S5 ----------------------------------------
@@ -898,6 +1332,29 @@ def test_ssh_rules() -> None:
     assert ssh_gone(ssh_finding(package="linux"), ssh_record()).change is Change.CLOSED
 
 
+def test_ssh_findings_need_advisories_as_new_as_the_older_scans() -> None:
+    def info(**synced: str) -> dict[str, Any]:
+        return {"vulndb": [{"source": s, "last_success": at} for s, at in synced.items()]}
+
+    upstream = finding("ssh-package-upstream-fix", port=None, via="ssh:rpm")
+    cases = [
+        (ssh_finding(), info(debian="2026-06-01"), "no_database"),
+        (ssh_finding("kernel-reboot-pending"), info(debian="2026-06-01"), "no_database"),
+        (ssh_finding(), info(debian="2026-12-02", eol="2026-06-01"), "check_ran"),
+        (ssh_finding("os-eol"), info(debian="2026-06-01", eol="2026-12-01"), "check_ran"),
+        (ssh_finding("os-eol"), info(debian="2026-12-01"), "no_database"),
+        (upstream, info(redhat="2026-06-01"), "no_database"),
+    ]
+    was = info(debian="2026-12-01", eol="2026-12-01", redhat="2026-12-01")
+    for old_finding, now, reason in cases:
+        commands = [*ssh_record()["commands"], {"id": "rpm", "exit_status": 0}]
+        matching = ssh_record()["matching"] | {"upstream_fixes": []}
+        record = ssh_record(commands=commands, matching=matching)
+        new = dataclasses.replace(snapshot("new", info=now), ssh_hosts={HOST: record})
+        entry = gone(snapshot("old", findings=[old_finding], info=was), new)
+        assert entry.reason == reason, (old_finding.plugin_id, now)
+
+
 def test_red_hat_fallback_rule_su() -> None:
     """docs/ssh-rhel-fallback.md: a fallback finding closes when Red Hat's data was
     read again, and says so when the rebuild's own advisory took over."""
@@ -960,6 +1417,28 @@ def test_config_findings_rule_sc() -> None:
         "config_not_checked", "/etc/ssh/sshd_config is not readable",
     )  # fmt: skip
     assert ssh_gone(writable, ssh_record(config=unreadable)).change is Change.CLOSED
+
+
+def test_an_sshd_finding_is_not_closed_by_a_file_that_could_not_be_read() -> None:
+    root = finding("sshd-permit-root-login", port=None, via="ssh:sshd-config")
+    writable = finding("world-writable-system-path", port=None, via="ssh:world-writable")
+    closed = "/etc/ssh/sshd_config.d/50-cloud-init.conf"
+    values = {"permitrootlogin": {"value": "no", "unread_before": closed}}
+    config: dict[str, Any] = {
+        "sshd": {"checked": True, "values": values},
+        "world_writable": {"checked": True},
+    }
+    entry = ssh_gone(root, ssh_record(config=config))
+    assert (entry.change, entry.reason, entry.detail) == (
+        Change.NOT_RETESTED, "config_not_checked",
+        f"{closed} not read, and a value there comes first",
+    )  # fmt: skip
+    assert ssh_gone(writable, ssh_record(config=config)).change is Change.CLOSED
+    # sshd -T prints what is in force, and a file read first wins over the closed one.
+    effective = config | {"sudo": {"sshd": {"checked": True}}}
+    assert ssh_gone(root, ssh_record(config=effective)).change is Change.CLOSED
+    read = config | {"sshd": {"checked": True, "values": {"permitrootlogin": {"value": "no"}}}}
+    assert ssh_gone(root, ssh_record(config=read)).change is Change.CLOSED
 
 
 def test_ssh_snapshot_from_store(tmp_path: Path) -> None:
@@ -1030,6 +1509,206 @@ class TestWindowsFindings:
         runs = [run(MATCH_PLUGIN_ID, port=445), run(WINDOWS_VIA, port=445)]
         entry = self.entry(runs=runs, reported=False)
         assert entry.detail == f"{WINDOWS_VIA}: no version reported"
+
+    @pytest.mark.parametrize("check", sorted(diff._ABOUT_A_NAME))
+    @pytest.mark.parametrize(
+        ("names", "resolved", "reason", "detail"),
+        [
+            (("a.lab.test",), ["a.lab.test"], "check_ran", ""),
+            # Nmap's own name for the host is not one the checks use.
+            (("ptr.lab.test", "a.lab.test"), ["a.lab.test"], "check_ran", ""),
+            # A name added to the scope is used from then on.
+            (
+                ("b.lab.test", "a.lab.test"),
+                ["a.lab.test", "b.lab.test"],
+                "name_not_checked",
+                "a.lab.test; checked: b.lab.test",
+            ),
+            # Scans from before 2026-12-27 say "ran" without a name.
+            ((), [], "name_not_checked", "a.lab.test; checked: no name"),
+            (("a.lab.test",), [], "name_not_checked", "a.lab.test; checked: no name"),
+            (("a.lab.test",), None, "check_ran", ""),  # from before the names were stored
+            ((), None, "name_not_checked", "a.lab.test; checked: no name"),
+        ],
+    )
+    def test_a_check_about_a_name_closes_only_that_name(
+        self,
+        check: str,
+        names: tuple[str, ...],
+        resolved: list[str] | None,
+        reason: str,
+        detail: str,
+    ) -> None:
+        about = finding(check, port=443).model_copy(update={"hostname": "a.lab.test"})
+        info: dict[str, Any] = {"checks_enabled": True, "ports": "top-1000"}
+        if resolved is not None:
+            info["resolved_names"] = {name: [HOST] for name in resolved}
+        new = snapshot(
+            "new",
+            hosts=[host(443).model_copy(update={"hostnames": names})],
+            runs=[run(check, port=443)],
+            info=info,
+        )
+        entry = gone(snapshot("old", findings=[about], hosts=[host(443)]), new)
+        assert (entry.reason, entry.detail) == (reason, detail)
+        assert entry.change is (Change.CLOSED if reason == "check_ran" else Change.NOT_RETESTED)
+
+    @pytest.mark.parametrize(
+        ("recorded", "resolved", "reason", "detail"),
+        [
+            ({HOST: "a.lab.test"}, [], "check_ran", ""),  # asked before a resume lost the name
+            ({HOST: "b.lab.test"}, ["a.lab.test"], "name_not_checked",
+             "a.lab.test; checked: b.lab.test"),
+            ({HOST: None}, ["a.lab.test"], "name_not_checked", "a.lab.test; checked: no name"),
+            ({"10.0.0.6": "b.lab.test"}, ["a.lab.test"], "check_ran", ""),  # no record: names
+        ],
+    )  # fmt: skip
+    def test_the_name_recorded_when_the_checks_ran_decides(
+        self, recorded: dict[str, str | None], resolved: list[str], reason: str, detail: str
+    ) -> None:
+        about = finding("tls-weak-key", port=443).model_copy(update={"hostname": "a.lab.test"})
+        info: dict[str, Any] = {
+            "checks_enabled": True,
+            "ports": "top-1000",
+            "resolved_names": {name: [HOST] for name in resolved},
+            "checked_names": recorded,
+        }
+        named = host(443).model_copy(update={"hostnames": ("a.lab.test",)})
+        new = snapshot("new", hosts=[named], runs=[run("tls-weak-key", port=443)], info=info)
+        entry = gone(snapshot("old", findings=[about], hosts=[host(443)]), new)
+        assert (entry.reason, entry.detail) == (reason, detail)
+
+    def test_a_finding_without_a_name_says_so(self) -> None:
+        """The scope named the address only; now it names the host, and the server picks its
+        certificate by that name."""
+        info = {"checks_enabled": True, "checked_names": {HOST: "a.lab.test"}}
+        runs = [run("tls-cert-expired", port=443)]
+        new = snapshot("new", hosts=[host(443)], runs=runs, info=info)
+        old = snapshot("old", findings=[finding("tls-cert-expired", port=443)], hosts=[host(443)])
+        entry = gone(old, new)
+        assert (entry.reason, entry.detail) == (
+            "name_not_checked", "no name; checked: a.lab.test",
+        )  # fmt: skip
+
+    def test_a_certificate_mismatch_for_another_name_is_another_finding(self) -> None:
+        def scan(which: str, name: str | None, check: str, cert: str) -> ScanSnapshot:
+            seen = Evidence(summary="seen", excerpt=cert)
+            f = finding(check, port=443).model_copy(update={"hostname": name, "evidence": seen})
+            info = {"checks_enabled": True, "checked_names": {HOST: name}}
+            runs = [run(check, port=443)]
+            return snapshot(which, findings=[f], hosts=[host(443)], runs=runs, info=info)
+
+        def changes(
+            before: str | None, after: str, check: str, *certs: str
+        ) -> list[tuple[Any, ...]]:
+            old_cert, new_cert = certs or ("CN=x", "CN=x")
+            result = diff_scans(
+                scan("old", before, check, old_cert), scan("new", after, check, new_cert)
+            )
+            return [(e.change, e.finding.hostname, e.reason, e.detail) for e in result.entries]
+
+        mismatch = "tls-cert-hostname-mismatch"
+        another = [
+            (Change.NEW, "b.lab.test", "", "b.lab.test"),
+            (Change.NOT_RETESTED, "a.lab.test", "name_not_checked",
+             "a.lab.test; checked: b.lab.test"),
+        ]  # fmt: skip
+        assert changes("a.lab.test", "b.lab.test", mismatch) == another
+        same = [(Change.UNCHANGED, "b.lab.test", "", "")]
+        assert changes("b.lab.test", "b.lab.test", mismatch) == same
+        assert changes(None, "b.lab.test", mismatch) == same
+        for check in ("tls-cert-expired", "tls-cert-self-signed", "tls-weak-key"):
+            # One certificate for both names is one finding; one for each is two.
+            assert changes("a.lab.test", "b.lab.test", check) == same
+            assert changes("a.lab.test", "b.lab.test", check, "CN=a", "CN=b") == another
+            assert changes("b.lab.test", "b.lab.test", check, "CN=a", "CN=b") == same
+        assert changes("a.lab.test", "b.lab.test", "tls-weak-cipher", "RC4", "3DES") == same
+        old = scan("old", "a.lab.test", mismatch, "x")
+        text = render_diff_text(diff_scans(old, scan("new", "b.lab.test", mismatch, "x")))
+        assert "tls-cert-hostname-mismatch  A finding (b.lab.test)\n" in text
+
+    @pytest.mark.parametrize("check", sorted(diff._FOLLOWS_A_NAME))
+    def test_a_redirect_to_a_name_that_left_the_scope_is_not_followed(self, check: str) -> None:
+        def scan(which: str, name: str | None, findings: list[Finding]) -> ScanSnapshot:
+            info = {"checks_enabled": True, "checked_names": {HOST: name}}
+            runs = [run(check, port=80), run(MATCH_PLUGIN_ID, port=80)]
+            return snapshot(which, findings=findings, hosts=[host(80)], runs=runs, info=info)
+
+        derived = finding(MATCH_PLUGIN_ID, port=80, via=check)
+        # Nmap's reverse name is not one the check asked about.
+        found = [f.model_copy(update={"hostname": "ptr.isp.test"})
+                 for f in (finding(check, port=80), derived)]  # fmt: skip
+        for f in found:
+            if f.via and f.via != "web-js-libraries":
+                continue
+            lost = gone(scan("old", "a.lab.test", [f]), scan("new", None, []))
+            assert (lost.reason, lost.detail) == (
+                "name_not_checked", "a.lab.test; checked: no name",
+            )  # fmt: skip
+            for name in (None, "a.lab.test"):
+                assert gone(scan("old", name, [f]), scan("new", "a.lab.test", [])).reason == (
+                    "check_ran"
+                )
+
+    @pytest.mark.parametrize("check", sorted(diff._PER_HOST))
+    def test_a_per_host_finding_is_not_gone_with_one_port(self, check: str) -> None:
+        """139 was closed; the same check could not tell on 445, or still reports there."""
+        old = snapshot("old", findings=[finding(check, port=139)], hosts=[host(139, 445)])
+
+        def new(status: CheckStatus, *findings: Finding) -> ScanSnapshot:
+            runs = [run(check, status, port=445, detail="no answer")]
+            info = {"checks_enabled": True, "ports": "139,445"}
+            return snapshot("new", findings=list(findings), hosts=[host(445)], runs=runs, info=info)
+
+        entry = gone(old, new("no_result"))
+        assert (entry.change, entry.reason, entry.detail) == (
+            Change.NOT_RETESTED, "check_not_run",
+            f"port closed; {check} on port 445: no_result: no answer",
+        )  # fmt: skip
+        entry = gone(old, new("ran", finding(check, port=445)))
+        assert (entry.reason, entry.detail) == (
+            "check_not_run", "port closed; still reported on port 445",
+        )  # fmt: skip
+        assert gone(old, new("ran")).reason == "port_closed"
+
+    def test_a_server_that_hides_its_name_closes_no_ms15_034(self) -> None:
+        old = snapshot("old", findings=[finding("http-ms15-034", port=80)], hosts=[host(80)])
+        for detail, reason in ((UNNAMED_SERVER, "check_not_run"), (OTHER_SERVER, "check_ran")):
+            runs = [run("http-ms15-034", port=80, detail=detail)]
+            entry = gone(old, snapshot("new", hosts=[host(80)], runs=runs))
+            assert entry.reason == reason
+
+    def test_eternalblue_is_not_closed_while_smbv1_is_still_found(self) -> None:
+        old = snapshot("old", findings=[finding("smb-ms17-010", port=445)], hosts=[host(445)])
+        runs = [run("smb-ms17-010", port=445, detail=NO_SMBV1), run("smbv1-enabled", port=445)]
+        found = [finding("smbv1-enabled", port=445)]
+        entry = gone(old, snapshot("new", findings=found, hosts=[host(445)], runs=runs))
+        assert (entry.reason, entry.detail) == (
+            "check_not_run", "no SMBv1 server answered, but smbv1-enabled found SMBv1",
+        )  # fmt: skip
+        assert gone(old, snapshot("new", hosts=[host(445)], runs=runs)).reason == "check_ran"
+
+    @pytest.mark.parametrize("ports", [(445,), (139,)], ids=["same-port", "port-closed"])
+    def test_a_guess_that_was_confirmed_is_not_closed(self, ports: tuple[int, ...]) -> None:
+        guess = finding(WINDOWS_KEV, port=445, via=WINDOWS_VIA).model_copy(
+            update={"cve": ("CVE-2017-0144",)}
+        )
+        old = snapshot("old", findings=[guess], hosts=[host(445)])
+        runs = [run(MATCH_PLUGIN_ID, port=445), run(WINDOWS_VIA, port=445)]
+        seen = [finding(WINDOWS_VIA, port=ports[0])]
+        direct = finding("smb-ms17-010", port=ports[0], title="EternalBlue")
+        info = {"checks_enabled": True, "ports": "139,445"}
+
+        def new(*findings: Finding) -> ScanSnapshot:
+            return snapshot("new", findings=list(findings), hosts=[host(*ports)], runs=runs,
+                            info=info)  # fmt: skip
+
+        entry = gone(old, new(*seen, direct))
+        assert (entry.change, entry.reason, entry.detail) == (
+            Change.NOT_RETESTED, "found_directly", "EternalBlue",
+        )  # fmt: skip
+        # The spooler guess has no direct test that names its CVE.
+        assert gone(old, new(*seen)).reason != "found_directly"
 
     def test_a_guess_set_aside_is_not_closed(self) -> None:
         """CVE-2025-33073 on a DC that requires SMB signing: the newer scan lists it in the
@@ -1384,3 +2063,496 @@ def test_windows_eol_from_a_login_rules() -> None:
         assert (entry.change, entry.reason) == (Change.NOT_RETESTED, reason), record
     entry = ssh_gone(windows_eol(login=True), windows_record())
     assert (entry.change, entry.reason) == (Change.CLOSED, "check_ran")
+
+
+# -- Windows updates (rule WU) and the guesses a login answered ----------------------------
+
+
+def updates_record(**matching: Any) -> dict[str, Any]:
+    record = windows_record()
+    record["commands"].append(
+        {"id": "win-packages", "exit_status": 0, "error": None, "truncated": False}
+    )
+    judged = {"checked": True, "reason": "", "undecided": []}
+    return record | {
+        "matching": record["matching"] | {"updates": judged, "dotnet": dict(judged)} | matching
+    }
+
+
+def updates_finding(plugin_id: str = "windows-update-missing", *cves: str) -> Finding:
+    via = "ssh:win-build" if plugin_id == "windows-update-missing" else "ssh:win-packages"
+    return finding(plugin_id, port=None, via=via, title=f"{plugin_id} {cves}").model_copy(
+        update={"cve": cves, "id": f"{plugin_id}-{'-'.join(cves)}"}
+    )
+
+
+@pytest.mark.parametrize(
+    ("plugin_id", "part"),
+    [("windows-update-missing", "updates"), ("windows-dotnet-missing", "dotnet")],
+)
+def test_windows_updates_rule_wu(plugin_id: str, part: str) -> None:
+    old = updates_finding(plugin_id, "CVE-2026-1001", "CVE-2026-1002")
+
+    def entry(record: dict[str, Any] | None, *new: Finding) -> tuple[Change, str, str]:
+        hosts = {} if record is None else {HOST: record}
+        result = diff_scans(
+            snapshot("old", findings=[old], hosts=[host()]),
+            snapshot("new", findings=list(new), hosts=[host()], ssh_hosts=hosts),
+        )
+        (gone_,) = [e for e in result.entries if e.finding.id == old.id]
+        return gone_.change, gone_.reason, gone_.detail
+
+    assert entry(updates_record()) == (Change.CLOSED, "check_ran", "")
+    for judged, detail in (
+        ({"checked": False, "reason": "no_data"}, "no_data"),
+        (None, "not_judged"),
+    ):
+        assert entry(updates_record(**{part: judged})) == (
+            Change.NOT_RETESTED, "updates_not_judged", detail,
+        )  # fmt: skip
+    assert entry(None)[:2] == (Change.NOT_RETESTED, "ssh_not_run")
+    assert entry(windows_record(status="auth_failed"))[:2] == (Change.NOT_RETESTED, "login_failed")
+    # One of its CVEs is open now: closed, but the reader is told.
+    unsure = {
+        "checked": True,
+        "undecided": [{"cve": "CVE-2026-1002", "why": "separate", "kbs": []}],
+    }
+    assert entry(updates_record(**{part: unsure})) == (
+        Change.CLOSED, "check_ran", "not decided: CVE-2026-1002",
+    )  # fmt: skip
+    # All of them, or one because the kind of updates was not read: not re-tested.
+    for why, cves, reason in (
+        ("separate", ("CVE-2026-1001", "CVE-2026-1002"), "undecided"),
+        ("kind_unknown", ("CVE-2026-1001",), "kind_unknown"),
+        ("restart", ("CVE-2026-1001",), "restart"),
+    ):
+        judged = {"checked": True, "undecided": [{"cve": c, "why": why, "kbs": []} for c in cves]}
+        assert entry(updates_record(**{part: judged})) == (
+            Change.NOT_RETESTED, "updates_not_judged", reason,
+        )  # fmt: skip
+    # The login reached another machine than the network shows.
+    assert entry(updates_record(other_build=20348)) == (
+        Change.NOT_RETESTED, "updates_not_judged", "another_machine",
+    )  # fmt: skip
+    # Another month's finding took over: not a sign that it is fixed.
+    later = updates_finding(plugin_id, "CVE-2026-1002")
+    assert entry(updates_record(), later) == (Change.CLOSED, "replaced", "")
+
+
+def test_a_finding_of_a_login_that_read_less_is_not_new() -> None:
+    old = updates_finding("windows-update-missing", "CVE-2026-1001", "CVE-2026-1002")
+    less = updates_finding("windows-update-missing", "CVE-2026-1002")
+
+    def record(exploited: int, *, complete: bool = True, revision: int = 5870) -> dict[str, Any]:
+        judged = {"checked": True, "undecided": [], "exploited": exploited}
+        host_record = updates_record(updates=judged)
+        host_record["windows"] = host_record["windows"] | {"revision": revision}
+        return host_record | {"inventory_complete": complete}
+
+    def changes(now: dict[str, Any], found: Finding = less) -> list[tuple[Change, str]]:
+        result = diff_scans(
+            snapshot("old", findings=[old], hosts=[host()], ssh_hosts={HOST: record(2)}),
+            snapshot("new", findings=[found], hosts=[host()], ssh_hosts={HOST: now}),
+        )
+        return [(e.change, e.reason) for e in result.entries]
+
+    news = [(Change.NEW, ""), (Change.CLOSED, "replaced")]
+    assert changes(record(1, complete=False)) == [(Change.UNCHANGED, "")]
+    # The login read everything, or another build.
+    assert changes(record(1)) == changes(record(1, complete=False, revision=5871)) == news
+    # A flaw that is newly exploited is news, whatever the login read.
+    another = updates_finding("windows-update-missing", "CVE-2026-1003", "CVE-2026-1002")
+    assert changes(record(1, complete=False), another) == news
+
+
+@pytest.mark.parametrize(
+    ("dotnet", "expected"),
+    [
+        ({"checked": False, "reason": "in_windows"}, (Change.CLOSED, "check_ran", "")),
+        # .NET Framework 4.8 since then, which has updates of its own.
+        (
+            {"checked": False, "reason": "not_on_this_release"},
+            (Change.CLOSED, "check_ran", "not decided: CVE-2026-1002"),
+        ),
+        (
+            {"checked": False, "reason": "not_read"},
+            (Change.NOT_RETESTED, "updates_not_judged", "not_read"),
+        ),
+        ({"checked": True, "undecided": []}, (Change.CLOSED, "check_ran", "")),
+    ],
+)
+def test_dotnet_flaws_that_windows_own_update_fixed(
+    dotnet: dict[str, Any], expected: tuple[Change, str, str]
+) -> None:
+    old = updates_finding("windows-update-missing", "CVE-2026-1001", "CVE-2026-1002")
+    was = {"checked": False, "reason": "in_windows", "missing_in_windows": ["CVE-2026-1002"]}
+    result = diff_scans(
+        snapshot(
+            "old", findings=[old], hosts=[host()], ssh_hosts={HOST: updates_record(dotnet=was)}
+        ),
+        snapshot(
+            "new", findings=[], hosts=[host()], ssh_hosts={HOST: updates_record(dotnet=dotnet)}
+        ),
+    )
+    entry = only(result.entries)
+    assert (entry.change, entry.reason, entry.detail) == expected
+
+
+def test_older_data_does_not_close_a_windows_finding() -> None:
+    def judged(source: str, month: str = "") -> dict[str, Any]:
+        updates = {"checked": True, "undecided": [], "data_month": month or source}
+        return updates_record(updates=updates | {"source_month": source})
+
+    old = updates_finding("windows-update-missing", "CVE-2026-1001")
+    closed = (Change.CLOSED, "check_ran", "")
+    for before, now, expected in (
+        (judged("2026-12"), judged("2026-11"),
+         (Change.NOT_RETESTED, "updates_not_judged", "older_data")),
+        (judged("2026-11"), judged("2026-12"), closed),
+        # Upgraded to a release whose own rows end earlier: the same data.
+        (judged("2026-12"), judged("2026-12", "2026-11"), closed),
+    ):  # fmt: skip
+        entry = only(
+            diff_scans(
+                snapshot("old", findings=[old], hosts=[host()], ssh_hosts={HOST: before}),
+                snapshot("new", findings=[], hosts=[host()], ssh_hosts={HOST: now}),
+            ).entries
+        )
+        assert (entry.change, entry.reason, entry.detail) == expected
+
+
+def kev_guess(cve: str = "CVE-2026-1001") -> Finding:
+    said = "The SMB2 NTLM challenge on port 445 reports Windows 6.3.9600 (Windows Server 2012 R2);"
+    return finding(WINDOWS_KEV, port=445, via=WINDOWS_VIA, summary=said).model_copy(
+        update={"cve": (cve,), "id": f"guess-{cve}"}
+    )
+
+
+def kev_summary(*cves: str) -> Finding:
+    text = f"They matter once an attacker has an account on the host. {', '.join(cves)}."
+    return finding("windows-kev-other", port=445, via=WINDOWS_VIA).model_copy(
+        update={"description": text, "id": "summary"}
+    )
+
+
+@pytest.mark.parametrize(
+    ("old", "answered", "expected"),
+    [
+        (kev_guess(), {"CVE-2026-1001": "fixed"}, (Change.CLOSED, "login_showed_fix")),
+        (kev_guess(), {"CVE-2026-1001": "missing"}, (Change.CLOSED, "replaced")),
+        (kev_guess(), {"CVE-2026-1001": "other_release"}, (Change.CLOSED, "other_release")),
+        # The login left it open: the rules for the network's findings decide.
+        (kev_guess(), {"CVE-2026-1009": "fixed"}, (Change.NOT_RETESTED, "check_not_run")),
+        (
+            kev_summary("CVE-2026-1001", "CVE-2026-1002"),
+            {"CVE-2026-1001": "fixed", "CVE-2026-1002": "other_release"},
+            (Change.CLOSED, "login_showed_fix"),
+        ),
+        (
+            kev_summary("CVE-2026-1001", "CVE-2026-1002"),
+            {"CVE-2026-1001": "fixed", "CVE-2026-1002": "missing"},
+            (Change.CLOSED, "replaced"),
+        ),
+        (
+            kev_summary("CVE-2026-1001", "CVE-2026-1002"),
+            {"CVE-2026-1001": "fixed"},
+            (Change.NOT_RETESTED, "check_not_run"),
+        ),
+    ],
+)
+def test_guesses_that_a_login_answered(
+    old: Finding, answered: dict[str, str], expected: tuple[Change, str]
+) -> None:
+    before = snapshot("old", findings=[old], hosts=[host(445)])
+    record = updates_record(answered=answered)
+    missing = [c for c, said in answered.items() if said == "missing"]
+    held = [updates_finding("windows-update-missing", *missing)] if missing else []
+    after = snapshot("new", findings=held, hosts=[host(445)], runs=[run("x", port=445)],
+                     ssh_hosts={HOST: record})  # fmt: skip
+    (entry,) = [e for e in diff_scans(before, after).entries if e.finding.id == old.id]
+    assert (entry.change, entry.reason) == expected
+
+
+@pytest.mark.parametrize("answered", [{}, {"CVE-2017-0144": "fixed"}])
+def test_a_guess_that_a_direct_test_confirmed_is_not_called_gone(answered: dict[str, str]) -> None:
+    guess, other = kev_guess("CVE-2017-0144"), kev_guess("CVE-2020-1472")
+    before = snapshot("old", findings=[guess, other], hosts=[host(445)])
+    seen = finding(WINDOWS_VIA, port=445)
+    shown = finding("smb-ms17-010", port=445).model_copy(
+        update={"cve": ("CVE-2017-0143", "CVE-2017-0144")}
+    )
+    runs = [run(i, port=445) for i in (WINDOWS_VIA, MATCH_PLUGIN_ID, "smb-ms17-010")]
+    after = snapshot("new", findings=[seen, shown], hosts=[host(445)], runs=runs,
+                     ssh_hosts={HOST: updates_record(answered=answered)})  # fmt: skip
+    entries = {e.finding.id: (e.change, e.reason) for e in diff_scans(before, after).entries}
+    assert entries[guess.id] == (Change.NOT_RETESTED, "found_directly")
+    assert entries[other.id][1] != "found_directly"  # the test says nothing of another flaw
+    # The same flaw on another host says nothing of this one.
+    there = snapshot("new", findings=[seen, shown.model_copy(update={"host": "10.20.0.99"})],
+                     hosts=[host(445)], runs=runs)  # fmt: skip
+    entries = {e.finding.id: (e.change, e.reason) for e in diff_scans(before, there).entries}
+    assert entries[guess.id] == (Change.CLOSED, "check_ran")
+
+
+@pytest.mark.parametrize("answer", ["undecided", "missing"])
+def test_an_answer_that_no_finding_carries_closes_nothing(answer: str) -> None:
+    before = snapshot("old", findings=[kev_guess()], hosts=[host(445)])
+    record = updates_record(answered={"CVE-2026-1001": answer})
+    after = snapshot("new", findings=[], hosts=[host(445)], runs=[run("x", port=445)],
+                     ssh_hosts={HOST: record})  # fmt: skip
+    entry = only(diff_scans(before, after).entries)
+    assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "updates_not_judged")
+
+
+def unread(why: str = "") -> dict[str, Any]:
+    undecided = [{"cve": "CVE-2026-1001", "why": why}] if why else []
+    dotnet = {"checked": False, "reason": "not_read"}
+    return updates_record(updates={"checked": True, "undecided": undecided}, dotnet=dotnet)
+
+
+def test_a_guess_that_is_back_because_the_login_failed_says_so() -> None:
+    answered = updates_record(answered={"CVE-2026-1001": "fixed"})
+    before = snapshot("old", findings=[], hosts=[host(445)], ssh_hosts={HOST: answered})
+    for record, reason in (
+        (None, "answered_before"),
+        (windows_record(status="timeout"), "answered_before"),
+        # Logged in, but the login broke off before the updates.
+        (updates_record(updates={"checked": False, "reason": "not_read"}), "answered_before"),
+        # Logged in, and the package list was not read.
+        (unread("kind_unknown") | {"inventory_complete": False}, "answered_before"),
+        (unread() | {"inventory_complete": False}, "answered_before"),
+        # It was read and does not show the kind of updates, or the data decides nothing.
+        (unread("kind_unknown"), ""),
+        (unread("separate") | {"inventory_complete": False}, ""),
+        # Another machine may have the address.
+        (windows_record(status="host_key_mismatch"), ""),
+        (updates_record(answered={}), ""),  # logged in, and it is open again
+    ):
+        hosts = {} if record is None else {HOST: record}
+        after = snapshot("new", findings=[kev_guess()], hosts=[host(445)], ssh_hosts=hosts)
+        result = diff_scans(before, after)
+        entry = only(result.entries)
+        assert (entry.change, entry.reason) == (Change.NEW, reason)
+        assert ("in this scan no login did" in render_diff_text(result)) == bool(reason)
+    # The old login was on another Windows than the one the network shows now.
+    answered["windows"]["build"] = 20348
+    before = snapshot("old", findings=[], hosts=[host(445)], ssh_hosts={HOST: answered})
+    after = snapshot("new", findings=[kev_guess()], hosts=[host(445)])
+    assert only(diff_scans(before, after).entries).reason == ""
+
+
+def test_an_end_of_life_that_a_login_had_answered() -> None:
+    """Windows with Extended Security Updates, or an LTSC edition: only a login tells."""
+    settled = windows_record()
+    before = snapshot("old", findings=[], hosts=[host(445)], ssh_hosts={HOST: settled})
+    for status, reason in (("auth_failed", "answered_before"), ("host_key_unknown", "")):
+        after = snapshot(
+            "new", findings=[windows_eol(login=False)], hosts=[host(445)],
+            ssh_hosts={HOST: windows_record(status=status, matching={})},
+        )  # fmt: skip
+        entry = only(diff_scans(before, after).entries)
+        assert (entry.change, entry.reason) == (Change.NEW, reason)
+
+
+def test_an_openssh_finding_with_another_id_replaces_the_old_one() -> None:
+    def openssh(key: str, *exploited: str) -> Finding:
+        text = f", {len(exploited)} of them exploited in the wild (CISA KEV): {exploited}."
+        update = {
+            "id": key,
+            "cve": (*exploited, "CVE-2026-9"),
+            "description": f"Microsoft lists flaws{text}"
+            if exploited
+            else "Microsoft lists flaws.",
+        }
+        return finding("windows-openssh-outdated", port=22).model_copy(update=update)
+
+    old, new = openssh("a", "CVE-2026-1"), openssh("b", "CVE-2026-2", "CVE-2026-1")
+    ran = [run("windows-openssh-outdated", port=22)]
+    before = snapshot("old", findings=[old], hosts=[host(22)])
+    result = diff_scans(before, snapshot("new", findings=[new], hosts=[host(22)], runs=ran))
+    (gone_,) = [e for e in result.entries if e.finding.id == "a"]
+    assert (gone_.change, gone_.reason) == (Change.CLOSED, "replaced")
+    entry = gone(before, snapshot("new", findings=[], hosts=[host(22)], runs=ran))
+    assert (entry.change, entry.reason) == (Change.CLOSED, "check_ran")
+    # The id names the exploited flaws, and a scan without a login may know none of them.
+    result = diff_scans(
+        before, snapshot("new", findings=[openssh("c")], hosts=[host(22)], runs=ran)
+    )
+    assert [(e.change, e.finding.id) for e in result.entries] == [(Change.UNCHANGED, "c")]
+    # Another version is another finding.
+    other = openssh("c").model_copy(update={"title": "another version"})
+    result = diff_scans(before, snapshot("new", findings=[other], hosts=[host(22)], runs=ran))
+    assert [(e.change, e.finding.id) for e in result.entries] == [
+        (Change.NEW, "c"), (Change.CLOSED, "a"),
+    ]  # fmt: skip
+
+
+def test_what_shows_that_an_openssh_server_was_not_there_before() -> None:
+    f = finding("windows-openssh-outdated", port=22)
+    ran = [run("windows-openssh-outdated", port=22)]
+    listed = {"checks_enabled": True, "ports": "22,443"}
+    without = {"checks_enabled": True, "ports": "443"}
+    for earlier, shown in (
+        (snapshot("old", hosts=[]), False),
+        (snapshot("old", hosts=[host(443)]), True),  # looked, and the port was closed
+        (snapshot("old", hosts=[host(443)], info=listed), True),
+        (snapshot("old", hosts=[host(443)], info=without), False),
+        (snapshot("old", hosts=[host(443, engine="connect")]), False),  # another top 1000
+        (snapshot("old", hosts=[host(443, complete=False)]), False),
+        (snapshot("old", hosts=[host(22)]), False),  # the check did not run
+        (snapshot("old", hosts=[host(22)], runs=ran), True),
+    ):
+        assert shown_gone(f, snapshot("new", findings=[f], hosts=[host(22)]), earlier) is shown
+
+
+def test_end_of_life_of_a_linux_host_needs_data_to_close() -> None:
+    old = finding("os-eol", port=None, via="ssh:os-release")
+    upgraded = (Change.CLOSED, "check_ran")
+    for judged, expected in (
+        ({"eol_checked": True}, (Change.CLOSED, "check_ran")),
+        ({"eol_checked": False}, (Change.NOT_RETESTED, "support_not_judged")),
+        ({}, (Change.CLOSED, "check_ran")),  # a scan from before that was recorded
+    ):
+        record = ssh_record() | {"matching": {"release": "debian:12", "data": True} | judged}
+        now = snapshot("new", findings=[], hosts=[host(22)], ssh_hosts={HOST: record})
+        for was, reason in ((None, expected), ("debian:12", expected), ("debian:11", upgraded)):
+            before = ssh_record() | {"matching": {"release": was, "eol_checked": True}}
+            hosts = {} if was is None else {HOST: before}
+            then = snapshot("old", findings=[old], hosts=[host(22)], ssh_hosts=hosts)
+            entry = gone(then, now)
+            assert (entry.change, entry.reason) == reason
+
+
+GRAFANA = "grafana:grafana"
+
+
+def grafana_at(site: str, version: str = "9.5.2") -> ProgramSeen:
+    return seen(site, "Grafana", port=3000, product=GRAFANA, version=version)
+
+
+def nothing_at(site: str) -> ProgramSeen:
+    return seen(site, "", port=3000)
+
+
+@pytest.mark.parametrize(
+    ("now", "info", "match"),
+    [
+        # What the finding of web-product itself and a match by the version end as.
+        ([nothing_at("a.test"), nothing_at("b.test")], "check_ran", "check_not_run"),
+        ([nothing_at("a.test")], *["site_not_asked: b.test"] * 2),
+        ([nothing_at("a.test"), nothing_at("")], *["site_not_asked: b.test"] * 2),
+        # Upgraded at one name; the other one hides its version, or shows no program.
+        ([grafana_at("a.test", "12.0.1"), grafana_at("b.test", "")], "check_ran", "check_not_run"),
+        ([grafana_at("a.test", "12.0.1"), nothing_at("b.test")], "check_ran", "check_not_run"),
+        ([grafana_at("a.test", "12.0.1"), grafana_at("b.test", "12.1.0")], *["check_ran"] * 2),
+        # Hidden at a name that is new: which version is there is not known either.
+        (
+            [
+                grafana_at("a.test", "12.0.1"),
+                grafana_at("b.test", "12.0.1"),
+                grafana_at("c.test", ""),
+            ],
+            "check_ran",
+            "check_not_run",
+        ),
+        # Made before schema 8, which keeps them: go by the names the host had.
+        ([], "check_ran", "check_ran"),
+    ],
+)  # fmt: skip
+def test_a_program_is_gone_only_when_every_name_that_showed_it_was_asked_again(
+    now: list[ProgramSeen], info: str, match: str
+) -> None:
+    named = [Host(address=HOST, hostnames=("a.test", "b.test"), services=(Service(port=3000),))]
+    program = finding("web-product", port=3000, title="Grafana 9.5.2", component=GRAFANA)
+    cve = finding(MATCH_PLUGIN_ID, port=3000, via="web-product", component=GRAFANA)
+    old = snapshot("old", findings=[program, cve], hosts=named)
+    old = dataclasses.replace(old, programs=[grafana_at("a.test"), grafana_at("b.test")])
+    runs = [run(MATCH_PLUGIN_ID, port=3000), run("web-product", port=3000)]
+    new = dataclasses.replace(snapshot("new", hosts=named, runs=runs), programs=now)
+    versions = {p.version for p in now if p.program} if now else {"12.0.1"}
+    new.components.extend(component(GRAFANA, v, 3000, "web-product") for v in versions)
+    entries = {e.finding.plugin_id: e for e in diff_scans(old, new).entries}
+    for plugin_id, expected in (("web-product", info), (MATCH_PLUGIN_ID, match)):
+        entry = entries[plugin_id]
+        reason, _, sites = expected.partition(": ")
+        assert (entry.reason, entry.change is Change.CLOSED) == (reason, reason == "check_ran")
+        if sites:
+            assert entry.detail == sites
+
+
+@pytest.mark.parametrize(
+    ("before", "now", "gap", "closed"),
+    [
+        # A proxy without a backend for the address, and an icon that got no answer.
+        ("a.test", [nothing_at(""), grafana_at("a.test", "11.2.0")], "no_result", True),
+        ("", [grafana_at("", "11.2.0")], "no_result", True),
+        # Its version was not read, it was not seen, or the site was not asked.
+        ("a.test", [nothing_at(""), grafana_at("a.test", "")], "no_result", False),
+        ("a.test", [grafana_at("", "11.2.0"), nothing_at("a.test")], "no_result", False),
+        ("a.test", [grafana_at("", "11.2.0")], "no_result", False),
+        ("a.test", [grafana_at("a.test", "11.2.0")], "error", False),
+        (None, [grafana_at("", "11.2.0")], "no_result", False),  # from before schema 8
+    ],
+)
+def test_a_gap_elsewhere_does_not_keep_the_match_of_a_version_that_was_replaced(
+    before: str | None, now: list[ProgramSeen], gap: CheckStatus, closed: bool
+) -> None:
+    named = [Host(address=HOST, hostnames=("a.test",), services=(Service(port=3000),))]
+    cve = finding(MATCH_PLUGIN_ID, port=3000, via="web-product", component=GRAFANA)
+    old = snapshot("old", findings=[cve], hosts=named)
+    if before is not None:
+        old = dataclasses.replace(old, programs=[grafana_at(before)])
+    product = run("web-product", gap, port=3000, detail="HTTP 503 to 2 of 4 requests")
+    runs = [run(MATCH_PLUGIN_ID, port=3000), product]
+    new = dataclasses.replace(snapshot("new", hosts=named, runs=runs), programs=now)
+    new.components.extend(
+        component(GRAFANA, p.version, 3000, "web-product") for p in now if p.program
+    )
+    entry = gone(old, new)
+    if closed:
+        assert (entry.change, entry.reason) == (Change.CLOSED, "check_ran")
+    else:
+        assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "check_not_run")
+        assert entry.detail == f"web-product: {gap}: HTTP 503 to 2 of 4 requests"
+    # Matching itself must have run all the same.
+    new.check_runs[0] = run(MATCH_PLUGIN_ID, "no_result", port=3000)
+    assert gone(old, new).change is Change.NOT_RETESTED
+
+
+def test_a_part_of_a_program_is_at_the_sites_of_the_program() -> None:
+    """Pi-hole tells the version of its core next to its own. CVE-2020-8816 is in the core."""
+    core, pi_hole = "pi-hole:pi-hole", "pi-hole:web_interface"
+
+    def at(site: str, version: str) -> ProgramSeen:
+        return seen(site, "Pi-hole", port=3000, product=pi_hole, version=version)
+
+    named = [Host(address=HOST, hostnames=("a.test", "b.test"), services=(Service(port=3000),))]
+    cve = finding(MATCH_PLUGIN_ID, port=3000, via="web-product", component=core)
+    old = snapshot("old", findings=[cve], hosts=named)
+    old = dataclasses.replace(old, programs=[at("a.test", "4.0"), nothing_at("b.test")])
+    cases: tuple[tuple[CheckStatus, str, str], ...] = (
+        ("ran", "5.21", "check_ran"),
+        ("no_result", "5.21", "check_ran"),  # another site, or the address, answers 503
+        ("no_result", "", "check_not_run"),
+        ("ran", "", "check_not_run"),
+    )
+    for status, version, reason in cases:
+        runs = [run(MATCH_PLUGIN_ID, port=3000), run("web-product", status, port=3000)]
+        new = snapshot("new", hosts=named, runs=runs)
+        new.programs.append(at("a.test", version))
+        new.components.append(component(core, "5.18.3", 3000, "web-product"))
+        assert gone(old, new).reason == reason, (status, version)
+
+
+def test_a_program_seen_before_schema_8_needs_every_name_of_the_host() -> None:
+    named = Host(address=HOST, hostnames=("a.test", "b.test"), services=(Service(port=3000),))
+    program = finding("web-product", port=3000, title="Grafana 9.5.2", component=GRAFANA)
+    old = snapshot("old", findings=[program], hosts=[named])
+    new = snapshot("new", hosts=[named], runs=[run("web-product", port=3000)])
+    for sites, reason, left in (
+        (["", "a.test"], "site_not_asked", "b.test"),
+        (["a.test", "b.test"], "site_not_asked", "by address"),
+        (["", "a.test", "b.test"], "check_ran", ""),
+    ):
+        entry = gone(old, dataclasses.replace(new, programs=[nothing_at(s) for s in sites]))
+        assert (entry.reason, entry.detail) == (reason, left)

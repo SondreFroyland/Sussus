@@ -12,19 +12,29 @@ from __future__ import annotations
 import re
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 from sussus.findings.models import Confidence
 from sussus.plugins.api import (
     HttpResponse,
+    NoResult,
     Observation,
     Plugin,
     PluginMeta,
     ProbeContext,
     fingerprint,
+    landing,
     redact_pairs,
 )
 from sussus.plugins.context import check_path
+from sussus.web.urls import masked_location
 
 MAX_PATHS = 25
 MAX_EXCERPT = 1500
@@ -50,11 +60,20 @@ class _Model(BaseModel):
 class HttpProbe(_Model):
     method: Literal["GET", "HEAD"] = "GET"
     paths: tuple[str, ...] = Field(default=("/",), min_length=1, max_length=MAX_PATHS)
+    # GET only: also judge the page of the same service that a path redirects to
+    # (``plugins.api.landing``); {path} and {request} in the summary name where it was.
+    follow_same_origin: bool = False
 
     @field_validator("paths")
     @classmethod
     def _paths(cls, value: tuple[str, ...]) -> tuple[str, ...]:
         return tuple(check_path(p) for p in value)
+
+    @model_validator(mode="after")
+    def _follows_get(self) -> HttpProbe:
+        if self.follow_same_origin and self.method != "GET":
+            raise ValueError("follow_same_origin needs method GET")
+        return self
 
 
 class TcpProbe(_Model):
@@ -106,6 +125,20 @@ class YamlSpec(_Model):
         return value
 
 
+def _shown_header(name: str, value: str) -> str:
+    """A header of the answer as evidence. The server hands out session ids in two of them:
+    a cookie's value is masked, and a redirect ends before its query and path parameters."""
+    if name.lower() == "set-cookie":
+        pair, sep, attributes = value.partition(";")
+        cookie, equals, secret = pair.partition("=")
+        if not equals:
+            cookie, secret = "", pair
+        value = f"{cookie}{equals}<{len(secret.strip())} chars masked>{sep}{attributes}"
+    elif name.lower() in ("location", "content-location", "refresh"):
+        value = masked_location(value).split(";", 1)[0]
+    return f"{name}: {value}"
+
+
 def _excerpt(kind: str, headers: str, body: bytes) -> tuple[str, bool]:
     if kind == "none":
         return "", False
@@ -151,24 +184,40 @@ class YamlPlugin(Plugin):
         found: list[Observation] = []
         if probe.http is not None:
             for path in probe.http.paths:
-                response = await ctx.http(probe.http.method, path)
-                missing = self._http_match(response)
-                if missing is None:
+                gap = ""
+                try:
+                    if probe.http.follow_same_origin:
+                        answers, gap = await landing(ctx, path)
+                    else:
+                        answers = [(path, await ctx.http(probe.http.method, path))]
+                except OSError as exc:
+                    if not found:
+                        raise
+                    detail = f"no answer to {probe.http.method} {path} ({type(exc).__name__})"
+                    raise NoResult(detail, found) from exc
+                matches = [(p, r, self._http_match(r)) for p, r in answers]
+                hit = next(((p, r, m) for p, r, m in matches if m is not None), None)
+                if hit is None:
+                    if gap:
+                        raise NoResult(gap, found)
                     continue
-                request = f"{probe.http.method} {path}"
-                m = self._spec.match
-                about = {n.lower() for n in (*m.missing_headers, *m.present_headers)}
-                about |= {n.lower() for n in m.header_contains}
+                where, response, missing = hit
+                asked = [p for p, _ in answers]
+                request = " ; ".join(
+                    f"{probe.http.method} {p}" for p in asked[: asked.index(where) + 1]
+                )
+                row = self._spec.match
+                about = {n.lower() for n in (*row.missing_headers, *row.present_headers)}
+                about |= {n.lower() for n in row.header_contains}
                 # Of the others only the name: a cookie opens the program it belongs to.
                 header_text = f"HTTP {response.status}\n" + "\n".join(
-                    f"{k}: {v}" if k.lower() in about - {"set-cookie"} else k
-                    for k, v in response.headers
+                    _shown_header(k, v) if k.lower() in about else k for k, v in response.headers
                 )
                 excerpt, redacted = _excerpt(report.excerpt, header_text, response.body)
                 found.append(
                     Observation(
                         summary=report.summary.format(
-                            path=path,
+                            path=where,
                             status=response.status,
                             missing=", ".join(missing),
                             request=request,
@@ -185,7 +234,9 @@ class YamlPlugin(Plugin):
                 if probe.tcp.send:
                     await session.send(probe.tcp.send.encode())
                 data = await session.read_exactly(probe.tcp.read, wait=3.0)
-            if data and self._body_matches(data.decode("utf-8", "replace")):
+            if not data:
+                return self.no_answer(ctx.service, "the server sent nothing")
+            if self._body_matches(data.decode("utf-8", "replace")):
                 request = repr(probe.tcp.send) if probe.tcp.send else "(banner only)"
                 excerpt, redacted = _excerpt(
                     "body" if report.excerpt == "headers" else report.excerpt, "", data

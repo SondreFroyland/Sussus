@@ -7,6 +7,7 @@ found. No socket: the fetcher calls the app directly.
 
 from __future__ import annotations
 
+import dataclasses
 import html
 import posixpath
 from collections.abc import Callable
@@ -17,6 +18,7 @@ import pytest
 from sussus.engagement.web import Origin
 from sussus.findings.models import Confidence
 from sussus.net.http import HttpResult
+from sussus.report import diff
 from sussus.web.crawl import CrawlTarget, _page
 from sussus.web.model import Page
 from sussus.web.probes import (
@@ -211,6 +213,9 @@ async def test_every_planted_case_is_found() -> None:
     assert by_key(result, INCLUSION) == {"/app/inc?page": Confidence.PROBABLE}
     # The search page stores the last query and the index shows it.
     assert by_key(result, STORED) == {"/app/search?q -> /app/": Confidence.POSSIBLE}
+    [stored] = result.seen[STORED]
+    shown = diff._SHOWN_ON.search(stored.excerpt)  # the diff reads the page from it (rule 0)
+    assert shown is not None and shown[2] == "http://app.lab.test/app/"
     assert result.stopped == "" and len(result.probed) == result.params == 12
     assert result.refetched == len(PATHS) - 1  # the redirect is not refetched
 
@@ -271,6 +276,109 @@ async def test_transport_errors_are_counted_and_skipped() -> None:
     result = await probe(App(), ("/app/search?q=x", "/app/attr?v=1"), fail={"/app/search"})
     assert result.errors >= 1 and result.stopped == ""
     assert "/app/attr?v" in by_key(result, XSS)
+    # A dropped connection (a firewall that closes on a payload) is not a clean answer.
+    assert result.probed == ["/app/attr?v"] and result.unanswered == 1
+    assert (result.refetched, result.not_refetched) == (1, 1)
+
+
+async def with_answers(
+    answer: Callable[[WebUrl], Answer | None], *, session: bool = False
+) -> ProbeResult:
+    """Probe two parameters of an application that crawled fine and then answers differently."""
+    paths = ("/app/search?q=x", "/app/attr?v=1")
+
+    class Changed(App):
+        def answer(self, url: WebUrl) -> Answer:
+            return answer(url) or super().answer(url)
+
+    pages = crawled(App(), paths)
+    prober = Prober(
+        Fetcher(Changed()),
+        TARGET,
+        pages,
+        transport_errors=(Transport,),
+        budget_error=Budget,
+        session=session,
+    )
+    return await prober.run(collect_params(pages, TARGET))
+
+
+@pytest.mark.parametrize("status", [429, 502, 503, 504])
+async def test_a_proxys_answer_does_not_count_as_a_probed_parameter(status: int) -> None:
+    """nginx' limit_req: every probe got a 429, and the older scan's XSS was "closed"."""
+
+    def limited(url: WebUrl) -> Answer | None:
+        marked = dict(url.query).get("q", "x") != "x"
+        return (status, {}, "<h1>slow down</h1>") if marked else None
+
+    result = await with_answers(limited)
+    assert result.stopped == ""
+    assert result.probed == ["/app/attr?v"] and result.unanswered == 1
+    assert result.summary()["not_probed"] == 1
+    # The pages themselves answered when they were fetched again.
+    assert (result.refetched, result.not_refetched) == (2, 0)
+
+
+@pytest.mark.parametrize(
+    ("status", "headers", "session"), [(429, {}, False), (503, {}, False), (401, {}, True)]
+)
+async def test_a_crawl_answer_that_was_no_answer_is_no_baseline(
+    status: int, headers: dict[str, str], session: bool
+) -> None:
+    """Only the crawl's request for the page got a 429, and nothing compared with it."""
+    paths = ("/app/view?file=intro.txt", "/app/item?id=7")
+    app = App()
+    pages = crawled(app, paths)
+    for i, bad in enumerate(pages):
+        busy = dataclasses.replace(bad.result, status=status, body=b"<h1>slow down</h1>")
+        pages[i] = _page(bad.url, 1, busy)
+
+    async def probed(app: App) -> tuple[Prober, ProbeResult]:
+        prober = Prober(
+            Fetcher(app),
+            TARGET,
+            pages,
+            transport_errors=(Transport,),
+            budget_error=Budget,
+            session=session,
+        )
+        return prober, await prober.run(collect_params(pages, TARGET))
+
+    _, result = await probed(app)
+    assert by_key(result, TRAVERSAL) == {"/app/view?file": Confidence.PROBABLE}
+    assert by_key(result, SQLI) == {"/app/item?id": Confidence.PROBABLE}
+    assert result.probed == ["/app/view?file", "/app/item?id"]
+    # It was asked for once more, and only once.
+    assert [str(u).split("/app/")[1] for u in app.sent].count("view?file=intro.txt") == 1
+
+    class Still(App):  # the original request is still refused: nothing to compare with
+        def answer(self, url: WebUrl) -> Answer:
+            original = dict(url.query) in ({"file": "intro.txt"}, {"id": "7"})
+            return (status, headers, "") if original else super().answer(url)
+
+    _, result = await probed(Still())
+    assert result.probed == [] and result.unanswered == 2
+
+
+async def test_a_front_controller_says_which_page_a_parameter_was_probed_on() -> None:
+    paths = ("/app/attr?page=help&v=1", "/app/attr?page=search&v=1")
+    result = await probe(App(), paths)
+    where = "http://app.lab.test/app/attr?page=<4>&v=<1>"
+    assert result.summary()["probed_on"] == {"/app/attr?page": where, "/app/attr?v": where}
+
+
+async def test_a_firewalls_403_is_an_answer() -> None:
+    result = await with_answers(lambda url: (403, {}, "blocked"))
+    assert len(result.probed) == result.params == 2 and result.unanswered == 0
+
+
+@pytest.mark.parametrize("answer", [(302, {"location": "/login?next=/app/"}, ""), (401, {}, "")])
+async def test_a_session_that_ends_during_the_probes_proves_nothing(answer: Answer) -> None:
+    result = await with_answers(lambda url: answer, session=True)
+    assert result.probed == [] and result.unanswered == 2 and result.not_refetched == 2
+    # Without a login the same answer is the application's: the page asks for one now.
+    result = await with_answers(lambda url: answer)
+    assert len(result.probed) == 2
 
 
 def test_parameters_come_from_urls_and_get_forms_once_and_never_from_denied_ones() -> None:

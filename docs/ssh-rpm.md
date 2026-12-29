@@ -32,7 +32,8 @@ from the exports and from stock containers on 2026-12-07
 
 Not covered, and the report says so as it does today: Fedora, CentOS 7 and CentOS Stream,
 Oracle Linux and Amazon Linux. OSV has no export for them, and their builds differ from
-Red Hat's. They still get `os-eol`.
+Red Hat's. They still get `os-eol`. Since 2026-12-26 their packages are a coverage gap
+(`ssh_not_matched`), so such a host is at least "somewhat vulnerable".
 
 ## 2. What the data looks like, and what follows
 

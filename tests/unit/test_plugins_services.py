@@ -1,7 +1,7 @@
 """The "services" check family (sussus/plugins_builtin) against lab recordings.
 
 Every transcript in tests/fixtures/plugins/<id>/ for these plugins is
-replayed (same assertions as test_plugin_recordings.py). The nfs-exports
+replayed (same assertions as test_plugin_recordings.py). Some nfs-exports
 transcripts are synthetic (no NFS server in the lab); their notes say so.
 The parsing tests feed hostile and malformed answers: a target is untrusted.
 """
@@ -12,12 +12,16 @@ import base64
 import json
 import struct
 import sys
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from types import ModuleType
 from typing import Any
 
 import pytest
 
+from sussus.discovery.models import Service
+from sussus.plugins.api import MAX_SCRIPT_OUTPUT, NoResult, Observation
 from sussus.plugins.replay import ReplayContext
 from tests.helpers import builtin_plugins
 
@@ -60,14 +64,15 @@ def test_every_plugin_has_a_positive_and_a_negative_recording() -> None:
     kinds: dict[str, set[bool]] = {pid: set() for pid in PLUGINS}
     for path in RECORDINGS:
         assert DATA[path]["plugin"] == path.parent.name
-        kinds[path.parent.name].add(DATA[path]["expect"]["observations"] > 0)
+        if "no_result" not in DATA[path]["expect"]:
+            kinds[path.parent.name].add(DATA[path]["expect"]["observations"] > 0)
     assert {pid for pid, seen in kinds.items() if seen != {True, False}} == set()
 
 
 def test_synthetic_transcripts_say_so() -> None:
     for path in RECORDINGS:
-        if path.parent.name == "nfs-exports":
-            assert DATA[path]["expect"]["note"].startswith("SYNTHETIC")
+        synthetic = DATA[path]["expect"].get("note", "").startswith("SYNTHETIC")
+        assert synthetic == ("_synthetic" in path.stem), path
 
 
 @pytest.mark.parametrize("path", RECORDINGS, ids=lambda p: f"{p.parent.name}/{p.stem}")
@@ -76,14 +81,25 @@ async def test_replay(path: Path) -> None:
     plugin = PLUGINS[data["plugin"]]
     ctx = ReplayContext(data)
     assert plugin.applies(ctx.service)
+    expect = data["expect"]
+    if "no_result" in expect:
+        assert await gap(ctx, data["plugin"]) == expect["no_result"]
+        return
     observations = await plugin.run(ctx)
     ctx.finish()
-    expect = data["expect"]
     assert len(observations) == expect["observations"], expect.get("note", "")
     if "contains" in expect:
         assert any(expect["contains"] in o.summary for o in observations)
     for observation in observations:
         assert observation.summary and observation.confidence
+
+
+async def gap(ctx: ReplayContext, plugin_id: str) -> str:
+    """The reason a check gives when it cannot tell (a coverage gap, not "not found")."""
+    with pytest.raises(NoResult) as raised:
+        await PLUGINS[plugin_id].run(ctx)
+    ctx.finish()
+    return raised.value.detail
 
 
 # --- Hand-made transcripts with hostile answers --------------------------------
@@ -141,6 +157,42 @@ def http(path: str, status: int, body: bytes) -> dict[str, Any]:
     }
 
 
+class OneAnswer:
+    """A context whose service gives ``answer`` to whatever is asked, then nothing."""
+
+    hostname = None
+    address = "192.0.2.1"
+
+    def __init__(self, service: Service, answer: bytes) -> None:
+        self.service = service
+        self.answer = answer
+        self.timed_out = False
+
+    @asynccontextmanager
+    async def tcp(self) -> AsyncIterator[OneAnswer]:
+        yield self
+
+    async def send(self, data: bytes) -> None:
+        pass
+
+    async def read(self, max_bytes: int = 4096, *, wait: float | None = None) -> bytes:
+        out, self.answer = self.answer[:max_bytes], self.answer[max_bytes:]
+        return out
+
+    async def read_exactly(self, count: int, *, wait: float | None = None) -> bytes:
+        return await self.read(count)
+
+    async def read_until(
+        self, marker: bytes, max_bytes: int = 65536, *, wait: float | None = None
+    ) -> bytes:
+        end = self.answer.find(marker)
+        return await self.read(end + len(marker) if end >= 0 else len(self.answer))
+
+
+def first_answer(name: str, port: int, answer: bytes) -> Any:
+    return OneAnswer(Service(port=port, proto="tcp", state="open", name=name), answer)
+
+
 async def run(ctx: ReplayContext, plugin_id: str) -> int:
     observations = await PLUGINS[plugin_id].run(ctx)
     ctx.finish()
@@ -173,7 +225,7 @@ async def test_ftp_not_ftp_and_refusals() -> None:
     busy = transcript(
         plugin, "ftp", 21, [tcp(("read_until", b"\n", 4096, b"421 Too many users\r\n"))]
     )
-    assert await run(busy, plugin) == 0
+    assert await gap(busy, plugin) == "no service: greeted with '421 Too many users'"
     # 331 then 530: anonymous refused.
     refused = transcript(
         plugin,
@@ -235,6 +287,121 @@ def ftp_login(greeting: list[bytes], login: list[bytes]) -> ReplayContext:
     )
 
 
+@pytest.mark.parametrize(
+    ("login", "goodbye", "outcome"),
+    [
+        (b"230 in\r\n", b"221 bye\r\n", 1),
+        (b"530 Login incorrect.\r\n", b"221 bye\r\n", 0),
+        # vsftpd with ssl_enable, and others: refused for want of TLS, not for the account.
+        (
+            b"530 Anonymous sessions must use encryption.\r\n",
+            b"221 bye\r\n",
+            "USER anonymous was answered with '530 Anonymous sessions must use encryption.'",
+        ),
+        (
+            b"421 Too many users\r\n",
+            b"",
+            "USER anonymous was answered with '421 Too many users'",
+        ),
+        # ProFTPD's MaxClients: 530 like a refused login, but only for now.
+        (
+            b"530 Sorry, the maximum number of allowed clients (10) are already connected.\r\n",
+            b"",
+            "USER anonymous was answered with '530 Sorry, the maximum number of allowed clients "
+            "(10) are already connected.'",
+        ),
+        (b"421 Login incorrect.\r\n", b"", 0),
+        (b"430 Invalid username or password\r\n", b"221 bye\r\n", 0),
+        (b"530 Login incorrect (auth failure).\r\n", b"221 bye\r\n", 0),
+        # The login reply comes only after QUIT was sent: still the login reply.
+        (b"", b"230 in\r\n", 1),
+        (b"", b"530 no\r\n", 0),
+        (b"", b"221 bye\r\n", "no answer after PASS sussus@scan.invalid"),
+        (b"", b"", "no answer after PASS sussus@scan.invalid"),
+    ],
+)
+async def test_ftp_login_answers(login: bytes, goodbye: bytes, outcome: int | str) -> None:
+    ctx = transcript(
+        "ftp-anonymous",
+        "ftp",
+        21,
+        [
+            tcp(
+                ("read_until", b"\n", 4096, b"220 hi\r\n"),
+                ("send", b"USER anonymous\r\n"),
+                ("read_until", b"\n", 4096, b"331 pw\r\n"),
+                ("send", b"PASS sussus@scan.invalid\r\n"),
+                ("read_until", b"\n", 4096, login),
+                ("send", b"QUIT\r\n"),
+                ("read_until", b"\n", 4096, goodbye),
+            )
+        ],
+    )
+    if isinstance(outcome, str):
+        assert await gap(ctx, "ftp-anonymous") == outcome
+    else:
+        assert await run(ctx, "ftp-anonymous") == outcome
+
+
+TLS_ALERT = bytes.fromhex("15030100020246")
+
+
+@pytest.mark.parametrize(
+    ("answer", "refused"),
+    [
+        (b"CLIENT_ERROR unauthenticated\r\n", True),
+        (b"HTTP/1.1 400 Bad Request\r\n", True),  # something else on the port
+        (b"ERROR Too many open connections\r\n", False),
+        (b"SERVER_ERROR out of memory\r\n", False),
+        (b"STAT pid 1\r\nSTAT upt", False),
+        (TLS_ALERT, False),
+        (b"", False),
+    ],
+)
+async def test_memcached_refusals_and_gaps(answer: bytes, refused: bool) -> None:
+    ctx = first_answer("memcached", 11211, answer)
+    if refused:
+        assert await PLUGINS["memcached-no-auth"].run(ctx) == []
+    else:
+        with pytest.raises(NoResult):
+            await PLUGINS["memcached-no-auth"].run(ctx)
+
+
+def stat(key: bytes, value: bytes, status: int = 0) -> bytes:
+    m = module("memcached-no-auth")
+    size = len(key) + len(value)
+    header: bytes = m.HEADER.pack(0x81, 0x10, len(key), 0, 0, status, size, 0, 0)
+    return header + key + value
+
+
+@pytest.mark.parametrize(
+    ("answer", "outcome"),
+    [
+        (stat(b"", b"Auth failure.", 0x20), 0),
+        (stat(b"pid", b"1") + stat(b"version", b"1.6.24") + stat(b"", b""), 1),
+        (stat(b"pid", b"1") + stat(b"version", b"1.6.24"), None),  # no end
+        (stat(b"pid", b"1") + stat(b"", b""), None),
+        (stat(b"", b"Unknown command", 0x81), None),
+        (stat(b"version", b"1.6.24")[:28], None),
+        (b"ERROR\r\n" * 9, None),
+        (stat(b"version", b"x" * 5000), None),
+        (b"", None),
+    ],
+)
+async def test_memcached_binary_protocol(answer: bytes, outcome: int | None) -> None:
+    class Binary(OneAnswer):
+        async def send(self, data: bytes) -> None:
+            self.answer = answer if data[:1] == b"\x80" else b""
+
+    service = Service(port=11211, proto="tcp", state="open", name="memcached")
+    ctx: Any = Binary(service, b"")
+    if outcome is None:
+        with pytest.raises(NoResult):
+            await PLUGINS["memcached-no-auth"].run(ctx)
+    else:
+        assert len(await PLUGINS["memcached-no-auth"].run(ctx)) == outcome
+
+
 @pytest.mark.parametrize("extra", [5, 9, 40])
 async def test_ftp_long_multiline_replies_one_line_per_read(extra: int) -> None:
     """Regression: replies longer than about five reads were dropped.
@@ -256,10 +423,10 @@ async def test_ftp_endless_multiline_reply_gives_up() -> None:
     ctx = transcript(
         "ftp-anonymous", "ftp", 21, [tcp(*one_per_read([b"220-start\r\n"] + [line] * reads))]
     )
-    assert await run(ctx, "ftp-anonymous") == 0
+    assert await gap(ctx, "ftp-anonymous") == "no complete FTP greeting"
     short = [b"220-start\r\n"] + [b"220-x\r\n"] * (m.MAX_LINES - 1)
     ctx = transcript("ftp-anonymous", "ftp", 21, [tcp(*one_per_read(short))])
-    assert await run(ctx, "ftp-anonymous") == 0
+    assert await gap(ctx, "ftp-anonymous") == "no complete FTP greeting"
 
 
 # MongoDB
@@ -322,6 +489,47 @@ async def test_mongodb_hostile_lengths() -> None:
         ],
     )
     assert await run(ctx, "mongodb-no-auth") == 0
+
+
+@pytest.mark.parametrize(
+    ("listing", "secondary", "outcome"),
+    [
+        ({"ok": 1.0, "databases": []}, None, 1),
+        ({"ok": 0.0, "code": 13}, None, 0),
+        # A secondary refuses reads until the client says they may go there.
+        ({"ok": 0.0, "code": 13435}, {"ok": 1.0, "databases": []}, 1),
+        ({"ok": 0.0, "code": 13435}, {"ok": 0.0, "code": 13}, 0),
+        ({"ok": 0.0, "code": 13435}, {"ok": 0.0, "code": 13436}, "code 13436"),  # recovering
+        ({"ok": 0.0, "code": 11600}, None, "code 11600"),  # shutting down
+        ({"ok": 0.0, "code": "\x1b[2J plugin error"}, None, r"\(code unknown\)"),
+        (None, None, "listDatabases: "),
+    ],
+)
+async def test_mongodb_answers(
+    monkeypatch: pytest.MonkeyPatch,
+    listing: dict[str, Any] | None,
+    secondary: dict[str, Any] | None,
+    outcome: int | str,
+) -> None:
+    m = module("mongodb-no-auth")
+    asked: list[bytes] = []
+    answers = {m.BUILD_INFO: {"ok": 1.0, "version": "7.0.50"}, m.LIST_DBS: listing}
+
+    async def command(session: object, body: bytes, request_id: int) -> dict[str, Any]:
+        asked.append(body)
+        answer = secondary if body == m.LIST_DBS_SECONDARY else answers[body]
+        if answer is None:
+            raise m.NoReplyError("the server closed the connection")
+        return answer
+
+    monkeypatch.setattr(m, "command", command)
+    ctx = first_answer("mongodb", 27017, b"")
+    if isinstance(outcome, str):
+        with pytest.raises(NoResult, match=outcome):
+            await PLUGINS["mongodb-no-auth"].run(ctx)
+    else:
+        assert len(await PLUGINS["mongodb-no-auth"].run(ctx)) == outcome
+    assert (m.LIST_DBS_SECONDARY in asked) == (secondary is not None)
 
 
 def test_mongodb_reply_with_checksum() -> None:
@@ -412,7 +620,7 @@ def test_rsync_module_names() -> None:
         b"Welcome, MOTD\n\n"
         + pad(b"pub")
         + b"Public\n"
-        + pad(b"x\x1b[31m")  # control characters: not a name
+        + pad(b"x\x1b[31m")  # control characters are not shown
         + b"bad\n"
         + pad(b"")  # no name
         + b"empty\n"
@@ -420,13 +628,38 @@ def test_rsync_module_names() -> None:
         + pad(b"late")
         + b"after\n"
     )
-    assert names(listing) == ["pub"]
+    assert names(listing) == ["pub", "x?[31m"]
+    # Regression: names outside ASCII were left out, and a daemon with no others was
+    # "nothing found". The daemon pads in bytes: "Lønn" takes five.
+    norwegian = pad("Lønn".encode()) + b"c\n" + pad("Økonomi".encode("latin-1")) + b"\n"
+    assert names(norwegian + b"@RSYNCD: EXIT\n") == ["Lønn", "\ufffdkonomi"]
     assert names(b"@ERROR: access denied to  from x\n") is None
     assert names(b"@RSYNCD: EXIT\n") == []
     many = b"".join(pad(b"m%d" % i) + b"c\n" for i in range(500))
     assert len(names(many)) == 50
     long_name = b"a-very-long-module-name"  # longer than 15: the TAB follows it
     assert names(long_name + b"\tc\n@RSYNCD: EXIT\n") == [long_name.decode()]
+
+
+async def test_rsync_text_without_a_listing_is_a_gap() -> None:
+    """Names outside ASCII count, so a line of text with a TAB in it could be one."""
+
+    async def run(answer: str) -> list[Observation]:
+        greeting = b"@RSYNCD: 31.0\n"
+        steps = tcp(
+            ("read_until", b"\n", 1024, greeting),
+            ("send", greeting + b"\n"),
+            ("read_until", b"@RSYNCD: EXIT\n", 65536, answer.encode()),
+        )
+        ctx = transcript("rsync-modules-listed", "rsync", 873, [steps])
+        return await PLUGINS["rsync-modules-listed"].run(ctx)
+
+    end = "@RSYNCD: EXIT\n"
+    with pytest.raises(NoResult, match="does not read as a module list"):
+        await run("Velkommen til filtjeneren på Øya\t- kontakt drift\nlinje to\n" + end)
+    assert await run("Velkommen til filtjeneren på Øya\t- kontakt drift\n\n" + end) == []
+    [obs] = await run("Lønn           \tlønnsfiler\nØkonomi        \t\n" + end)
+    assert obs.excerpt == "Lønn\nØkonomi"
 
 
 def test_rsync_motd_is_not_a_module() -> None:
@@ -500,7 +733,7 @@ async def test_rsync_not_a_daemon() -> None:
     silent = transcript(
         "rsync-modules-listed", "rsync", 873, [tcp(("read_until", b"\n", 1024, b""))]
     )
-    assert await run(silent, "rsync-modules-listed") == 0  # no greeting in time
+    assert await gap(silent, "rsync-modules-listed") == "no rsync greeting"  # in time
 
 
 def test_rsync_waits_for_a_slow_greeting() -> None:
@@ -520,6 +753,83 @@ def test_vnc_client_version() -> None:
     assert version(b"") is None
 
 
+async def test_nfs_export_open_to_everyone_is_found_after_the_first_fifty() -> None:
+    # Regression: the check stopped reading at 50 exports, so it did not mention this one.
+    text = " ".join(f"/e{i} h" for i in range(60)) + " /open *"
+    events = [{"type": "nse", "scripts": ["nfs-showmount"], "result": {"nfs-showmount": text}}]
+    ctx = transcript("nfs-exports", "rpcbind", 111, events)
+    [obs] = await PLUGINS["nfs-exports"].run(ctx)
+    assert obs.title == "NFS export open to every host"
+    assert "61 exports" in obs.summary and "exported to everyone: /open" in obs.summary
+    lines = obs.excerpt.splitlines()
+    assert lines[0] == "/open *" and len(lines) == 51 and lines[-1] == "... and 11 more"
+
+
+async def test_an_nfs_export_list_that_was_cut_claims_nothing_about_its_end() -> None:
+    """``ctx.nse`` gives 16 KB. The export at the cut has lost its clients, and an export
+    without clients is open to everyone."""
+
+    async def run(text: str) -> tuple[Observation, str]:
+        cut = text[:MAX_SCRIPT_OUTPUT].rstrip()
+        events = [{"type": "nse", "scripts": ["nfs-showmount"], "result": {"nfs-showmount": cut}}]
+        with pytest.raises(NoResult) as raised:
+            await PLUGINS["nfs-exports"].run(transcript("nfs-exports", "rpcbind", 111, events))
+        [obs] = raised.value.observations
+        return obs, raised.value.detail
+
+    homes = [f"/export/home/user{i:04} 10.20.{i // 250}.{i % 250}" for i in range(700)]
+    for cut_at in range(40):  # wherever the cut falls: in the path, after it, in the client
+        obs, detail = await run(" ".join(["/" + "x" * cut_at + " h", *homes]))
+        assert obs.title == "" and "everyone" not in obs.summary
+        assert detail.startswith("the export list was longer than ")
+    obs, _ = await run(" ".join(["/open *", *homes]))
+    assert "exported to everyone: /open." in obs.summary  # what was read stands
+
+
+def vencrypt(*after: tuple[Any, ...], types: bytes = b"\x13") -> ReplayContext:
+    v38 = b"RFB 003.008\n"
+    start = [("read_exactly", v38, 12), ("send", v38), ("read_exactly", bytes([len(types)]), 1)]
+    listed = ("read_exactly", types, len(types))
+    return transcript("vnc-no-auth", "vnc", 5900, [tcp(*start, listed, *after)])
+
+
+def subtypes(*numbers: int) -> list[tuple[Any, ...]]:
+    """What TigerVNC 1.13.1 answers when type 19 is selected."""
+    return [
+        ("send", b"\x13"),
+        ("read_exactly", b"\x00\x02", 2),
+        ("send", b"\x00\x02"),
+        ("read_exactly", bytes([0, len(numbers)]), 2),
+        ("read_exactly", struct.pack(f">{len(numbers)}I", *numbers), 4 * len(numbers)),
+    ]
+
+
+async def test_vnc_reads_the_subtypes_of_vencrypt() -> None:
+    # Regression: a list of [19] was "authentication required", although TLSNone and
+    # X509None let anyone in.
+    plugin = PLUGINS["vnc-no-auth"]
+    for numbers, confidence in (((257, 258), "confirmed"), ((260,), "probable")):
+        ctx = vencrypt(*subtypes(*numbers))
+        [obs] = await plugin.run(ctx)
+        ctx.finish()  # nothing was selected after the list
+        assert obs.confidence == confidence and "None" in obs.summary
+    for types in (b"\x13", b"\x13\x02"):  # the second is TigerVNC's default
+        ctx = vencrypt(*subtypes(258, 261), types=types)
+        assert await plugin.run(ctx) == []
+        ctx.finish()
+
+
+async def test_vnc_type_lists_the_check_cannot_see_into() -> None:
+    unnamed = "the server did not name its VeNCrypt subtypes"
+    closed = vencrypt(("send", b"\x13"), ("read_exactly", b"", 2))
+    assert await gap(closed, "vnc-no-auth") == unnamed
+    old = vencrypt(("send", b"\x13"), ("read_exactly", b"\x00\x01", 2))  # version 0.1
+    assert await gap(old, "vnc-no-auth") == unnamed
+    refused = subtypes()[:3]
+    assert await gap(vencrypt(*refused, ("read_exactly", b"\xff", 2)), "vnc-no-auth") == unnamed
+    assert "only inside TLS" in await gap(vencrypt(types=b"\x12"), "vnc-no-auth")
+
+
 async def test_vnc_hostile_answers() -> None:
     v38 = b"RFB 003.008\n"
     # Zero types: failure (a reason string would follow); nothing is read beyond the count.
@@ -529,8 +839,9 @@ async def test_vnc_hostile_answers() -> None:
         5900,
         [tcp(("read_exactly", v38, 12), ("send", v38), ("read_exactly", b"\x00", 1))],
     )
-    assert await run(zero, "vnc-no-auth") == 0
-    # 255 types announced, fewer sent: only what arrived counts.
+    unnamed = "the server did not name its security types"
+    assert await gap(zero, "vnc-no-auth") == unnamed
+    # 255 types announced, fewer sent: "None" may have been among the rest.
     short = transcript(
         "vnc-no-auth",
         "vnc",
@@ -544,7 +855,7 @@ async def test_vnc_hostile_answers() -> None:
             )
         ],
     )
-    assert await run(short, "vnc-no-auth") == 0
+    assert await gap(short, "vnc-no-auth") == unnamed
     # RFB 3.3: the server decides; type 1 is None.
     v33 = b"RFB 003.003\n"
     none33 = transcript(
@@ -560,7 +871,7 @@ async def test_vnc_hostile_answers() -> None:
         5900,
         [tcp(("read_exactly", v33, 12), ("send", v33), ("read_exactly", b"\x00", 4))],
     )
-    assert await run(cut33, "vnc-no-auth") == 0
+    assert await gap(cut33, "vnc-no-auth") == unnamed
 
 
 def test_telnet_parsing() -> None:
@@ -573,11 +884,88 @@ def test_telnet_parsing() -> None:
     assert len(m.negotiations(b"\xff\xfb\x01" * 100)) == 20
 
 
+@pytest.mark.parametrize(
+    ("opening", "detection", "found"),
+    [
+        (b"\xff\xfd\x18", "table", 1),
+        (b"\xff\xfd\x18", "probed", 1),
+        # Some servers write first and negotiate after (Nmap knows them by the text).
+        (b"\r\nUser Access Verification\r\n\xff\xfb\x01Username: ", "probed", 1),
+        (b"\r\nUser Access Verification\r\n\xff\xfb\x01Username: ", "table", 0),
+        (b"\r\nUser Access Verification\r\n\r\nUsername: ", "probed", None),
+        (b"Another telnet session is in progress.\r\n", "probed", None),
+        (b"Another telnet session is in progress.\r\n", "table", 0),  # any text service
+        (b"\xff", "table", None),  # the first byte of a command
+        (b"\xff\xff\xff\xff", "table", 0),
+    ],
+)
+async def test_telnet_greetings(opening: bytes, detection: str, found: int | None) -> None:
+    ctx = first_answer("telnet", 23, opening)
+    ctx.service = ctx.service.model_copy(update={"detection": detection})
+    if found is None:
+        with pytest.raises(NoResult):
+            await PLUGINS["telnet-cleartext"].run(ctx)
+    else:
+        assert len(await PLUGINS["telnet-cleartext"].run(ctx)) == found
+
+
 async def test_telnet_requires_a_leading_command() -> None:
     ctx = transcript(
         "telnet-cleartext", "telnet", 23, [tcp(("read", b"SSH-2.0-x \xff\xfb\x01", 1024))]
     )
     assert await run(ctx, "telnet-cleartext") == 0
+
+
+def rpc_reply(*programs: int, end: bool = True, accept: int = 0) -> bytes:
+    m = module("nfs-exports")
+    entries = [word for number in programs for word in (1, number, 3, 6, 2049)]
+    words = [m.XID, 1, 0, 0, 0, accept, *entries, *([0] if end else [])]
+    return struct.pack(f"!{len(words)}I", *words)
+
+
+@pytest.mark.parametrize(
+    ("reply", "programs"),
+    [
+        (rpc_reply(100000, 100005), {100000, 100005}),
+        (rpc_reply(), set()),  # an empty list is a list
+        (rpc_reply(100000, end=False), None),  # cut short: mountd may have come next
+        (rpc_reply(100000)[:-6], None),
+        (rpc_reply(accept=2), None),  # PROG_MISMATCH
+        (struct.pack("!3I", 1, 1, 0) + rpc_reply()[12:], None),  # another call's answer
+        (struct.pack("!3I", 0x53555353, 1, 1) + rpc_reply()[12:], None),  # denied
+        (struct.pack("!5I", 0x53555353, 1, 0, 0, 0xFFFFFFFC), None),  # verifier runs past
+        (b"", None),
+        (b"SSH-2.0-OpenSSH_9.6\r\n" * 3, None),
+    ],
+)
+def test_nfs_program_list(reply: bytes, programs: set[int] | None) -> None:
+    assert module("nfs-exports").registered_programs(reply) == programs
+
+
+@pytest.mark.parametrize(
+    ("reads", "detail"),
+    [
+        ([(4, b"")], "rpcbind did not list its programs"),
+        ([(4, b"\x00\x00\x00")], "rpcbind did not list its programs"),
+        ([(4, b"\xff\xff\xff\xff")], "rpcbind did not list its programs"),  # 2 GiB: not read
+        # Two fragments: the first header has the last-fragment bit clear.
+        (
+            [
+                (4, struct.pack("!I", 28)),
+                (28, rpc_reply(100005)[:28]),
+                (4, struct.pack("!I", 0x80000000 | 20)),
+                (20, rpc_reply(100005)[28:]),
+            ],
+            "mountd gave no export list (it hangs, or its port is filtered)",
+        ),
+    ],
+)
+async def test_nfs_without_a_list(reads: list[tuple[int, bytes]], detail: str) -> None:
+    m = module("nfs-exports")
+    call = struct.pack("!I", 0x80000000 | 40) + m.DUMP_CALL
+    steps = [("send", call), *[("read_exactly", data, count) for count, data in reads]]
+    events = [{"type": "nse", "scripts": ["nfs-showmount"], "result": {}}, tcp(*steps)]
+    assert await gap(transcript("nfs-exports", "rpcbind", 111, events), "nfs-exports") == detail
 
 
 def test_nfs_export_parser() -> None:
@@ -588,5 +976,5 @@ def test_nfs_export_parser() -> None:
     assert m.parse_exports("No NFS mounts available") == {}
     assert m.parse_exports("ERROR: /x failed") == {}
     assert m.parse_exports("") == {}
-    assert len(m.parse_exports(" ".join(f"/e{i} h" for i in range(500)))) == 50
+    assert len(m.parse_exports(" ".join(f"/e{i} h" for i in range(500)))) == 500
     assert m.parse_exports("/x\x07y *") == {"/xy": ["*"]}

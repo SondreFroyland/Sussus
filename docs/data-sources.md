@@ -976,15 +976,16 @@ PowerShell module (`microsoft/MSRC-Microsoft-Security-Updates-API`) show.
 | Endpoints | `GET https://api.msrc.microsoft.com/cvrf/v3.0/updates`: a list with `ID`, `InitialReleaseDate`, `CurrentReleaseDate`, `CvrfUrl`. `GET .../cvrf/v3.0/cvrf/{ID}`: one document, JSON with `Accept: application/json`. No key | requests |
 | Documents | 221 entries: 132 monthly Windows documents (2016 to 2026-Dec) and 89 for Microsoft's Linux (`Mariner` in the title). Ids are `YYYY-Mon`; the odd ones (`2017-May-B`, `2018-FEB`, `Dec-2026`) are listed too, so ids are read from the list, never built | the list |
 | Size | 132 documents, 371 MB, 27 s with five connections, the largest (2026-Oct) 33 MB. The 69 from 2021-May on are 291 MB. Not compressed | download |
-| Changes | No `ETag`, no `Last-Modified`, `Cache-Control: no-store`, `HEAD` answers 405. `CurrentReleaseDate` in the list moves when a document changes: 20 of the monthly Windows documents (177 MB) in 7 days, 110 (346 MB) in 30 | headers, the list |
+| Sussus's own sync | 101 s for all 132 documents, 294 MB of memory at the peak, 157,440 rows, 26 MB in the database. 22 rows not used: 12 with another release's build, 10 with a build that cannot be read. A second sync right after it: 0.4 s, only the list | run on 2026-12-26 in a cloud session, through its proxy |
+| Changes | No `ETag`, no `Last-Modified`, `Cache-Control: no-store`, `HEAD` answers 405. `CurrentReleaseDate` in the list moves when a document changes: 20 of the monthly Windows documents (177 MB) in 7 days, 110 (346 MB) in 30. The document says the same under `DocumentTracking` (`Identification.ID.Value`, `CurrentReleaseDate`), but 131 of the 132 write the time without the list's `Z` | headers, the list, all documents |
 | Rows | `Vulnerability[].Remediations[]` with `Type` 2 (vendor fix): `Description.Value` = KB number, `ProductID[]`, `FixedBuild`, `SubType`, `Supercedence`, `RestartRequired`, `URL`. `Type` 3 is release notes, 6 a known issue. Names come from `ProductTree` | all documents |
 | `FixedBuild` | `10.0.20348.6019`. On 98 to 100 % of the Windows rows of every month from 2021-May, on 80 % in 2021-March, none in 2021-April and few in the months before. Old documents get new builds: CVE-2020-17103 (2020-Dec) has 17763.8880 from June 2026. A few hold zero-width characters | count per month |
 | KB-only rows | None after 2021-04 for the eight releases below. So a host at or above the first build listed for its release since then has every fix that has no build: 14393.4401, 17763.1935, 19045.2251, 20348.230, 26100.2314 (Server 2025), 26100.1457 (Windows 11 24H2) | count |
 | `SubType` | `Security Update`, `Monthly Rollup`, `Security Only`, `Standalone Security Update`, `Servicing Stack Update`, `IE Cumulative`, and the hotpatch in five spellings (`Security Hotpatch Update`, `SecurityHotpatchUpdate`, `Security HotPatch Update`, `AzureHotpatch` ...): compared without spaces and case | count |
-| Separate updates | A row of an update that is neither the month's cumulative update nor its hotpatch. Its `FixedBuild` can be a file version, not an OS build: 26100.33991 for KB5141821, the version of its DLLs in Microsoft's file list, while the KB's title says 26100.33917. Not marked in the rows. Sign used: `SubType` `Standalone Security Update`, or in every document that names the KB another ordinary update of the release has more CVEs and the same or a higher build. On Server 2022, Server 2025 and Windows 11 24H2 to 26H2 that gives KB5070892, KB5074353, KB5123303; KB5070893, KB5074204, KB5135386, KB5141821; KB5074204, KB5123273, KB5135385, KB5141820, all of them separate | KB articles, file list (CSV), compared with the release calendars |
+| Separate updates | A row of an update that is neither the month's cumulative update nor its hotpatch. Its `FixedBuild` can be a file version, not an OS build: 26100.33991 for KB5141821, the version of its DLLs in Microsoft's file list, while the KB's title says 26100.33917. Not marked in the rows. Sign used: `SubType` `Standalone Security Update`, or in every document that names the KB another ordinary update of the release has more CVEs and the same or a higher build. On Server 2022, Server 2025 and Windows 11 24H2 to 26H2 that gives KB5070892, KB5074353, KB5123303; KB5070893, KB5074204, KB5135386, KB5141821; KB5074204, KB5123273, KB5135385, KB5141820, all of them separate. It misses one, whose rows say `Security Hotpatch Update`: KB5123607 of August 2026 (Windows 11 24H2 and 25H2, `FixedBuild` 9165, one CVE: CVE-2026-6726). Its article is called "Security Update (OS Builds 26100.9106 and 26200.9106)", the builds of the month's hotpatch KB5120994; the FAQ of the CVE says that it is installed in addition; and no calendar has 9165 | KB articles, file list (CSV), compared with the release calendars |
 | Rows that are not about the OS revision | Servicing stack of Server 2016: 14 CVEs, 9 with no other fix, build 14393.9773 for KB5134638, which is `Package_for_KB5134638~...~14393.9773.1.4` in the December image. Recovery environment: KB5042322 and KB5046399 (Server 2022), KB5042320 and KB5046400 (Windows 10 22H2), CVE-2024-38163 and CVE-2024-43513. Secure Boot list: KB5012170, 4 CVEs | rows, KB articles, image |
 | `Supercedence` | Sometimes swapped between rows: update chains are not built from it | count |
-| Wrong build | Builds of another release, for example 26200.4349 under Server 2025 (CVE-2025-49735). 26100.8655 (KB5094126), a Windows 11 build, stands under Server 2025 for CVE-2026-50507: the only Server 2025 row since January 2026 between 7463 and 32229 | compared with the release's builds |
+| Wrong build | Builds of another release, for example 26200.4349 under Server 2025 (CVE-2025-49735). 26100.8655 (KB5094126), a Windows 11 build, stands under Server 2025 for CVE-2026-50507: the only Server 2025 row since January 2026 between 7463 and 32229. In May 2026 the rows name June's update for Windows 10 22H2 (all processors; KB5094127, 19045.7417 for all 54 CVEs, where 21H2 has KB5087544, 7291) and Windows 11 23H2 x64 (KB5093998, 22631.7219 for all 56, where ARM64 has KB5087420, 7079). Sussus uses them as they are: taking a sibling's lower build would be wrong for others, such as CVE-2024-21302, whose fix on 22H2 was completed later | compared with the release's builds, the calendar and the sibling releases |
 | Sibling builds | Releases with shared revisions carry each other's builds: 72 rows for Windows 10 21H2 have 19041.3570. Without them it loses 114 CVEs, six in KEV; 22H2 loses 7, Windows 11 22H2 5 and 23H2 4 | count |
 | Server Core | Full and Core installation differ in 2 to 19 CVEs per release over all months, except July 2026: 316 of Server 2022's 325 CVEs lack the Core row | count |
 | Processor | x64 and ARM64 rows of one release differ by at most 37 CVEs in a month; no month lacks one of them | count |
@@ -993,10 +994,10 @@ PowerShell module (`microsoft/MSRC-Microsoft-Security-Updates-API`) show.
 | The update is not enough | Microsoft's text asks for more after the update: CVE-2021-34527 (two printer settings), CVE-2021-36942 and CVE-2022-26925 (KB5005413), CVE-2021-36934 (delete old shadow copies) | `Notes` of the CVEs |
 | Exploited | `Threats[]` `Type` 1 says `Exploited:No` for CVE-2025-59287, which CISA lists: not used | rows, KEV |
 | No update | Two advisories since 2025 name Windows and have no vendor-fix row: ADV260001 and ADV260003 (about CVE-2026-126983). Their id is not a CVE number | rows |
-| .NET Framework | Own product names (`Microsoft .NET Framework 3.5 AND 4.8 on Windows Server 2022`), 4,517 rows and 82 CVEs since 2021-May. `FixedBuild` lists several versions (`2.0.50727.9192 AND 4.8.4813.0`), separated by `AND`, `and` or `&`. Older rows also use `4.8.1.09321.01` or a wrong product's version. Range per version: 4.7.2 3905 to 4152, 4.8 4465 to 4813, 4.8.1 9082 to 9366 and, on Windows 11 26H2, `4.8.10008.0` and up. On Server 2016 the fixes up to 4.7.2 name the ordinary Windows update (KB5134786 = 14393.9782), .NET 4.8 its own (KB5137295) | rows |
+| .NET Framework | Own product names (`Microsoft .NET Framework 3.5 AND 4.8 on Windows Server 2022`; without a processor for some since 2026-Aug: such a row counts for each processor), 4,517 rows and 82 CVEs since 2021-May. `FixedBuild` lists several versions (`2.0.50727.9192 AND 4.8.4813.0`), separated by `AND`, `and` or `&`. Older rows also use `4.8.1.09321.01` or a wrong product's version. Range per version: 4.7.2 3905 to 4152, 4.8 4465 to 4813, 4.8.1 9082 to 9366 and, on Windows 11 26H2, `4.8.10008.0` and up. On Server 2016 the fixes up to 4.7.2 name the ordinary Windows update (KB5134786 = 14393.9782), .NET 4.8 its own (KB5137295) | rows |
 | CVE List V5 | Microsoft's own CVE records have the same build for 4,548 of 4,592 compared (CVE, product) pairs, no KB and no hotpatch build | compared |
 | Rows to store | 40,637 (release, CVE) pairs with an ordinary build and 8,506 with a hotpatch build for the eight releases of the note; 74,660 ordinary pairs over all 25 releases | count |
-| The rule of the note, against the release calendars | 722 ordinary builds and 88 hotpatches: 4,549,933 answers, 0 wrong "fixed", 0 wrong "missing", 727 undecided. Left out: 17 hotpatches (no baseline in the calendar) and the 15 CVEs of the row "not about the OS revision". 34 more differ from the calendar and are right: 33 for 19045.6466 (KB5071959), 1 for 26100.33917 (CVE-2026-122215). In 8,344 answers the fix's build is not in the calendar, so its number was compared. Without the hotpatch rule: 17,704 false "missing" and 62 false "fixed"; lowest build of any kind: 119 false "fixed" | script over all documents |
+| The rule of the note, against the release calendars | 722 ordinary builds and 88 hotpatches: 4,549,933 answers, 0 wrong "fixed", 0 wrong "missing", 729 undecided (the first version of the rule had 727, and two wrong "missing" that the calendars cannot show: CVE-2026-6726, KB5123607). Left out: 17 hotpatches (no baseline in the calendar) and the 15 CVEs of the row "not about the OS revision". The other releases with the same data, run on 2026-12-27 (Windows 11 23H2 and 26H1, Windows 10 1607, 1809 and 21H2, which LTSC 2016, 2019 and 2021 are; every processor, ordinary updates): 6,681,643 answers, 0 wrong, and 7,395 more undecided. Left out: 4,875 where the calendar lacks the fix's build, and 918 for CVE-2021-34527, which only a separate update fixes on Windows 10 1607 and 1809. 34 of the first set differ from the calendar and are right: 33 for 19045.6466 (KB5071959), 1 for 26100.33917 (CVE-2026-122215). In 8,344 answers the fix's build is not in the calendar, so its number was compared. Without the hotpatch rule: 17,704 false "missing" and 62 false "fixed"; lowest build of any kind: 119 false "fixed" | script over all documents |
 | CVEs missing at a build | Server 2022: 5870 691, 5256 3,514, 3207 4,509. Server 2025: 32995 3,798, 7462 4,252; hotpatch 33222 3,187. A host with hotpatch 33922 on baseline 33650: 5,115 fixed, 7 not in the hotpatch, 7 in a separate update; without the hotpatch rule 749 "missing", 741 of them wrong (median over the 88 hotpatches: 41). Windows 10 22H2 at 19045.6456: 3,677 (16 in KEV) | same |
 
 Terms: no licence is stated for the data. Microsoft's API terms
@@ -1091,9 +1092,9 @@ image's `SOFTWARE` hive. Source code: `PowerShell/openssh-portable`, tags v7.7.2
 | `UBR` in Microsoft's documentation | "Update Build Revision (UBR)", compared as an integer, beside `CurrentBuildNumber` as text | `https://learn.microsoft.com/en-us/intune/app-management/deployment/deploy-win32-update-package` |
 | 32-bit shell | Without `/reg:64` the package list is not found on any of the three, and `InstallationType` is missing on ARM64. With it, every answer is the same as from a 64-bit shell | `SysWOW64\cmd.exe` on the machine itself |
 | Restart pending | Windows 11, KB5143899 installed with DISM (exit 3010): `UBR` stays 10251, `RebootPending` exists, the list gains `Package_for_RollupFix~...~26100.10253.1.1`. Windows Update's `RebootRequired` does not appear. A standard account sees the key: `reg query` gives exit 0 and an empty line. On the two servers no feature tried led to a pending restart | `windows-11-arm`; servers |
-| Feature added later | Server 2022 at 20348.6019: adding `OpenSSH.Server` gives sshd 8.1.0.1 and the package `OpenSSH-Server-Package~...~10.0.20348.1`; `UBR` unchanged. Microsoft's update agent then offers KB5143584 again; installing it (328 s, no restart) gives 9.5.5.4. On Windows 11 the feature came with 9.5.6.5 | `windows-2022`, `windows-11-arm` |
+| Feature added later | Server 2022 at 20348.6019: adding `OpenSSH.Server` gives sshd 8.1.0.1 and the package `OpenSSH-Server-Package~...~10.0.20348.1`; `UBR` unchanged. Microsoft's update agent then offers KB5143584 again; installing it with the service stopped (328 s, no restart) gives 9.5.5.4. With the service running (356 s, 2026-12-27) the agent asks for a restart: `sshd.exe` stays 8.1.0.1, `RebootPending` exists (a standard account sees it here too), and the list gains `OpenSSH-Server-Package~...~10.0.20348.6016` beside the first one. On Windows 11 the feature came with 9.5.6.5 | `windows-2022`, `windows-11-arm` |
 | Defaults after adding the feature | The service is stopped and manual. The firewall rule `OpenSSH-Server-In-TCP` is on, for any sender: all network profiles on Server 2022, Private only on Windows 11 and in Microsoft's Server 2025 image. GitHub's Server 2025 machine is set up differently (running, automatic, all profiles) | `windows-2022`, `windows-11-arm`, image |
-| First login | Creates the profile: 13 to 20 s before the first answer, 0.1 to 0.2 s from the second login on | three machines |
+| First login | Creates the profile: 12 to 20 s before the first answer, 0.1 to 0.2 s from the second login on | three machines |
 | After the login | sshd loads the profile (`LoadUserProfileW`) and never unloads it: `Loaded` stays true and SYSTEM holds `NTUSER.DAT`, two minutes after the last login and after a restart of the service. Deleting the profile then fails (0x80070020). So does `reg.exe unload` (access is denied) | `spawn-ext.c`, tags v7.7.2.0 to v10.0.0.0 (the development branch `latestw_all` unloads it); `windows-2025` |
 | Key without a profile | `Match User sussus-scan` with `AuthorizedKeysFile __PROGRAMDATA__/ssh/<file>`, the file writable for Administrators and SYSTEM only | `windows-2022`, `windows-2025` |
 | `restrict,from=` | Terminal and port forwarding refused, commands run, SFTP still allowed. Another key: refused | same |
@@ -1110,11 +1111,160 @@ image's `SOFTWARE` hive. Source code: `PowerShell/openssh-portable`, tags v7.7.2
 | WinRM, standard account | Refused without the group `Remote Management Users`. With it: "could not launch a host process", while an administrator account worked in the same run on the servers. Cause not found | three machines |
 | Hardening guides | Microsoft's MDM security baseline for Windows clients denies `Local Account` network logon and allows it for Administrators and Remote Desktop Users only. CIS Windows 11 v4.0.0 the same (2.2.2, 2.2.16), and wants `sshd` off (5.13). CIS Server 2022 v3.0.0 denies only local administrators (2.2.22). DISA's Server 2022 STIG may deny all local accounts on domain members | the guides, read 2026-12-26 |
 | Domain accounts with a key | Some fail since Microsoft's updates of January 2026: `https://github.com/PowerShell/Win32-OpenSSH/issues/2422`, open | the issue; not tried |
-| How Sussus reads the server's name today | Nmap gives no version that matches OpenSSH's ranges; Sussus's connect engine reads `OpenSSH_for_Windows_9.5` as OpenSSH 9.5 and matches them | `discovery/banners.py`, run |
+| How Sussus reads the server's name | Neither engine matches it against the OpenSSH project's ranges: Nmap gives no version that does, and the connect engine calls the product "OpenSSH for Windows" (until 2026-12-26 it read `OpenSSH_for_Windows_9.5` as OpenSSH 9.5) | `discovery/banners.py`, run |
 | NTLM | Microsoft plans to switch network NTLM off by default in the next major Windows Server release | `https://techcommunity.microsoft.com/blog/windows-itpro-blog/advancing-windows-security-disabling-ntlm-by-default/4489526` (read through a web search only) |
 | Update agent, online | On the three machines Microsoft's agent offers no Windows or .NET Framework update, and the rule finds none missing | `Microsoft.Update.Session` |
 | Update agent, offline | With `wsusscn2.cab` (705,394,480 bytes, signed by Microsoft) in Server Core images, 104 to 351 s each. 26100.32995 and 26100.7462: KB5143580 and KB5137282 (.NET). 20348.5256: KB5143584 and KB5139776 (.NET, the collective number of KB5137284 and KB5137287). 20348.3207: **KB5122882 (September 2026)** and KB5139776 | `Microsoft.Update.ServiceManager` offline scan in process-isolated containers |
 | Older update first | "You must have the Windows update released on or after July 8, 2025 (such as KB5062572) installed before installing this update" | `https://support.microsoft.com/help/5143584` |
+
+## Windows settings
+
+For level `config` on Windows (`docs/ssh-windows-config.md`). "Images": the registry files in Microsoft's
+container images of Server 2016, 2019, 2022 and 2025 (December 2026) and of Windows 10 1809 and 20H2.
+"Machines": GitHub's Windows Server 2022 (20348.6019), Server 2025 (26100.34034) and Windows 11 25H2 on
+ARM64 (26200.10251), read over SSH by a standard account on 2026-12-27.
+
+| Setting | What a value means | Default seen | Source |
+|---|---|---|---|
+| `Services\srv` (the SMBv1 server's driver) | The key exists only where SMBv1 is installed | Server 2016 image: there, `Start` 2. Every other image and the machines: absent | images, machines |
+| `LanmanServer\Parameters` `SMB1` | 0 off, 1 on, absent = on. Microsoft's own cmdlet looks at this value and at whether `srv` exists, not at `Start`. A change in the registry needs a restart | absent everywhere, Server 2016 too | `https://learn.microsoft.com/en-us/windows-server/storage/file-server/troubleshoot/detect-enable-and-disable-smbv1-v2-v3`; `smbwmiv2.dll` of Server 2025, read |
+| SMBv1, where Windows installs it | "Windows doesn't install SMBv1 in any edition of Windows 11 or Windows Server 2019 through Windows Server 2025." "Windows 10 also doesn't install SMBv1 by default, except in Home and Pro editions." It does not say whether that is the client or the server. `Set-SmbServerConfiguration -EnableSMB1Protocol $false` needs no restart | - | `https://learn.microsoft.com/en-us/windows-server/storage/file-server/troubleshoot/smbv1-not-installed-by-default-in-windows` and the page above, read 2026-12-29 |
+| `Terminal Server` `fDenyTSConnections` | 0 = Remote Desktop on, 1 = off (the documented default). A policy value of the same name wins | machines: 0; images: 0 on the servers, 1 on Windows 10 | `https://learn.microsoft.com/en-us/troubleshoot/windows-server/remote/rdp-error-general-troubleshooting`; the default: `https://learn.microsoft.com/en-us/windows-hardware/customize/desktop/unattend/microsoft-windows-terminalservices-localsessionmanager-fdenytsconnections`; machines, images |
+| `RDP-Tcp` `UserAuthentication` | 1 = login before the session. The policy text says that this is the default, the unattended-setup page says 0 is: absent has no safe meaning | machines: 1; images: 0 | `TerminalServer.adml`; machines, images |
+| `Lsa` `RunAsPPL` | 1 = protected, and a variable in the firmware can keep it on. 2 = protected without that variable: Microsoft's page says that 2 is only enforced from Windows 11 22H2 on, but the start-up code of Server 2019, 2022 and 2025 accepts any value but 0 (read, not run). Policy value of the same name under `Policies\Microsoft\Windows\System`; the start-up code of Server 2019 and 2022 does not read it | absent on every server; Windows 11: 2, and the system log says that LSASS runs protected | `https://learn.microsoft.com/en-us/windows-server/security/credentials-protection-and-management/configuring-additional-lsa-protection`; `wininit.exe` of the images, read |
+| `Lsa` `LimitBlankPasswordUse` | 1 = a local account without a password can only log on at the machine. Not for domain accounts. With `PermitEmptyPasswords yes`, an account without a password was refused over SSH with 1 and let in with 0 | machines: 1, which is also Microsoft's documented default; images: 0 (changed for containers) | machines, images; Microsoft's page on the policy "Limit local account use of blank passwords to console logon only" |
+| `sshd_config`: `AllowUsers` | The server adds up the names from every line above the first `Match`, those in included files too. A list in a `Match` block that applies replaces it. `AuthenticationMethods` keeps its first value, like the settings in "sshd_config and find" | not set in Windows' own file | `sshd -T -C user=...` of OpenSSH 9.6p1 on Linux; `servconf.c` of Microsoft's fork, 7.7.2 to 10.0, read. On Windows only a single line was tried (step 7 of the account guide) |
+| `Lsa` `LmCompatibilityLevel` | 0 to 2 = the host may answer with LM or NTLMv1. Absent acts as 3. NTLMv1 is removed from Windows 11 24H2 and Server 2025 | absent | `https://learn.microsoft.com/en-us/windows/whats-new/removed-features` |
+| `WDigest` `UseLogonCredential` | 1 = passwords in readable form in memory. Absent = off from Windows 8.1 and Server 2012 R2 on | absent | Microsoft's page for KB2871997 |
+| `Policies\...\Installer` `AlwaysInstallElevated` | Needs 1 for the machine and for the user. Microsoft writes that any user can set the user's half. On the machines `reg add` there gave a standard account "Access is denied" | absent | `https://learn.microsoft.com/en-us/windows/win32/msi/alwaysinstallelevated`; machines |
+| `Policies\...\Installer` `DisableMSI` | 2 = Windows Installer is off for all programs | absent | `https://learn.microsoft.com/en-us/windows/win32/msi/disablemsi` |
+| `Printers\PointAndPrint` `RestrictDriverInstallationToAdministrators` | 0 = ordinary users may install printer drivers. Absent = 1 from the updates of 2021-08-10 on. Microsoft calls no other combination of settings equal to 1 | absent | KB5005652 |
+| `Printers\PointAndPrint` `NoWarningNoElevationOnInstall`, `UpdatePromptSettings` | 0 or absent = Windows asks. The page for CVE-2021-34527 wants both, whatever the value above says. The CVE's record names Windows 10 1507, 1607, 1809, 20H2, 21H2 and 22H2, Windows 11 21H2 and 22H2, and Server 2008 to 2022, and nothing newer | absent | KB5005010; the CVE's record in the CVE List |
+| `Printers\PointAndPrint` `Restricted` | Written by the policy "Point and Print Restrictions": 1 = enabled, 0 = disabled. Its help text says that Windows shows no warning when it is disabled | absent | `Printing.admx` and `Printing.adml` of the Server 2025 image |
+| `Winlogon` `AutoAdminLogon` (text, `REG_SZ`) | 1 = the host logs on by itself. The password can lie beside it in plain text (`DefaultPassword`), readable by every user. `reg.exe` cannot show that a value exists without printing it, so Sussus does not ask | 1 on the machines (GitHub's set-up) and in the images | `https://learn.microsoft.com/en-us/troubleshoot/windows-server/user-profiles-and-logon/turn-on-automatic-logon` |
+| `Policies\System` `EnableLUA` | 0 = User Account Control off, after a restart. On Server Core it is always off, whatever this value says | 1 | machines, images; `https://learn.microsoft.com/en-us/troubleshoot/windows-server/windows-security/disable-user-account-control` |
+| `Policies\System` `LocalAccountTokenFilterPolicy` | 1 = local administrators get full rights over the network. Absent = 0 | 1 on the machines (GitHub's set-up), absent in the images | `https://learn.microsoft.com/en-us/troubleshoot/windows-server/windows-security/user-account-control-and-remote-restriction` |
+| Firewall, `EnableFirewall` per profile | The policy's value decides, else the local one. The local `StandardProfile` is the private profile. After `Set-NetFirewallProfile -Profile Public -Enabled False` the local `PublicProfile` read 0. The policy can also hold an older key `StandardProfile`. Microsoft writes that it counts for the private and the public profile only when neither `PrivateProfile` nor `PublicProfile` exists as a policy key. A 0 written by hand into it turned no profile off, neither at once nor after `gpupdate /force`; no control was run | 1 for all three | `https://learn.microsoft.com/en-us/windows/client-management/mdm/firewall-csp`; MS-GPFAS 2.2.3, `https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gpfas/abe4eb0f-e3a0-48cc-bde3-5dc89b81b40b`; machines |
+
+**How `reg.exe` and `findstr.exe` answer** (the machines; the same with cmd, Windows PowerShell and PowerShell 7
+as the server's shell. Run with cmd only: the refused subkey, `/s` without a match, and the `findstr.exe` rows
+except a plain readable file):
+
+| Case | Exit | Standard output | Error text |
+|---|---|---|---|
+| value absent in a key that was read | 1 | an empty line | A |
+| key absent | 1 | nothing | A, the same text |
+| key or value refused | 1 | nothing | another text |
+| search (`/s` or `/f`) without a match | 1 | a line that counts 0 matches | nothing |
+| search below a key with a refused subkey | 1 | 0 matches, no word about the subkey; `/f <name> /k` lists the subkey's name | nothing |
+| search, start key absent / refused | 1 | nothing | A / the other text |
+| `findstr.exe /n /r .` on a readable file | 0 | every line that is not empty, with its number; 9,000 characters come whole; a byte order mark and other letters come as they are | nothing |
+| the same, UTF-16 file | 0 | the bytes with zeros between | nothing, or a warning |
+| the same, file refused or not there | 1 | nothing | the same text for both |
+
+Thirty-two settings commands in one login took 1.0 to 1.6 s with cmd; 38 took 5.6 to 8.7 s with the two
+PowerShells. A standard account is refused the settings of WinRM (`WSMAN\Service`) and the system log.
+`cacls.exe /s` works for it and shows who can write to a file.
+
+## Installed programs on Windows
+
+For `docs/ssh-windows-programs.md` (a proposal). "Machines": GitHub's Windows Server 2022, Server 2025 and
+Windows 11 25H2 on ARM64, read over SSH by an account that is only in Users: once each on 2026-12-27, and ten
+servers (four Server 2022, six Server 2025) on 2026-12-29. On those about 60 programs were installed first, from
+Chocolatey, winget and the vendors' own files. Six rows below were read by an administrator on the machine itself,
+because that job stopped before the login: Adobe Acrobat (64-bit), Foxit PDF Reader, Java 8, TeamViewer, AnyDesk and
+OpenVPN 2.7.1001.
+
+**The list itself**
+
+| Fact | Value | Source |
+|---|---|---|
+| Where | `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall`, one subkey per program, in a 64-bit and a 32-bit view. The view follows the installer, not the program: 64-bit Edge and 64-bit Wireshark stand in the 32-bit one | `https://learn.microsoft.com/en-us/windows/win32/msi/uninstall-registry-key`; machines |
+| Who can read it | an ordinary account, both views, on every machine | machines |
+| Size and time | 439 to 693 names per machine; each of the four commands 29 to 77 kB and 0.1 to 0.6 s. The first command of an account's first login took 6 to 20 s | machines |
+| Last line | `End of search: N match(es) found.`, N equal to the value lines of every type in all 52 answers. English Windows only: `reg.exe` prints in the host's language | machines |
+| Types | `REG_SZ`, and `REG_EXPAND_SZ` for one program (Microsoft Azure Service Fabric) | machines |
+| Entries without a pair | some have a name and no version; `Microsoft Edge Update` has a version and no name | machines |
+| Other values of an entry | Inno Setup writes `Inno Setup: User` and, for some programs, the name, organisation and serial number that the user typed. `InstallSource` is the folder or share the package came from | `https://github.com/jrsoftware/issrc/blob/main/Projects/Src/Setup.Install.pas`; `https://learn.microsoft.com/en-us/windows/win32/msi/sourcedir` |
+| Not a full list | Microsoft writes that programs which register no uninstaller are missing | `https://learn.microsoft.com/en-us/powershell/scripting/samples/working-with-software-installations` |
+| One user's programs | in that user's own part of the registry, which an ordinary account cannot read, and which is loaded only while the user is logged on. The usual form for VS Code, Zoom's `.exe`, Discord and Spotify | `https://projectzero.google/2024/10/the-windows-registry-adventure-4-hives.html`; `https://code.visualstudio.com/docs/setup/windows`; winget's manifests |
+| Store programs | `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Appx\AppxAllUserStore\Applications` lists the packages for all users, name and version in the key's name (`MSTeams_26334.1708.5530.6563_x64...`). An ordinary account could read it. The key above it holds lists per user | machines; `https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/package-identity-overview` |
+| `Win32_Product` | asking for it starts a check of every installed package, which can repair it | `https://learn.microsoft.com/en-us/troubleshoot/windows-server/admin-development/windows-installer-reconfigured` |
+| What rule sets make of the commands | Sigma: "System Information Discovery via Registry Queries", level low. Its rule for `CurrentControlSet\Services`, which the settings commands match, is medium. A search with `/f` and `/t REG_SZ` matches a rule about passwords. Elastic: a building-block rule for every `reg.exe query` | `https://github.com/SigmaHQ/sigma`, folder `rules/windows/process_creation`; `https://github.com/elastic/detection-rules` |
+
+**Names and versions seen in the list** (machines):
+
+| Name | Version in the list | Meaning |
+|---|---|---|
+| `Google Chrome` | 159.0.8154.59 | as it stands |
+| `Mozilla Firefox (x64 nb-NO)`, `Mozilla Firefox ESR (x64 en-US)`, `Mozilla Thunderbird (x64 en-US)` | 162.0.2, 115.10.0, 162.0 | Thunderbird 115.10.0 is an ESR version, and its name does not say so. In Mozilla's newer source the name does |
+| `Adobe Acrobat (64-bit)`, `Adobe Acrobat Reader 2020 MUI` | 26.003.22210, 20.001.30002 | the third part tells the track: 2xxxx continuous, 3xxxx classic. The first name is that of both Acrobat and the 64-bit Reader. `https://www.adobe.com/devnet-docs/acrobatetk/tools/AdminGuide/identify.html` |
+| `Foxit PDF Reader` | 2026.2.2.39862 | in both views, and once more without a name |
+| `LibreOffice 7.6.7.2`, `7-Zip 22.01 (x64)`, `WinRAR 6.22 (64-bit)`, `WinSCP 6.1.1`, `Wireshark 4.2.0 x64`, `KeePass Password Safe 2.53`, `VLC media player`, `Notepad++ (64-bit x64)`, `PuTTY release 0.78 (64-bit)` | 7.6.7.2, 22.01, 6.22.0, 6.1.1, 4.2.0, 2.53, 3.0.18, 8.5.4, 0.78.0.0 | as it stands |
+| `ImageMagick 7.1.2-25 Q16-HDRI (64-bit) (2026-06-04)` | 7.1.2.25 | 7.1.2-25 |
+| `Java 8 Update 391 (64-bit)`, `Java(TM) SE Development Kit 17.0.9 (64-bit)` | 8.0.3910.13, 17.0.9.0 | update = third part / 10 |
+| `Python 3.11.9 Core Interpreter (64-bit)` | 3.11.9150.0 | third part = patch x 1000 + 150 for a final release. `https://raw.githubusercontent.com/python/cpython/3.12/PCbuild/field3.py` |
+| `Node.js`, `OpenSSL 3.6.5 (64-bit)`, `Docker Desktop`, `Git` | 22.24.0, 3.6.5, 4.25.0, 2.56.1.2 | Git: the fourth part is Git for Windows' own |
+| `MySQL Server 8.4`, `MariaDB 10.6 (x64)`, `MongoDB 7.0.50 2008R2Plus SSL (64 bit)` | 8.4.13, 10.6.16.0, 7.0.50 | MariaDB stands there twice |
+| `PostgreSQL 16 ` (with the space) | 16.16-4 | 16.16; the rest is the packager's |
+| `Apache Tomcat 9.0 Tomcat9 (remove only)` | 9.0.80 | one entry per service |
+| `Jenkins 2.426.1` | 2.255.4261 | the version stands in the name only |
+| `TeamViewer`, `AnyDesk`, `FortiClient VPN` | 15.85.6, `ad 9.8.6`, 7.4.3.6002 | |
+| `OpenVPN 2.6.8-I001 amd64`, `OpenVPN` | 2.6.801, 2.7.1001 | third part = patch x 100 + build: 2.6.8 and 2.7.10. `OpenVPN Connect` is another program |
+| `Oracle VM VirtualBox 7.0.14`, `Plex Media Server 1.43.6.11212 (x64)` | 7.0.14, 1.43.6.11212 | from 7.1 on "Oracle VirtualBox" (winget) |
+| `Confluence 8.5.3`, `Zoom Workplace (64-bit)`, `Citrix Workspace 2701 (x64)`, `Webex`, `UniversalForwarder` | 8.5.3, 7.3.55624, 27.1.0.183, 46.12.0.36362, 10.6.2.5 | Zoom: 7.3.x build 55624, the x is lost |
+| `Microsoft .NET Runtime - 8.0.0 (x64)` | 8.0.0.33031 and 64.0.4211 | two entries; the version stands in the name |
+| `Microsoft Edge`, `Microsoft Edge WebView2 Runtime` | 159.0.4402.55, 131.0.2903.86 | two programs |
+| `Hotfix 4325 for SQL Server 2022 (KB5125472) (64-bit)` | 16.0.4325.4 | after a cumulative update. `SQL Server 2022 Database Engine Services` stays at 16.0.1000.6 |
+| `Microsoft 365 Apps for enterprise - en-us`, `Microsoft Office LTSC Professional Plus 2024 - en-us` | 16.0.20625.20254, 16.0.17932.21236 | equal to `WINWORD.EXE`'s own version right after installation |
+
+TeamCity, Zabbix' agent and Grafana from Chocolatey left no entry. VMware Tools, PaperCut, ScreenConnect and Serv-U
+could not be installed on GitHub's machines. Not tried, so never seen: Veeam Backup & Replication, MOVEit, FortiClient
+EMS, Web Help Desk, Cisco Secure Client, Exchange, SharePoint, Office 2016, 2019 and LTSC 2021. Exchange: a security
+update changes `DisplayVersion` under `Uninstall\Microsoft Exchange v15` (read from the installers' tables), but not
+correctly before 2019 CU11 and 2016 CU22: `https://support.microsoft.com/help/5007043`. Jenkins: its own update
+replaces `jenkins.war` and not the entry (`WindowsServiceLifecycle.java` in `https://github.com/jenkinsci/jenkins`).
+
+**How the vulnerability data speaks of these programs** (NVD's yearly and `modified` feeds and KEV of 2026-12-28;
+the vendors' rows as NVD's feeds repeat them, in `affected`)
+
+| Fact | Value |
+|---|---|
+| Who names the versions | NVD has finished 45,018 of 120,374 CVEs from 2026 (37 %). 577 of Firefox's 1154 from 2026 have a version from the vendor only |
+| Rows without a version | they match every version: 19 for Firefox, from 2003 to 2016 |
+| A vendor's range from `0` | PostgreSQL writes `0`, Oracle `*`. `vulndb/sources/cvelist.py` stores no start for either |
+| Extended Stable (Chrome, Edge) | NVD and the vendors name only the ordinary version. The newest fix named for Chrome 156 is 156.0.8078.79; the channel's own newest build is 156.0.8078.159 |
+| Condition on the operating system | NVD: an `AND` with a second node, for example Chrome and Android. Sussus stores `conditional` and not what the condition is. CVE List: `platforms` |
+| Mozilla | writes only "unaffected from N", with `153.*` for a line. Google writes the fix as both the version and `lessThan`. LibreOffice writes the comparator into `lessThan` (`< 26.2.7`) |
+| PostgreSQL | its own rows have `versionType` `rpm`: 490 rows, 110 CVEs. `matching/versions.py` never compares that type |
+| Oracle | vendor `Oracle Corporation`, ranges as text (`8.4.0-8.4.13`); Java: only the newest affected update of each line |
+| Jenkins | separate ranges for the weekly and the long-term line, in NVD as `sw_edition` |
+| Grafana | product names `grafana_oss` and `grafana_enterprise`, fixed versions such as `11.6.1+security-01` |
+| Ended lines | the vendors stop naming them. LibreOffice 7.6 has one flaw, Tomcat 8.5 and PostgreSQL 14 none that is newer than their end |
+
+**Microsoft's programs in the MSRC documents** ("MSRC (Windows updates)" above; all 132 months, vendor fixes since
+2021-05 unless another month is named):
+
+| Program | A build that can be compared | Note |
+|---|---|---|
+| Edge | 98 % of 6,804 rows | match the name, the product numbers change. 52 of the 73 Chromium flaws in KEV; NVD has 9 of them for Edge. The rows do not name the channel: 156.0.4314.155, the newest Extended Stable, is below the only build of 871 CVEs. `https://learn.microsoft.com/en-us/deployedge/microsoft-edge-channels` |
+| SQL Server | every row since 2022-06 | GDR and CU are separate products, told apart by the build. Two CU builds for one CVE occur: between them the data does not decide. 327 CVEs name a GDR build of SQL Server 2022 above 16.0.1000.6 |
+| Exchange | every row | a product per cumulative update. An older one disappears from the documents without a word. CVE-2026-145693 (in KEV) has no fix row, only `ProductStatuses` |
+| .NET 8, 9, 10 | 95 to 99 % | SDK and runtime numbers share a product |
+| Visual Studio 2022, PowerShell 7 | nearly every row | no KB |
+| Office LTSC 2021 and 2024 | only from 2026-09 on | before that a web address. The shop editions of Office 2021 and 2024 have other builds and are not named: `https://learn.microsoft.com/en-us/officeupdates/update-history-office-2024` |
+| Office 2016 (MSI) | 98 % | a build per application |
+| Office 2019 | 16 % | |
+| Microsoft 365 Apps | 8 %, all from 2026-09 | nearly all name 16.0.20326.20138. No channel has that build on Microsoft's own page, and it is above the fixed builds of older channel versions (20228.20226, 20131.20260), so updated hosts would be accused. `https://learn.microsoft.com/en-us/officeupdates/microsoft365-apps-security-updates` |
+| SharePoint 2016, 2019, SE | 99 % | often two updates for one CVE. No registry value with the installed build was found |
+
+Office's installed build: `HKLM\SOFTWARE\Microsoft\Office\ClickToRun\Inventory\Office\16.0`, value
+`OfficePackageVersion`. Microsoft writes that `VersionToReport` can be ahead of what is on the disk:
+`https://learn.microsoft.com/en-us/microsoft-365-apps/updates/microsoft-guidance-on-office-build-install`. SQL Server's:
+`HKLM\SOFTWARE\Microsoft\Microsoft SQL Server\<instance id>\Setup`, value `PatchLevel`. An ordinary account could
+read both. The instance's name is part of the path, so a fixed command must search the whole key with `/s`. It gave 15 and 17 rows. Only
+three in each belong to the instance. The others are SQL Server's shared parts (`160\...`, `SqlWriter`), drivers, tools and
+LocalDB. A key below the instance's `Setup` stayed at 16.0.1000.6 after the update. Only the row that ends in `MSSQL<number>.<instance>\Setup` is the instance's build.
 
 ## Windows editions and channel releases
 

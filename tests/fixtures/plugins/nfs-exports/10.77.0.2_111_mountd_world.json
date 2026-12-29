@@ -1,7 +1,7 @@
 {
  "format": 1,
  "plugin": "nfs-exports",
- "address": "172.28.0.97",
+ "address": "10.77.0.2",
  "hostname": null,
  "service": {
   "port": 111,
@@ -12,7 +12,7 @@
   "version": "2-4",
   "extra_info": "RPC #100000",
   "os_hint": "",
-  "banner": "",
+  "banner": "2-4 (RPC #100000)",
   "tls": false,
   "cpe23": [],
   "detection": "probed",
@@ -24,11 +24,14 @@
    "scripts": [
     "nfs-showmount"
    ],
-   "result": {}
+   "result": {
+    "nfs-showmount": "/srv/night *"
+   }
   }
  ],
  "expect": {
-  "observations": 0,
-  "note": "SYNTHETIC, built by hand from the nfs-showmount script source and @output example (nmap.org/nsedoc/scripts/nfs-showmount.html); no NFS server in the lab (needs kernel support and privileges). The script produced no output: ctx.nse leaves the key out of the result."
+  "observations": 1,
+  "note": "Recorded in a network namespace (not the lab): Ubuntu 24.04's rpcbind 1.2.6 and rpc.mountd 2.6.4, Nmap 7.94. One directory exported to '*': Linux mountd sends the asterisk.",
+  "contains": "exported to everyone: /srv/night"
  }
 }

@@ -7,8 +7,9 @@ program was recognised, once for each address or name it was seen at, on the pag
 
 A row says what the weak state looks like (``weak``) **and** what the closed one looks like
 (``safe``). An answer that fits neither, or both, is "cannot tell": silence is never taken
-for safe. A row that is about other versions, or about what another row already found, does
-not apply, and then nothing is called safe either.
+for safe, and neither is a page that comes with a 429, 502, 503 or 504 (``NOT_SERVED``).
+A row that is about other versions, or about what another row already found, does not
+apply, and then nothing is called safe either.
 
 Conditions are those of ``sussus/recognition/library.py``, on the start page or on another
 path that the row names, and:
@@ -30,7 +31,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Annotated, Any, Literal, cast
 
@@ -42,6 +43,7 @@ from sussus.audit.log import AuditError
 from sussus.findings.models import Confidence, ProgramSeen, Severity
 from sussus.plugins.api import (
     MAX_VISIT_FAILURES,
+    NOT_SERVED,
     CweId,
     HttpResponse,
     LocalizedText,
@@ -53,6 +55,8 @@ from sussus.plugins.api import (
     SiteSeen,
     Url,
     WebVisit,
+    excluded_gap,
+    path_refusal,
 )
 from sussus.plugins.context import check_path
 from sussus.plugins.yaml_plugin import safe_regex
@@ -379,6 +383,9 @@ class ProgramSpec(BaseModel):
     # How the program itself refuses on the start page. Any other 401 is that of a proxy, which
     # can leave the other paths open.
     own_401: list[Any] | None = None
+    # Statuses of ``NOT_SERVED`` that the program itself answers with, on the path the row asks
+    # for. In every other answer with one of them nothing is a sign of ``safe``.
+    own_statuses: tuple[Literal[429, 502, 503, 504], ...] = ()
 
     @field_validator("ask", mode="before")
     @classmethod
@@ -481,6 +488,20 @@ def _asked(view: _View, spec: ProgramSpec) -> list[str]:
     return out
 
 
+def _served(site: SiteSeen, spec: ProgramSpec) -> SiteSeen:
+    """``site`` with nothing in the answers of a rate limit, a proxy or a server in
+    maintenance (``NOT_SERVED``): no sign of theirs closes anything."""
+
+    def of_the_program[T: (HttpResponse, HttpResponse | None)](answer: T) -> T:
+        if answer is None or answer.status not in {*NOT_SERVED} - {*spec.own_statuses}:
+            return answer
+        return replace(answer, headers=(), body=b"")
+
+    pages = [(path, of_the_program(answer)) for path, answer in site.pages]
+    answers = {place: of_the_program(answer) for place, answer in site.answers.items()}
+    return replace(site, pages=pages, answers=answers)
+
+
 def _refused(site: SiteSeen, own: Collection[str]) -> str:
     """The first page of the program that answered 401 or 403, with its status. ``own``: the
     paths that are asked of it besides the start page."""
@@ -509,10 +530,10 @@ async def _judge_one(
         return Judged(check, site, program, outcome, detail, tuple(held), named)
 
     while True:
-        view.needs = ""
+        view.needs, closed = "", _View(_served(site, spec))
         try:
             weak = judge(spec.weak, view, place)
-            safe = False if spec.safe is None else judge(spec.safe, view, place)
+            safe = False if spec.safe is None else judge(spec.safe, closed, place)
         except _NoAnswerError as error:
             return said(Outcome.UNCLEAR, f"{error} gave no answer")
         if weak is not None and safe is not None:
@@ -530,9 +551,11 @@ async def _judge_one(
             why = f"{len(asked)} pages of the program were asked for already"
         if why:
             return said(Outcome.UNCLEAR, f"not asked: {why}")
-        needs = view.needs
-        asked.add(needs)
+        needs = view.needs or closed.needs
         method, path = ("HEAD", needs[5:]) if needs.startswith("HEAD ") else ("GET", needs)
+        if site.name and path_refusal(ctx, _path(needs), site.name) == "excluded":
+            return said(Outcome.UNCLEAR, f"not asked: {excluded_gap([path])}")
+        asked.add(needs)
         try:
             site.answers[needs] = await visit.ask(
                 ctx, path, site.name, cast(Literal["GET", "HEAD"], method)

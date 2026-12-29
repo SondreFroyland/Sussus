@@ -168,6 +168,11 @@ def _parse_plain_ip(text: str) -> IPAddress | None:
     return ip
 
 
+def is_address(text: str) -> bool:
+    """Whether a URL's host is an IP address, not a name."""
+    return _parse_plain_ip(text.strip("[]")) is not None
+
+
 def parse_target(raw: str) -> Target:
     """Parse one scope entry.
 

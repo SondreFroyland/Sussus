@@ -1,14 +1,16 @@
 """JavaScript libraries a web page loads, and their versions.
 
-Reads GET / and the same-origin scripts it references (at most eight, first
-8 KB each), and recognises well-known libraries by their licence banner or by
-a version in the script path (CDN layouts and versioned file names). Sussus
-never fetches scripts on other hosts (they are outside scope) or a script path
-the web stage would refuse (a debug endpoint such as ``/elmah.axd/test`` or
-``/Trace.axd?clear=1``, or a path or parameter naming a state-changing action):
-the page decides what it links to, not what Sussus requests. Each library found
-is reported for the inventory and handed to the vulnerability database
-(OSV/GitHub Advisory Database, CNA data), which produces the CVE findings.
+Reads GET / (at most ``MAX_PAGE``; a longer page is ``NoResult`` with what was found)
+and the scripts it loads from the same service (at most eight, first 8 KB each). Those
+may be named with the service's own absolute URL, as WordPress does; a site name that is
+not in scope is another host to Sussus, and its scripts are not fetched. The check
+recognises well-known libraries by their licence banner or by a version in the script
+path (CDN layouts and versioned file names). Sussus never fetches scripts on other hosts
+(they are outside scope) or a script path the web stage would refuse (a debug endpoint
+such as ``/elmah.axd/test`` or ``/Trace.axd?clear=1``, or a path or parameter naming a
+state-changing action): the page decides what it links to, not what Sussus requests.
+Each library found is reported for the inventory and handed to the vulnerability
+database (OSV/GitHub Advisory Database, CNA data), which produces the CVE findings.
 """
 
 from __future__ import annotations
@@ -20,17 +22,33 @@ from sussus.plugins.api import (
     Component,
     Confidence,
     LocalizedText,
+    NoResult,
     Observation,
     Plugin,
     PluginMeta,
     ProbeContext,
     Severity,
-    request_refusal,
+    excluded_gap,
+    own_path,
+    path_refusal,
+    plain_path,
+    shown_path,
 )
 
 MAX_SCRIPTS = 8
+MAX_PAGE = 1024 * 1024
 _V = r"(\d{1,3}\.\d{1,3}\.\d{1,3}(?:-[0-9A-Za-z.]{1,20})?)"
-_SCRIPT_SRC = re.compile(r"""<script\b[^>]{0,400}?\bsrc\s*=\s*["']([^"'<>\s]{1,300})["']""", re.I)
+# The tag's own src, quoted or bare as HTML minifiers write it: other attributes are
+# stepped over with their values ("data-src", "onerror=\"this.src=x\""). No step passes the
+# next "<script", so a page of nothing but tags is read once and not once per tag.
+_SCRIPT_SRC = re.compile(
+    r"""<script(?=[\s/])
+    (?: [^<>"'] | <(?!script)
+      | "(?:[^<"]|<(?!script)){0,2000}" | '(?:[^<']|<(?!script)){0,2000}' ){0,400}?
+    (?<=[\s"'/]) src\s*=\s*
+    (?: ["']([^"'<>\s]{1,300})["'] | ([^"'<>\s=`][^"'<>\s`]{0,299}) )""",
+    re.I | re.X,
+)
 
 # npm package -> (banner pattern, names the package goes by in CDN paths)
 LIBRARIES: dict[str, tuple[str, tuple[str, ...]]] = {
@@ -76,25 +94,26 @@ def from_banner(text: str) -> tuple[str, str] | None:
     return None
 
 
-def same_origin_path(src: str) -> str | None:
+def same_origin_path(src: str, ctx: ProbeContext) -> str | None:
     """The request path of a script on the scanned service itself, else None."""
     if src.startswith("//") or re.match(r"[a-zA-Z][a-zA-Z0-9+.-]{0,20}:", src):
-        return None  # another host or another scheme: not ours to fetch
+        return own_path(ctx, src)  # None for another host or another scheme
     path = src.split("#", 1)[0]
     if not path.isascii() or not path:
         return None
     return path if path.startswith("/") else "/" + path.lstrip("./")
 
 
-def refused(path: str) -> bool:
-    """Whether the web stage would refuse ``path``: its own gate
-    (``request_refusal``, as for the contained browser), so the rules cannot
-    drift. It refuses a debug endpoint (``GET /elmah.axd/test`` writes an ELMAH
-    entry, ``/Trace.axd?clear=1`` wipes the trace log, ``/actuator/heapdump``
-    writes a heap dump, Actuator's ``sessions?username=`` lists a user's
-    sessions), a segment or parameter name that names a state-changing action,
-    an action parameter whose value does, and a path it cannot read."""
-    return request_refusal("http://script.invalid" + path) is not None
+def refused(ctx: ProbeContext, path: str) -> bool:
+    """Whether the web stage would refuse ``path`` (:func:`path_refusal`).
+
+    It refuses a debug endpoint (``GET /elmah.axd/test`` writes an ELMAH entry,
+    ``/Trace.axd?clear=1`` wipes the trace log, ``/actuator/heapdump`` writes a
+    heap dump, Actuator's ``sessions?username=`` lists a user's sessions), a
+    segment or parameter name that names a state-changing action, an action
+    parameter whose value does, a path the engagement excludes, and one it
+    cannot read."""
+    return path_refusal(ctx, path) is not None
 
 
 class WebJsLibraries(Plugin):
@@ -132,40 +151,56 @@ class WebJsLibraries(Plugin):
     )
 
     async def run(self, ctx: ProbeContext) -> list[Observation]:
-        page = await ctx.http("GET", "/", max_body=262144)
+        page = await ctx.http("GET", "/", max_body=MAX_PAGE)
         if page.status != 200:
             return []
         found: dict[tuple[str, str], tuple[str, Confidence]] = {}
+        read: dict[tuple[str, str], str] = {}  # the script whose banner told
         inline = from_banner(page.text)
         if inline:
             found[inline] = ("a licence banner in the page itself", Confidence.CONFIRMED)
         fetched = 0
-        for src in dict.fromkeys(_SCRIPT_SRC.findall(page.text)):
-            path = same_origin_path(src)
-            if path is not None and not refused(path) and fetched < MAX_SCRIPTS:
+        gap = f"GET / is longer than the {MAX_PAGE // 1048576} MB read" if page.truncated else ""
+        held_back: list[str] = []  # scripts left out that might have named a library
+        for src in dict.fromkeys(a or b for a, b in _SCRIPT_SRC.findall(page.text)):
+            path = same_origin_path(src, ctx)
+            if path is not None and not refused(ctx, path) and fetched < MAX_SCRIPTS:
                 fetched += 1
-                script = await ctx.http("GET", path, max_body=8192)
-                banner = from_banner(script.text) if script.status == 200 else None
+                try:
+                    script = await ctx.http("GET", path, max_body=8192)
+                except OSError as exc:
+                    # The page's own paths still name libraries; no more scripts are fetched.
+                    gap = f"no answer to GET {shown_path(path)} ({type(exc).__name__})"
+                    fetched = MAX_SCRIPTS
+                    script = None
+                banner = from_banner(script.text) if script and script.status == 200 else None
                 if banner:
-                    found.setdefault(
-                        banner, (f"the licence banner of {path}", Confidence.CONFIRMED)
-                    )
+                    if banner not in found:
+                        read[banner] = plain_path(path)
+                        how = f"the licence banner of {shown_path(path)}"
+                        found[banner] = (how, Confidence.CONFIRMED)
                     continue
             named = from_path(src)
             if named:
                 found.setdefault(named, (f"the script path {src}", Confidence.PROBABLE))
-        return [
+            elif path is not None and path_refusal(ctx, path) == "excluded":
+                held_back.append(path)
+        observations = [
             Observation(
                 summary=f"The page at / loads {name} {version} (identified by {how}).",
                 excerpt=how,
-                request="GET /",
+                request="GET /" + (f" ; GET {read[lib]}" if lib in read else ""),
                 confidence=confidence,
                 discriminator=f"{name}@{version}",
                 title=f"JavaScript library {name} {version}",
                 component=Component("npm", name, version, how.rsplit(" ", 1)[-1]),
             )
-            for (name, version), (how, confidence) in sorted(found.items())
+            for lib, (how, confidence) in sorted(found.items())
+            for name, version in (lib,)
         ]
+        if gap := gap or excluded_gap(held_back):
+            raise NoResult(gap, observations)
+        return observations
 
 
 PLUGIN = WebJsLibraries()

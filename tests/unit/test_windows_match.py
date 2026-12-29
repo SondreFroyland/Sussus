@@ -25,6 +25,9 @@ from sussus.findings.priority import priority
 from sussus.matching.windows import (
     KEV_OTHER_PLUGIN_ID,
     KEV_PLUGIN_ID,
+    NO_SMBV1,
+    OTHER_SERVER,
+    UNNAMED_SERVER,
     build_of,
     correlate,
     releases_for,
@@ -32,6 +35,10 @@ from sussus.matching.windows import (
     windows_findings,
 )
 from sussus.plugins.api import Component
+from sussus.plugins.engine import _answered_on
+from sussus.plugins_builtin.http_ms15_034 import OTHER_SERVER as CHECK_OTHER_SERVER
+from sussus.plugins_builtin.http_ms15_034 import UNNAMED_SERVER as CHECK_UNNAMED_SERVER
+from sussus.plugins_builtin.smb_ms17_010 import NO_SMBV1 as CHECK_NO_SMBV1
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.models import Metric
 from sussus.vulndb.sources.cvelist import parse_record
@@ -372,6 +379,40 @@ def test_a_guess_says_why_its_direct_test_gave_no_answer(
     # A run that answered on another port still decides.
     ran = [*gaps, check_run("http-ms15-034", "ran", 80)]
     assert correlate([kev("CVE-2015-1635")], ran, [host()]).dropped
+
+
+def test_another_web_server_on_the_host_does_not_answer_the_ms15_034_guess() -> None:
+    """A clean run against Kestrel or nginx says nothing about HTTP.sys on the same host."""
+    assert OTHER_SERVER == CHECK_OTHER_SERVER and UNNAMED_SERVER == CHECK_UNNAMED_SERVER
+    other = check_run("http-ms15-034", "ran", 5000, OTHER_SERVER)
+    winrm = check_run("http-ms15-034", "no_result", 5985, "404")
+    [kept] = correlate([kev("CVE-2015-1635")], [other, winrm], [host()]).changed
+    assert kept.evidence.summary.endswith("The direct test http-ms15-034 could not tell: 404.")
+    for detail in (OTHER_SERVER, UNNAMED_SERVER):
+        alone = check_run("http-ms15-034", "ran", 5000, detail)
+        assert correlate([kev("CVE-2015-1635")], [alone], [host()]).dropped == []
+    patched = check_run("http-ms15-034", "ran", 80)
+    assert correlate([kev("CVE-2015-1635")], [other, winrm, patched], [host()]).dropped
+
+
+def test_no_smbv1_answer_does_not_drop_the_ms17_guess_where_smbv1_was_found() -> None:
+    """The connection was reset in one check and SMBv1 accepted in the other."""
+    assert NO_SMBV1 == CHECK_NO_SMBV1
+    guess = kev("CVE-2017-0144")
+    unasked = [check_run("smb-ms17-010", "ran", detail=NO_SMBV1)]
+    assert correlate([guess], unasked, [host()]).dropped == [guess.id]
+    smbv1 = plain("smbv1-enabled", 445)
+    result = correlate([guess, smbv1], unasked, [host()])
+    assert result.dropped == []
+    [kept] = result.changed
+    assert kept.evidence.summary.endswith("got no SMBv1 answer, but smbv1-enabled found SMBv1.")
+    assert correlate([kept, smbv1], unasked, [host()]).changed == []  # said once
+    # The other port of the host points to that same run.
+    settled = check_run("smb-ms17-010", "ran", 139, _answered_on(445))
+    assert correlate([guess, smbv1], [settled, *unasked], [host()]).dropped == []
+    # A patched server that was asked still drops it.
+    patched = [settled, check_run("smb-ms17-010", "ran")]
+    assert correlate([guess, smbv1], patched, [host()]).dropped == [guess.id]
 
 
 def test_bluekeep_follows_nla() -> None:

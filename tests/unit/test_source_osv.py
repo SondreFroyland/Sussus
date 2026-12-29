@@ -14,6 +14,7 @@ import pytest
 from sussus.discovery.models import Host, Service
 from sussus.matching.matcher import component_findings
 from sussus.plugins.api import Component
+from sussus.plugins.replay import ReplayContext
 from sussus.plugins_builtin.web_app_versions import identify
 from sussus.plugins_builtin.web_js_libraries import from_banner, from_path, same_origin_path
 from sussus.vulndb.db import VulnDb
@@ -169,6 +170,20 @@ def test_component_findings(tmp_path: Path) -> None:
     assert component_findings(db, HOST, HTTP, component("angular", "1.8.4"), NOW) == []
 
 
+def script_ctx() -> ReplayContext:
+    service = {"port": 8080, "proto": "tcp", "state": "open", "name": "http", "tls": False}
+    return ReplayContext(
+        {
+            "format": 1,
+            "plugin": "web-js-libraries",
+            "address": "192.0.2.5",
+            "hostname": "www.example.test",
+            "service": service,
+            "events": [],
+        }
+    )
+
+
 class TestDetection:
     @pytest.mark.parametrize(
         ("text", "expected"),
@@ -205,13 +220,22 @@ class TestDetection:
             ("/js/a.js", "/js/a.js"),
             ("js/a.js", "/js/a.js"),
             ("//cdn.example/a.js", None),
+            # The service's own absolute URLs, as WordPress writes them.
+            ("http://192.0.2.5:8080/wp/jquery.min.js?ver=1.12.4", "/wp/jquery.min.js?ver=1.12.4"),
+            ("//www.example.test:8080/a.js", "/a.js"),
+            ("http://WWW.example.test:8080/a.js", "/a.js"),
+            ("http://www.example.test/a.js", None),  # port 80 is another service
+            ("https://www.example.test:8080/a.js", None),
+            ("http://user@192.0.2.5:8080/a.js", None),
+            ("http://192.0.2.5:8080//a.js", None),
+            ("http://[::1/a.js", None),
             ("https://cdn.example/a.js", None),
             ("javascript:alert(1)", None),
             ("/js/å.js", None),
         ],
     )
     def test_same_origin(self, src: str, expected: str | None) -> None:
-        assert same_origin_path(src) == expected
+        assert same_origin_path(src, script_ctx()) == expected
 
 
 class TestAppVersions:

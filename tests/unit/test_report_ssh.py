@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -17,16 +18,16 @@ from sussus.matching.windows_host import host_name
 from sussus.net.ssh import REASONS
 from sussus.report.exports import report_to_dict
 from sussus.report.html import render_html
-from sussus.report.i18n import label, t
+from sussus.report.i18n import CATALOGUES, label, t
 from sussus.report.model import Lang, SshNotRun, build_report
+from sussus.report.windows import update_lines
 from sussus.scan.profiles import BUILTIN_PROFILES
 from sussus.service.scan import ssh_plan
 from sussus.ssh.inventory import LOGGED_IN, NOT_LOGGED_IN, CommandRun, SshHostResult
 from sussus.ssh.parse import Kernel, OsRelease, Package
-from sussus.ssh.stage import CONFIG_IS_FOR_LINUX
 from sussus.ssh.windows import WindowsInfo
 from sussus.store.db import EngagementStore, VerdictRecord
-from tests.helpers import load
+from tests.helpers import MATCHED, load, match_packages
 
 NOW = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)
 
@@ -232,8 +233,8 @@ def test_every_login_result_has_a_text(lang: Lang) -> None:
 @pytest.mark.parametrize(
     ("lang", "updates", "refused"),
     [
-        ("en", "missing updates are not checked on Windows yet", "Windows dropped the login"),
-        ("nb", "manglende oppdateringer kontrolleres ikke", "Windows brøt innloggingen"),
+        ("en", "not checked: Microsoft&#39;s data (msrc) has not", "Windows dropped the login"),
+        ("nb", "ikke kontrollert: Microsofts data (msrc) er ikke", "Windows brøt innloggingen"),
     ],
 )
 def test_a_windows_host_in_the_report(
@@ -251,7 +252,10 @@ def test_a_windows_host_in_the_report(
         windows=info,
         commands=[CommandRun(c, 0) for c in ("win-build", "win-ubr")],
     )
-    matching = HostMatch("windows:server-2022", False, eol_checked=True).record()
+    not_judged = {"checked": False, "reason": "no_data"}
+    matching = HostMatch(
+        "windows:server-2022", False, eol_checked=True, updates=not_judged, dotnet=not_judged
+    ).record()
     store.save_ssh_host(scan, windows.host, windows.record() | {"matching": matching})
     dropped = SshHostResult("10.20.0.8", "account_refused")
     store.save_ssh_host(scan, dropped.host, dropped.record())
@@ -261,10 +265,143 @@ def test_a_windows_host_in_the_report(
     assert page.count(f'<span class="flag">{updates}') == 1 and refused in page
     # No count of packages (Sussus read names, not an inventory) and no claim about data.
     row = page[page.index("10.20.0.7</", page.index('id="ssh"')) :].split("</tr>")[0]
-    assert '<td class="num"></td>' in row and label(lang, "ssh_no", "data") not in row
+    assert '<td class="num"></td>' in row and t(lang, "ssh_gap_no_advisory_data") not in row
     hosts = {h["host"]: h for h in report_to_dict(report)["ssh_hosts"]}
     assert hosts["10.20.0.7"]["windows"]["build"] == 20348
     assert hosts["10.20.0.7"]["matching"]["eol_checked"] is True
+
+
+UP_TO_DATE = {
+    "checked": True,
+    "reason": "",
+    "data_month": "2026-12",
+    "data_ends": False,
+    "kind": "ordinary",
+    "baseline": None,
+    "month": "2026-12",
+    "missing": 0,
+    "exploited": 0,
+    "undecided": [],
+    "undecided_exploited": 0,
+    "waiting": None,
+    "older_not_counted": False,
+}
+DOTNET = {"checked": True, "reason": "", "version": "4.8", "revision": 4813, "missing": 0,
+          "exploited": 0, "undecided": []}  # fmt: skip
+
+
+def _open(why: str, kb: str = "5143580") -> dict[str, Any]:
+    return {"undecided": [{"cve": "CVE-2026-105519", "why": why, "kbs": [kb]}]}
+
+
+@pytest.mark.parametrize(
+    ("updates", "dotnet", "packages", "said", "not_said"),
+    [
+        ({}, {}, (), ["win_none_missing"], ["win_none_shown"]),
+        ({"missing": 691, "exploited": 2}, {}, (), ["win_missing"], ["win_none_missing"]),
+        (_open("elsewhere"), {}, (), ["win_none_missing", "win_undecided"], ["win_none_shown"]),
+        (_open("kind_unknown") | {"kind": "unknown", "undecided_exploited": 1}, {}, None,
+         ["win_none_shown", "win_undecided_exploited", "win_packages_not_read",
+          "win_undecided_kind"],
+         ["win_none_missing", "win_kind_unknown"]),
+        ({"kind": "unknown"}, {}, (), ["win_kind_unknown"], ["win_packages_not_read"]),
+        (_open("not_in_hotpatch") | {"kind": "hotpatch", "baseline": 33650}, {}, (),
+         ["win_hotpatch", "win_next_baseline"], ["win_undecided", "win_hotpatch_only"]),
+        # A host that takes ordinary updates, and a CVE with a hotpatch's row only.
+        (_open("hotpatch_only"), {}, (), ["win_hotpatch_only"],
+         ["win_next_baseline", "win_undecided"]),
+        ({"data_ends": True, "data_month": "2024-06"}, {}, (), ["win_data_ends"], []),
+        ({"waiting": 6019}, {}, (), ["win_waiting"], []),
+        ({}, {"missing": 29, "exploited": 1}, (), ["win_dotnet_missing"], ["win_dotnet_none"]),
+        ({}, _open("restart"), (), ["win_dotnet_restart"], ["win_dotnet_none"]),
+        ({}, _open("restart") | {"undecided_exploited": 1}, (), ["win_dotnet_restart"], []),
+        ({}, {"checked": False, "reason": "in_windows"}, (), ["win_dotnet_in_windows"],
+         ["win_dotnet_not_checked"]),
+        ({}, {"checked": False, "reason": "version_unknown"}, (), ["win_dotnet_not_checked"], []),
+    ],
+)  # fmt: skip
+@pytest.mark.parametrize("lang", ["en", "nb"])
+def test_what_the_report_says_of_a_windows_hosts_updates(
+    tmp_path: Path,
+    lang: Lang,
+    updates: dict[str, Any],
+    dotnet: dict[str, Any],
+    packages: tuple[str, ...] | None,
+    said: list[str],
+    not_said: list[str],
+) -> None:
+    store, scan = _store(tmp_path)
+    windows = SshHostResult("10.20.0.7", "ok", platform="windows",
+                            windows=WindowsInfo(26100, 33922, packages=packages))  # fmt: skip
+    matching = HostMatch(updates=UP_TO_DATE | updates, dotnet=DOTNET | dotnet).record()
+    record = windows.record() | {"matching": matching}
+    store.save_ssh_host(scan, windows.host, record)
+    report = build_report(store, scan, lang=lang, plugins={}, now=NOW)
+
+    def shown(key: str) -> bool:
+        """Whether a line is that text, whatever its values are."""
+        parts = re.split(r"\{[a-z]+\}", CATALOGUES[lang][key])
+        pattern = ".*".join(re.escape(p) for p in parts)
+        return any(re.fullmatch(pattern, x["text"]) for x in update_lines(lang, record, report))
+
+    assert [k for k in said if not shown(k)] == [] and [k for k in not_said if shown(k)] == []
+    texts = [x["text"] for x in update_lines(lang, record, report)]
+    assert not any("{" in text or "None" in text for text in texts)
+    assert all(str(escape(text)) in render_html(report) for text in texts)
+    if updates.get("baseline"):
+        assert any("26100.33650" in text for text in texts)
+
+
+@pytest.mark.parametrize("lang", ["en", "nb"])
+def test_a_windows_host_that_was_not_compared(tmp_path: Path, lang: Lang) -> None:
+    store, scan = _store(tmp_path)
+    record = SshHostResult("10.20.0.7", "ok", platform="windows").record()
+
+    def first(record: dict[str, Any]) -> str:
+        report = build_report(store, scan, lang=lang, plugins={}, now=NOW)
+        return str(update_lines(lang, record, report)[0]["text"])
+
+    # Matching never ran; there was no database; the login did not even give the build.
+    assert first(record) == t(lang, "win_not_matched")
+    store.update_scan_info(scan, vulndb=None)
+    assert first(record) == t(lang, "win_no_database")
+    unknown = {"checked": False, "reason": "release_unknown"}
+    matched = record | {"matching": HostMatch(updates=unknown, dotnet=unknown).record()}
+    assert label(lang, "win_reason", "release_unknown") in first(matched)
+    store.save_ssh_host(scan, "10.20.0.7", matched)
+    page = render_html(build_report(store, scan, lang=lang, plugins={}, now=NOW))
+    assert str(escape(label(lang, "win_reason", "release_unknown"))) in page
+
+
+@pytest.mark.parametrize("lang", ["en", "nb"])
+def test_openssh_servers_that_nothing_judged_are_a_gap(tmp_path: Path, lang: Lang) -> None:
+    store = EngagementStore(tmp_path / "w.sqlite")
+    scan = store.create_scan(
+        engagement_id="E", engagement_sha256="a" * 64, operator="o", engine="x"
+    )
+    server = Service(port=22, name="ssh", product="OpenSSH", version="for_Windows_9.8")
+    for address in ("10.20.0.7", "10.20.0.8"):
+        store.save_host(scan, Host(address=address, services=(server,)))
+    old = Service(port=22, name="ssh", product="OpenSSH", version="for_Windows_8.1")
+    store.save_host(scan, Host(address="10.20.0.9", services=(old,)))
+    store.save_check_runs(scan, [CheckRun(host="10.20.0.7", port=22, plugin_id="x", status="ran")])
+    windows = SshHostResult(
+        "10.20.0.8", "ok", platform="windows",
+        windows=WindowsInfo(20348, 6019, openssh_packages=("OpenSSH-Server",)),
+    )  # fmt: skip
+    matching = HostMatch(updates=UP_TO_DATE, dotnet=DOTNET).record()
+    store.save_ssh_host(scan, windows.host, windows.record() | {"matching": matching})
+    page = render_html(build_report(store, scan, lang=lang, plugins={}, now=NOW))
+    for why, address in (
+        ("no_login", "10.20.0.7:22"),
+        ("not_windows_own", "10.20.0.8:22"),
+        ("not_matched", "10.20.0.9:22"),
+    ):
+        text = str(escape(t(lang, f"gaps_openssh_{why}")))
+        assert text in page and address in page.split(text)[1][:200]
+    # Not together with a gap.
+    assert str(escape(t(lang, "gaps_none"))) not in page
+    assert page.count(str(escape(t(lang, "level_somewhat_vulnerable")))) >= 3
 
 
 @pytest.mark.parametrize("lang", ["en", "nb"])
@@ -277,7 +414,8 @@ def test_a_report_on_windows_only_does_not_tell_of_linux_commands(
     scan = store.create_scan(
         engagement_id="E", engagement_sha256="a" * 64, operator="o", engine="x"
     )
-    part = {"checked": False, "reason": CONFIG_IS_FOR_LINUX}
+    # A record from before Sussus read settings on Windows.
+    part = {"checked": False, "reason": "a Windows host: the config checks are for Linux"}
     refused = SshHostResult("10.20.0.7", "account_refused", platform="windows")
     config = {"sshd": part, "world_writable": part, "sudo": {"sshd": part, "sudoers": part}}
     windows = SshHostResult(
@@ -287,17 +425,23 @@ def test_a_report_on_windows_only_does_not_tell_of_linux_commands(
 
     def shown() -> list[str]:
         page = render_html(build_report(store, scan, lang=lang, plugins={}, now=NOW))
-        keys = (*linux, "ssh_windows_text", "ssh_windows_eol")
+        keys = (*linux, "ssh_windows_text", "ssh_windows_compared", "ssh_windows_not_compared",
+                "ssh_windows_eol")  # fmt: skip
         return [key for key in keys if str(escape(t(lang, key))) in page]
 
-    assert shown() == ["ssh_windows_text"]
+    assert shown() == ["ssh_windows_text", "ssh_windows_not_compared"]
     matched = windows.record() | {"matching": HostMatch(eol_checked=True).record()}
     store.save_ssh_host(scan, windows.host, matched)
-    assert shown() == ["ssh_windows_text", "ssh_windows_eol"]
+    assert shown() == ["ssh_windows_text", "ssh_windows_not_compared", "ssh_windows_eol"]
+    judged = HostMatch(eol_checked=True, updates={"checked": True, "missing": 0})
+    store.save_ssh_host(scan, windows.host, windows.record() | {"matching": judged.record()})
+    assert shown() == ["ssh_windows_text", "ssh_windows_compared", "ssh_windows_eol"]
     store.save_ssh_host(scan, refused.host, refused.record())
     assert shown() == []  # it said it is Windows, and nothing was read there
     other = SshHostResult("10.20.0.5", "ok", platform="posix", config=config)
     store.save_ssh_host(scan, other.host, other.record())
+    assert shown() == ["ssh_config_text", "ssh_sudo_text"]  # nothing compared its packages
+    store.save_ssh_host(scan, other.host, other.record() | {"matching": MATCHED})
     assert shown() == list(linux)
 
 
@@ -331,6 +475,7 @@ def _coverage_store(tmp_path: Path, *hosts: str) -> tuple[EngagementStore, str]:
                 commands=commands.get(host, []),
             )
             store.save_ssh_host(scan, host, result.record())
+    match_packages(store, scan)
     store.add_tasks(scan, [(host, "ssh", "") for host in hosts])
     store.set_scan_status(scan, "completed")
     return store, scan
@@ -378,32 +523,31 @@ def test_html_shows_missing_and_unfinished_logins_as_gaps(
     assert t(lang, "verdict_reason_none") in row
 
 
-@pytest.mark.parametrize(
-    ("lang", "whole", "reason"),
-    [
-        ("en", True, "<td>Sussus logged in, but missing Windows updates are not checked yet</td>"),
-        ("nb", True, "<td>Sussus logget inn, men manglende Windows-oppdateringer kontrolleres"),
-        ("en", False, "the Windows version or the list of updates not read in full"),
-        ("nb", False, "Windows-versjonen eller listen over oppdateringer ble ikke lest"),
-    ],
-)
-def test_a_windows_login_is_a_gap_while_nothing_judges_the_updates(
-    tmp_path: Path, lang: Lang, whole: bool, reason: str
+@pytest.mark.parametrize("lang", ["en", "nb"])
+@pytest.mark.parametrize("state", ["judged", "not_judged", "not_read"])
+def test_a_windows_login_that_left_the_updates_open_is_a_gap(
+    tmp_path: Path, lang: Lang, state: str
 ) -> None:
     store, scan = _coverage_store(tmp_path, DONE)
     info = WindowsInfo(20348, 6019, "Server", "ServerStandard", ("Package_for_RollupFix~~1",))
-    if not whole:
+    if state == "not_read":
         info.packages = None
     record = SshHostResult(DONE, "ok", platform="windows", windows=info).record()
-    assert record["inventory_complete"] is whole
+    checked = {"checked": state == "judged", "undecided": []}
+    record["matching"] = {"updates": checked, "dotnet": checked}
     store.save_ssh_host(scan, DONE, record)
     page = render_html(build_report(store, scan, lang=lang, plugins={}, now=NOW))
     gaps = _part(page, f"<h3>{t(lang, 'gaps_heading')}</h3>", t(lang, "vulndb_heading"))
     row = _part(_part(page, 'id="verdicts"', t(lang, "top_heading")), DONE, "</tr>")
-    assert reason in gaps and reason.removeprefix("<td>").removesuffix("</td>") in row
-    # The sentence above the table holds for a run that was read to its end, too.
-    assert {"en": "does not check everything yet", "nb": "kontrollerer ikke alt ennå"}[lang] in gaps
-    assert t(lang, "level_somewhat_vulnerable") in row
+    open_updates, unread = t(lang, "gaps_windows"), label(lang, "ssh_gap", "windows_inventory")
+    if state == "judged":
+        assert t(lang, "gaps_none") in gaps and t(lang, "level_likely_not_vulnerable") in row
+        return
+    assert t(lang, "level_somewhat_vulnerable") in row and "windows-update-missing" in row
+    # Once per host, with the reason that says the most.
+    shown = open_updates if state == "not_judged" else unread
+    assert gaps.count(f">{DONE}</td>") == 1 and str(escape(shown)) in gaps
+    assert (unread in row) == (state == "not_read")
 
 
 @pytest.mark.parametrize("network", ["no_result", "none"])
@@ -514,7 +658,7 @@ def _profile_store(
         if plan.enabled and address != UNLISTED:
             commands = [CommandRun("os-release", 0, 200), CommandRun("dpkg", 0, 9000)]
             result = SshHostResult(address, "ok", package_format="dpkg", commands=commands)
-            store.save_ssh_host(scan, address, result.record())
+            store.save_ssh_host(scan, address, result.record() | {"matching": MATCHED})
             store.add_tasks(scan, [(address, "ssh", "")])
     store.set_scan_status(scan, "completed")
     return store, scan

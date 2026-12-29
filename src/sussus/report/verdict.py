@@ -6,6 +6,7 @@ show the same thing.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
@@ -15,6 +16,8 @@ from sussus.engagement.ssh import single_address
 from sussus.engagement.web import WebLimits, WebPlan
 from sussus.findings.models import CheckRun, Finding
 from sussus.findings.verdict import Assessment, Level, Reason, StageGap, assess, weighed
+from sussus.matching.windows_gaps import windows_gaps
+from sussus.report.diff import gaps_of
 from sussus.report.since import SinceScan, counted, since_scan
 from sussus.scope.addresses import normalize_ip
 from sussus.scope.targets import HostnameTarget, parse_target
@@ -80,8 +83,9 @@ def scan_stage_gaps(
 
     With the checks turned off, a host with open services is a gap unless an SSH login
     looked at it from the inside: otherwise nothing tested it, and "most likely not
-    vulnerable" would rest on version numbers alone. A scan made before ``scan_info``
-    does not say whether it had checks, so only its queue counts."""
+    vulnerable" would rest on version numbers alone. A login whose packages were then
+    compared with nothing is a gap of its own (``ssh_gaps``). A scan made before
+    ``scan_info`` does not say whether it had checks, so only its queue counts."""
     checks = {task.target: task for task in tasks if task.stage == "checks"}
     enabled = info.get("checks_enabled")
     logged_in = {r.get("host") for r in ssh_records if r.get("status") == LOGGED_IN}
@@ -124,6 +128,12 @@ def _task_reason(task: TaskRecord) -> str:
     # The report's list of unfinished tasks has all of it.
     detail = task.detail.partition(":")[0] if task.status == "failed" else task.detail
     return f"{task.status}: {detail}" if detail else task.status
+
+
+def had_no_database(info: dict[str, Any]) -> bool:
+    """The scan had no vulnerability database. ``info`` (the store's ``scan_info``) says
+    so with ``vulndb: null``; without the key the matching never ran, or did not finish."""
+    return "vulndb" in info and info["vulndb"] is None
 
 
 def scan_ssh_gaps(
@@ -174,7 +184,7 @@ def scan_ssh_gaps(
             missing += found - scanned
         elif not found & scanned:
             missing.append(raw)
-    return ssh_gaps(records, listed, missing)
+    return ssh_gaps(records, listed, missing, no_database=had_no_database(info))
 
 
 def counted_runs(runs: list[CheckRun], info: dict[str, Any]) -> list[CheckRun]:
@@ -192,15 +202,22 @@ def assess_hosts(
     ssh: list[SshGap],
     triage: dict[str, TriageRecord],
     overrides: dict[str, VerdictRecord],
+    ssh_hosts: Iterable[dict[str, Any]] = (),
     since: SinceScan | None = None,
 ) -> list[HostVerdict]:
-    """``since``: what became known after the scan. It counts, and its number and date stand
+    """``ssh_hosts``: the scan's records of its logins, for what one of Windows left open.
+    ``since``: what became known after the scan. It counts, and its number and date stand
     beside the other reasons (docs/new-cves.md section 6)."""
     later = [] if since is None else since.later()
     now = counted(open_findings(findings, triage), later)
+    gaps = gaps_of(runs)
+    logins = {str(record.get("host")): record for record in ssh_hosts}
     rows = []
     for host in hosts:
-        assessment = assess(host, now, runs, stages, ssh)
+        # Of all findings, also those set aside: a decision answers what a check could not.
+        dismissed = () if since is None else since.dismissed
+        untold = windows_gaps(host, logins.get(host.address), [*findings, *later], dismissed)
+        assessment = assess(host, now, gaps, stages, ssh, untold)
         after = sum(any(f is one for one in later) for f in weighed(host, now))
         if since is not None and after:
             day = since.compared_at.date().isoformat()
@@ -225,5 +242,6 @@ def host_verdicts(store: EngagementStore, scan_id: str, today: date) -> list[Hos
         scan_ssh_gaps(ssh_hosts, tasks, hosts, info),
         decisions,
         store.verdicts(scan_id),
+        ssh_hosts,
         since_scan(store, scan_id, decisions),
     )

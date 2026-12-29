@@ -1,0 +1,62 @@
+{
+ "format": 1,
+ "plugin": "memcached-no-auth",
+ "address": "10.77.0.2",
+ "hostname": null,
+ "service": {
+  "port": 11211,
+  "proto": "tcp",
+  "state": "open",
+  "name": "memcache",
+  "product": "",
+  "version": "",
+  "extra_info": "",
+  "os_hint": "",
+  "banner": "",
+  "tls": false,
+  "cpe23": [],
+  "detection": "table",
+  "confidence": 3
+ },
+ "events": [
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "send",
+     "data": "c3RhdHMNCg=="
+    },
+    {
+     "op": "read_until",
+     "marker": "RU5EDQo=",
+     "max": 65536,
+     "data": "",
+     "timed_out": true
+    }
+   ]
+  },
+  {
+   "type": "tcp",
+   "steps": [
+    {
+     "op": "send",
+     "data": "gBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    },
+    {
+     "op": "read_exactly",
+     "max": 24,
+     "data": "gRAAAAAAACAAAAANAAAAAAAAAAAAAAAA"
+    },
+    {
+     "op": "read_exactly",
+     "max": 13,
+     "data": "QXV0aCBmYWlsdXJlLg=="
+    }
+   ]
+  }
+ ],
+ "expect": {
+  "observations": 0,
+  "note": "Recorded in a network namespace (not the lab): Memcached 1.6.24 with -S speaks the binary protocol only: silent to 'stats', and 'Auth failure.' to the binary Stat."
+ }
+}

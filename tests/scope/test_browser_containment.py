@@ -343,6 +343,33 @@ async def test_the_visit_budget_caps_what_one_page_fetches(
     assert visit.fetched == 5 and visit.refused.get("budget", 0) >= 1
 
 
+async def test_the_visit_says_what_the_page_ran_on(info: BrowserInfo, audit_path: Path) -> None:
+    """A page whose script got a 503 looks fine and tests nothing; a picture does not count."""
+    page = (
+        '<!doctype html><script src="/app/busy.js"></script><img src="/app/busy.png">'
+        '<script>fetch("/app/drop"); const x = new XMLHttpRequest(); x.open("GET", "/app/x");'
+        "x.send();</script>"
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/app/drop":
+            raise httpx.ReadError("dropped")
+        status = {"/app/": 200, "/app/x": 404}.get(path, 503)
+        return httpx.Response(status, headers={"content-type": "text/html"}, text=page)
+
+    backend = FakeBackend(dns={"www.lab.test": ["10.20.0.5"]}, handler=handler)
+    audit = AuditLog(audit_path)
+    net = GuardedNet(make_guard(["10.20.0.0/24", "www.lab.test"]), fast_limiter(), backend, audit)
+    http = GuardedHttpClient(net, UA)
+    async with BrowserSession(info, http, net, SITE, label="t", user_agent=UA) as b:
+        visit = await b.visit(SITE + "/app/", settle=1)
+    await http.aclose()
+    audit.close()
+    assert visit.status == 200 and visit.error == "" and visit.fetched == 5
+    assert sorted(visit.ran_on) == [0, 200, 404, 503]
+
+
 def _exists(path: Path) -> bool:
     return path.exists()
 

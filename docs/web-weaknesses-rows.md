@@ -155,6 +155,9 @@ Notes:
 - **InfluxDB 2** answers 401 on `/query`. The version decides which of the two paths is asked.
 - **TeamCity** answers 401 on `/` when it is healthy, and its first start answers 503 or 401. The page is read
   whatever the status is.
+- **A 429, 502, 503 or 504 is never a safe answer,** whatever its page says (since 2026-12-28): it is a proxy's, or
+  the program is in maintenance. Drupal's maintenance mode and Joomla's offline mode give "cannot tell". Only
+  **Vault and OpenBao** answer so themselves: sealed, their health path says with a 503 whether they are initialised.
 - **Keycloak** shows the form only to a visitor it takes for local: on the host itself, or through a forwarder that
   does not add `X-Forwarded-For`. By address and by name can differ.
 - **ActiveMQ** answers 200 on `/admin/` in 6.1.0 although its console asks for a login. Only `/admin/index.jsp`

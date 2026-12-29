@@ -74,6 +74,7 @@ from sussus.service.scan import (
     EXIT_INVALID as EXIT_INVALID,
 )
 from sussus.service.scan import (
+    NOT_COMPARED,
     ScanAborted,
     ScanRefused,
     ScanRequest,
@@ -597,9 +598,11 @@ def _report_findings(
 ) -> None:
     """Add version-based findings from the local database (no network) and list them all."""
     result = finalize_findings(summary, scan_id, store_path, vulndb_path)
-    if result.error is not None:
+    if result.error is not None and not result.findings:
         typer.echo(f"Findings   : could not be computed: {result.error}")
         return
+    if result.error is not None:
+        typer.echo(f"WARNING    : {NOT_COMPARED}: {result.error}")
     if result.vulndb_missing:
         typer.echo(f"Note       : no vulnerability database at {vulndb_path}; CVE and")
         typer.echo("             end-of-life findings skipped. Run: sussus db sync")
@@ -619,7 +622,7 @@ def _report_findings(
         score = priority(finding)
         marks = " KEV" if finding.kev else ""
         marks += f" EPSS {finding.epss:.2f}" if finding.epss is not None else ""
-        where = finding.location or f"{finding.host}:{finding.port}"
+        where = finding.location or f"{finding.host}:{finding.port}{finding.only_at}"
         typer.echo(
             f"  {'  n/a' if score is None else f'{score:5.1f}'} {finding.severity.value:<8} "
             f"{finding.confidence.value:<9} {where} "
@@ -1032,7 +1035,7 @@ def db_sync(
     """Download public vulnerability data into the local database.
 
     Whole datasets only: nothing about any scanned target is ever sent. The
-    first run downloads about 1 GB.
+    first run downloads about 1.8 GB.
     """
     names = _sources_or_fail(source)
     if compare and db_path.is_file():
@@ -2007,8 +2010,9 @@ def _install_watch(
     _install_task("Sussus\\watch", (), at, run, apply)
     typer.echo(
         "Each day it fetches what has changed. NVD, the CVE List, KEV, EPSS, end of life and "
-        "JavaScript are about 10 MB a day; the Linux distributions publish whole files, up to "
-        "310 MB on a day when all of them have changed. --source limits it."
+        "JavaScript are about 10 MB a day. Microsoft changes older documents too: 177 MB in one "
+        "week. The Linux distributions publish whole files, up to 310 MB on a day when all of "
+        "them have changed. --source limits it."
     )
 
 
@@ -2090,5 +2094,7 @@ def notices(
             typer.echo(f"    new host: {host}")
         for problem in item.get("problems") or []:
             typer.echo(f"    {problem}")
+        if item.get("previous_at"):
+            typer.echo(f"    compared with the run of {item['previous_at']}")
         if item.get("report"):
             typer.echo(f"    report: {item['report']}")

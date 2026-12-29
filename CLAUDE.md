@@ -250,6 +250,12 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   the intrusive probes were turned off (`ReportData.web_reduced`, JSON `scan.web_reduced`; the
   assessment does not count it). Unit tests only (decision log "Web testing turned off or lowered
   by the scan profile is stated in the report").
+- Packages compared with nothing (2026-12-26): a whole SSH login whose `matching` record is
+  missing or has `data` other than true is the gap `ssh_not_matched` (`ssh.inventory.not_matched`:
+  `no_database`, `matching_not_run`, `no_advisory_source`, `no_advisory_data`), so a distribution
+  without a source (Fedora) is always at least "somewhat vulnerable" (owner's choice). Fake
+  logins in tests need `matching`: `tests/helpers.py` has `MATCHED` and `match_packages`. Unit
+  tests only (decision log "Packages compared with nothing are a coverage gap").
 - Unfinished checks (2026-12-26): a host with open services whose checks, or web applications,
   did not run to the end is a coverage gap (`scan_stage_gaps` in `report/verdict.py`, reasons
   `checks_incomplete`, `web_incomplete`), also when the scan died before it queued them. With the
@@ -338,6 +344,41 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   `sussus notices`, `engagement.info.recurring`; `schedule/` (model, notice),
   `service/schedule.py`, `net/desktop.py` (toast, schtasks; composition roots only).
   Tested against 127.0.0.1; nothing verified on Windows (toast, schtasks, Task Scheduler).
+- No answer is not "nothing found" (2026-12-27, branch `claude/cool-hopper-ho0b08`): a check returns
+  `[]` only on an answer that says no; silence, half an answer or a full server is `no_result`
+  (`Plugin.no_answer`, `NoResult(why, found)` keeps what was found), and the engine does the same for
+  HTTP 429, 502, 503 and 504 (`NOT_SERVED`). `tests/unit/test_plugins_silence.py` holds every check to
+  it, the 93 of one web program each on a recording (such a status is never `safe`; `own_statuses` in
+  the row for Vault and OpenBao). MongoDB secondaries and binary-only Memcached are read; NFS asks
+  rpcbind for mountd. Checked against real servers and 63 lab hosts in a cloud session (612 check runs unchanged); lab job green on
+  `wsl-lab` (359c18d: 30 passed, 4 skipped), but no lab host is silent (decision log entry of that
+  name).
+- An answer to another question is not a no (2026-12-27, same branch): `NotRun` (nothing to ask
+  with), `NothingFound(detail)` (clean, but leaves something open), `landing`/`own_path` (redirects on
+  the same service), `path_refusal` before asking for a path an answer chose (it knows the
+  engagement's `exclude`). `diff` closes a finding only for the same name, product, database sources and
+  version depth, UDP only when scanned, and web findings only when the application itself answered
+  (`report/diff.py` docstring; a new check that uses the host's name goes in `_ABOUT_A_NAME`,
+  `_FOLLOWS_A_NAME` or `_BY_EVERY_NAME`; one about a certificate also in `_CERTIFICATE_CHECKS`). Quoted
+  answer headers never show a cookie's value, and a value at all only for the headers the row asks about
+  (`yaml_plugin._shown_header`). Merged with `main` on 2026-12-28 (what the merge decided: end of that
+  decision log entry). Decision log "More checks that called something else a no".
+- A server that sends everyone to its own name (2026-12-27, branch `claude/site-by-its-name`, on top of
+  the two entries above): every HTTP check runs again by a name the server points to
+  (`CheckEngine._ask_by_name`, `ctx.site`, `request(address=)`; at most `MAX_SITES` per host), at the same
+  address. One `CheckRun` per name (`site`, `moved_to`: path -> site), `Finding.sites`, store schema 10
+  (`site_runs`); `diff` follows `moved_to` for the paths in a finding's `evidence.request` (compared as
+  `api.plain_path` writes them), `sites_not_asked` in the report. A check that got 400, 401, 403, 421 or
+  silence from a port with nothing of its own is sent where `engine._shut_out` works out. A check that
+  leaves an excluded page out itself ends with `NoResult(excluded_gap([path]), found)`. Not `web-product` and
+  the checks of one program: they ask by every name themselves, with one run (the merge with them on 2026-12-28
+  and its three reviews, 24, 7 and 4 findings, one of them a limit now: end of the decision log entry). `sites` is empty for a finding by address
+  only (compare with `f.sites or ("",)`), and always for `web-product`'s (`ProgramSeen` has its names). An
+  exclusion holds for one name: `path_refusal(ctx, path, name)`. Reviewed adversarially six times, and the merge
+  with the Windows updates (PR #56) once: the notices of scheduled scans know at which name a finding is new
+  (`Judged`, `told_before`). Checked with real nginx in
+  network namespaces, before and after; no lab host redirects to a name. TLS checks still use the first name
+  (decision log entry of that name).
 - Windows over SSH (2026-12-26; design `docs/ssh-windows.md`, approved, all eight questions as
   recommended; decision log "Windows hosts over SSH"). Built: phase W1. A server named
   `OpenSSH_for_Windows_` gets the login and eight `reg.exe` commands (`platform` in `net/ssh.py`'s
@@ -347,8 +388,40 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   GitHub's Server 2022, Server 2025 and Windows 11 25H2 machines with the guide's own blocks (2026-12-26;
   recordings in `tests/fixtures/ssh/windows`); not on Windows 10, Server 2016/2019, a domain member, or
   in the lab. sshd never unloads the account's profile: removing the account needs a restart.
-  Next: W2 (source `msrc`, missing updates). Facts: `docs/data-sources.md`, "MSRC (Windows updates)",
-  "Windows over SSH" and "Windows editions and channel releases".
+  Phase W2 (decision log "Windows hosts over SSH: missing updates"): source `msrc` (vulndb schema 4),
+  rule `matching/windows_update.py` (ordinary, hotpatched), findings `windows-update-missing`,
+  `windows-dotnet-missing` (`matching/windows_missing.py`) and `windows-openssh-outdated` (no login
+  needed), guesses answered by the login (`matching.answered`), diff rule WU.
+  A scheduled scan holds a finding back only where a login was due (`_login_due`). Run on the same three
+  machines 2026-12-27 with a real `db sync`: no update of Windows or .NET Framework was missing, and
+  Microsoft's update agent agreed on Server 2025 and Windows 11. On Server 2022 it offered the month's update
+  again, because OpenSSH had been added after it, and Sussus reported `windows-openssh-outdated`: an update
+  installed while that server runs needs a restart of the host. Not on a host that lacks updates, nor a
+  hotpatched one.
+  `sussus watch` judges the updates too (`matching/stored.py`): one that came out after the login is only listed
+  (`Doubt.LATER_UPDATE`), and what was told goes by `thing` in `watch/steps.py`, because the ids change with KEV.
+  Phase W3 (decision log "a synthetic lab host and a weekly check"): lab host .188, SYNTHETIC
+  (`lab/sshauth/winssh/`, states `behind` and `updated`; its answers are keyed by the exact command
+  texts, so rerun `make_answers.py` after changing one), and the job `windows` in `realworld.yml`
+  (`lab/realworld/windows_*`): the guide's own blocks, a scan, Microsoft's update agent, and older
+  container images as the positive control. First run 2026-12-29, both jobs green: nothing missing on the
+  machines, everything found in the four images (which are read without a login). Lab job green on
+  `wsl-lab` with .188 (fd888a4: 34 passed, 4 skipped, pytest 21 minutes).
+  Phase W4 (level `config` for Windows; `docs/ssh-windows-config.md`, section 10 as built; decision log
+  "Settings on Windows hosts: ten values, three findings"): ten named values, findings `windows-smb1-on`,
+  `windows-nla-off`, `windows-lsa-protection-off` (`ssh/windows_settings.py` reads and judges,
+  `matching/windows_settings.py` compares with `smbv1-enabled` and `rdp-no-nla`), diff rule SW1. Left out until
+  the owner answers questions 1 to 3 explicitly: `sshd_config` on Windows, all of part B, the PrintNightmare rule.
+  After a change to what the confirmation of an SSH login lists, raise `LOGIN_LIST` in `schedule/model.py`.
+  Weekly check green on Server 2022 and 2025 (2026-12-29); its machines cannot get the SMBv1 server, so
+  `windows-smb1-on` was never seen on a real one. Reviewed adversarially (38 fixes), and the fixes once more (12).
+  Facts: `docs/data-sources.md`,
+  "MSRC (Windows updates)", "Windows over SSH", "Windows settings" and "Windows editions and channel
+  releases".
+- Installed programs on Windows (2026-12-29; design `docs/ssh-windows-programs.md`, a **proposal, nothing built**; the
+  owner has said yes to reading names and versions; decision log "Installed programs on Windows: design note"). First
+  in the build: today's network scan misses 89 PostgreSQL flaws on some or all versions (rows marked `rpm`) and gives
+  false hits on updated MySQL, nginx and Jenkins. The trial's cases and known faults: `tests/cases/windows_programs/`. Facts: `docs/data-sources.md`, "Installed programs on Windows".
 - Web products, P1 (2026-12-26, branch `claude/blissful-sagan-gnr6uj`, PR #42; design
   `docs/web-products.md`, approved): `web-product` (57 checks) names the program behind a web
   port from `/` and its icon. Library `recognition/library.jsonl`, made by
@@ -421,7 +494,7 @@ wsl -d Debian -e bash -lc 'export PATH="$HOME/.local/bin:$PATH" \
   UV_PROJECT_ENVIRONMENT="$HOME/.venvs/sussus" UV_LINK_MODE=copy; \
   cd "/mnt/d/Sårbarhetsscanner" && uv run --locked pytest -n 8 --dist worksteal -p no:cacheprovider'
 # lab + integration tests (pytest 26 minutes on GitHub's 4-CPU runner, 2026-12-27);
-# SUSSUS_LAB_KEEP=1 leaves the lab running
+# SUSSUS_LAB_KEEP=1 leaves the lab running, and uses one that runs; without it a leftover lab is taken down first
 ... && SUSSUS_LAB=1 uv run --locked pytest tests/integration -p no:cacheprovider
 ```
 

@@ -30,11 +30,63 @@ negotiable:
 - **Say when you cannot tell.** A check that reached the service but cannot
   decide (its tool printed nothing readable, the service refused a step the
   check needs) raises `NoResult("why")`. Returning `[]` means "looked, not
-  there"; the report then calls the coverage complete. `NoResult` is a coverage
-  gap, and a `per_host` check is tried again on the host's next port. An answer
-  there stands for the whole host, so the first port is then no gap.
-  `NoResult("why", observations)` also reports what the check found before it had
-  to stop; it stays a gap for the rest.
+  there"; the report then calls the coverage complete, and `sussus diff` closes an
+  earlier finding. `NoResult` is a coverage gap, and a `per_host` check is tried
+  again on the host's next port. An answer there stands for the whole host, so the
+  first port is then no gap.
+  - **Silence is not "no".** An empty read, a connection closed too early, half an
+    answer and "too many connections" say nothing about the weakness: return
+    `self.no_answer(ctx.service, "why")`. It raises `NoResult`, except on a port
+    where discovery recognised another service by its answer: there the check came
+    by the port number alone, and there is nothing to find. A `per_host` check raises
+    `NoResult` itself: another service on 445 must not answer for the host.
+    `session.timed_out`
+    tells a read that ran out of time from one the server ended.
+    `answers_in_tls(data)` tells a TLS alert, which many servers send when they are
+    spoken to in plain text.
+  - **Return `[]` only on an answer that says no**: a refusal (`-NOAUTH`, Unauthorized,
+    `530`), or another protocol.
+  - **Keep what you found.** When a later step gets no answer:
+    `raise NoResult("why", observations)`. What the check found before it had to stop
+    becomes findings, and the check is still a gap for the rest.
+  - **HTTP 429, 502, 503 and 504** (`NOT_SERVED`) come from a rate limit, a proxy or a
+    server in maintenance, not from the application. The engine records the check as
+    `no_result` by itself when one of its requests was answered with one of them.
+    A 500 is the application's own answer. The checks of one web program have a rule of
+    their own, below.
+  - **Nothing to ask with is not "no" either.** A check that lacks something on Sussus's
+    side, such as a name for the host in scope, raises `NotRun("needs ...")` before it
+    sends anything. The report lists it as not run, and `diff` closes nothing on it.
+  - **A clean answer that leaves something open**: `raise NothingFound("what it leaves open")`.
+    The check counts as run, and the detail is stored for `diff` and the Windows guesses.
+    `couchdb-no-auth` uses it when the list of databases is closed.
+  - **A redirect is not the page.** An application whose `/` sends everyone to `/login`
+    answers there. `landing(ctx)` follows redirects on the same service, at most `MAX_HOPS`
+    pages, and says why when it did not reach the last one; `own_path(ctx, url, base)` gives
+    the path of a URL from an answer when it leads to the same service. Ask
+    `path_refusal(ctx, path)` before you request such a path: it refuses what the web stage
+    refuses, the engagement's `exclude` included. When it says `"excluded"` for a page the
+    check would have read, end with `NoResult(excluded_gap([path]), found)`: otherwise
+    `diff` closes what that page showed before. In a YAML check:
+    `follow_same_origin: true` under `http` (GET only). Neither leaves the scheme, port
+    and host that were asked.
+  - **A check can run more than once on a port.** When the server sends it to a name of the
+    host, the engine runs every HTTP check again by that name: `ctx.site` is the name
+    (empty by address), `ctx.http` sends it as `Host` and SNI, and `ctx.address` is the
+    same. A check that compares an answer with its own address must accept `ctx.site` too.
+    A redirect to another name needs no handling: the engine reads it. By name,
+    `follow_redirects=True` has no effect, since the client would look the name up; use
+    `landing(ctx)`. Write every path a finding rests on in `Observation.request`
+    (`GET / ; GET /login`): `diff` asks for each where it was sent.
+  - **A new check whose answer depends on the host's name** (SNI, a zone) goes in
+    `_ABOUT_A_NAME` in `report/diff.py`, and one that only follows links to that name in
+    `_FOLLOWS_A_NAME`. `web-product` asks by the address and by every name, and stands in
+    `_BY_EVERY_NAME`: `diff` closes nothing of it before the names that showed the program
+    were asked again. A test fails until a new check is in the right one.
+  - `tests/unit/test_plugins_silence.py` runs every built-in check, new ones included,
+    against services that never answer, and with and without a name for the host. The
+    checks of one web program get a recording of theirs, and then the same without the
+    answers they need.
 - **Confirm the protocol before reporting.** The connect engine names services
   from a port table, so a plugin must check that the answer really is the
   protocol it expects.
@@ -66,8 +118,10 @@ negotiable:
   prefix from a redirect that `debug_endpoint` or `denied_name` refuses. A new
   check that requests paths taken from a response must do the same; these
   functions are exported by `sussus.plugins.api`. For a redirect or the icon a
-  page names, `redirect_path` and `icon_path` do it all: same scheme, host and
-  port, nothing refused (`web-product` uses them).
+  page names, `redirect_path` and `icon_path` give a path on the same scheme, host and
+  port that this gate does not refuse. `path_refusal(ctx, path)` knows the engagement's
+  `exclude` as well (`web-product` uses all three, and gives the name it asks by as a
+  third argument: an exclusion is written for one name).
 - **Versions are not your job.** CVE and end-of-life findings for versions come
   from the vulnerability database (phase 3). A plugin reports behaviour and
   configuration. A check that reads a product version from the service (an API
@@ -161,11 +215,16 @@ unless: [other-check]         # does not apply where that check found the progra
 versions: {below: "6"}        # with unread: true also where the version was not read
 login_covers_all: {below: "1.26"}  # the program's own 401 on "/" means that it now has a login
 own_401: [re, body, '...']    # and this is how to know it from a proxy's; the two go together
+own_statuses: [503]           # the program itself answers with this 429, 502, 503 or 504
 secret: true                  # an answer can hold a password, a key or private names
 ```
 
 - **`weak` and `safe` are both needed.** An answer that fits neither, or both, is a coverage
   gap ("cannot tell"). So `safe` names a sign of the closed state, never "not weak".
+- **A 429, 502, 503 or 504 is not the program's answer.** Nothing in it is a sign of `safe`,
+  whatever its page says. `own_statuses` is the exception, for a program that is known to
+  answer so: the health path of a sealed Vault says with a 503 that it is initialised. `weak`
+  may name such an answer (TeamCity's first start is a 503).
 - **Name the program first.** The row runs only where `web-product` gave the name, also in the
   closed state. If the login page does not name the program, add that to its row in
   `recognition/products.py`.
@@ -222,8 +281,8 @@ A read that comes back short or empty has two causes: the server closed the
 connection, or it went silent and the time ran out. `session.timed_out` tells which
 (`True` after a timeout). Silence never shows that a weakness is absent, since a
 filter in between looks the same: raise `NoResult("...")` then, and the report lists
-a coverage gap. A server that resets the connection makes the read raise
-`ConnectionResetError`.
+a coverage gap. A server that resets the connection before it sent anything makes the
+read raise `ConnectionResetError`; what arrived before a reset is returned.
 
 Every read has a timeout and a size cap; a whole plugin run is limited to 60
 seconds. Return an empty list when nothing is wrong. Exceptions other than
@@ -312,6 +371,8 @@ meta:
 3. Copy the transcripts to `tests/fixtures/plugins/<plugin id>/<host>_<port>.json`
    and add an `expect` block:
    `{"observations": 1, "contains": "text in the summary", "note": "what this is"}`.
+   With `"not_run": "text"` or `"leaves_open": "text"` the check must raise `NotRun` or
+   `NothingFound` with that text.
 4. `tests/unit/test_plugin_recordings.py` replays every transcript. It fails if
    the plugin sends anything other than what it sent in the lab, and requires a
    positive and a negative recording for every plugin.

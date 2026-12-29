@@ -1,9 +1,10 @@
 name: Real-world check
 
-# Three checks against what changes under Sussus (docs/realworld-check.md). Weekly and by
+# Four checks against what changes under Sussus (docs/realworld-check.md). Weekly and by
 # hand (Actions -> Real-world check -> Run workflow).
 #   vm        authenticated SSH scans of booted distribution cloud images, compared with
 #             the host's own package manager: the distributions' advisory data changes
+#   windows   the same on GitHub's Windows machines, compared with Microsoft's update agent
 #   programs  the newest image of each program web-product knows, compared with the
 #             version the program gives itself, and the weakness it is started with:
 #             programs move their versions and change their answers
@@ -13,6 +14,12 @@ on:
   schedule:
     - cron: "17 3 * * 1"  # Mondays 03:17 UTC
   workflow_dispatch:
+    inputs:
+      part:
+        description: Which check to run
+        type: choice
+        default: all
+        options: [all, vm, windows, programs, names]
 
 permissions:
   contents: read
@@ -23,6 +30,7 @@ concurrency:
 
 jobs:
   vm:
+    if: ${{ !inputs.part || inputs.part == 'all' || inputs.part == 'vm' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
@@ -153,7 +161,116 @@ jobs:
             work/console.log
           retention-days: 30
 
+  windows:
+    if: ${{ !inputs.part || inputs.part == 'all' || inputs.part == 'windows' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Older images on purpose: they lack updates. Digests of the amd64 manifests
+          # (2026-12-26); an image's Windows must be the runner's to run in a process container.
+          - os: windows-2022
+            images: >-
+              mcr.microsoft.com/windows/servercore:10.0.20348.5256-amd64@sha256:c747aa0e4668af32773f6f81220fb95d49e2e55237d07fbc18a8138d1b0e4de7
+              mcr.microsoft.com/windows/servercore:10.0.20348.3207-amd64@sha256:d51c181eaeebffd34ac4116fb4b1b5ea1b5ce362b3a1cf56435ab094406fae07
+          - os: windows-2025
+            images: >-
+              mcr.microsoft.com/windows/servercore:10.0.26100.32995-amd64@sha256:f5f92ece3c213cec075d4abbcf6263eb69c1b94daf17b777da239b909d2862a6
+              mcr.microsoft.com/windows/servercore:10.0.26100.7462-amd64@sha256:fc2df573fd2d93313f31fe2ca0dbac89ee476cfbea0002854da6bfa9e0d52fcf
+    env:
+      ID: RW-${{ matrix.os }}
+      PYTHONUTF8: "1"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.1
+      - name: Install (locked)
+        run: uv sync --locked --python 3.12
+      - name: Sync the vulnerability database
+        id: sync
+        run: |
+          mkdir -p work
+          for src in msrc kev epss eol; do
+            start=$(date +%s)
+            uv run sussus db sync --source "$src" --db work/vulndb.sqlite
+            echo "$src: $(( $(date +%s) - start )) s"
+          done
+      # Before the account: the OpenSSH server comes at its first version, and Windows Update
+      # then offers the month's update again.
+      - name: Microsoft's update agent's answer
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File lab/realworld/windows_agent.ps1 -Out "$PWD\work\agent.json"
+      - name: The account, as the guide says
+        run: uv run python lab/realworld/windows_account.py work
+      - name: Scan
+        id: scan
+        run: |
+          uv run python lab/realworld/engagement.py "$ID" 22 work/host_key.pub --no-sudo > work/engagement.yaml
+          uv run sussus scan work/engagement.yaml --ports 22 --engine connect \
+            --ssh-credentials work/credentials.yaml --db work/vulndb.sqlite --data-dir work/data \
+            --confirm-authorization "$ID"
+          uv run sussus report work/engagement.yaml --data-dir work/data --format json --lang en --out work/rep-1
+          cp work/rep-1/*.json work/report.json
+      - name: Compare
+        run: |
+          uv run python lab/realworld/windows_compare.py work/agent.json work/vulndb.sqlite \
+            --report work/report.json --label "${{ matrix.os }}" --summary "$GITHUB_STEP_SUMMARY"
+      # First as the machine is, then with weak values: the second scan must find them.
+      - name: Compare the settings
+        if: ${{ !cancelled() && steps.scan.outcome == 'success' }}
+        run: |
+          compare() {
+            uv run python lab/realworld/windows_compare.py --settings "$1.json" --report "$2" \
+              --summary "$GITHUB_STEP_SUMMARY" "${@:3}"
+          }
+          # Without PowerShell 7's module path, which keeps Windows PowerShell from its own modules.
+          admin="env -u PSModulePath powershell -NoProfile -ExecutionPolicy Bypass -File lab/realworld/windows_settings.ps1"
+          failed=0
+          $admin -Out "$PWD/work/settings.json"
+          compare work/settings work/report.json --label "${{ matrix.os }}" || failed=1
+          $admin -Out "$PWD/work/settings-weak.json" -Weaken
+          uv run sussus scan work/engagement.yaml --ports 22 --engine connect \
+            --ssh-credentials work/credentials.yaml --db work/vulndb.sqlite --data-dir work/data \
+            --confirm-authorization "$ID"
+          uv run sussus report work/engagement.yaml --data-dir work/data --format json --lang en --out work/rep-2
+          cp work/rep-2/*.json work/report-weak.json
+          compare work/settings-weak work/report-weak.json --expect-weak --label "${{ matrix.os }}, made weak" || failed=1
+          exit $failed
+      - name: Positive control - read older images
+        if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          uv run python lab/realworld/windows_compare.py --write-registry-commands work/registry.cmd
+          if ($LASTEXITCODE) { exit 1 }
+          lab/realworld/windows_images.ps1 -Work "$PWD\work" -Images ("${{ matrix.images }}" -split ' ')
+      - name: Positive control - compare them
+        if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
+        run: |
+          failed=0
+          for dir in work/images/*/; do
+            uv run python lab/realworld/windows_compare.py "$dir/agent.json" work/vulndb.sqlite \
+              --registry "$dir" --expect-missing --label "$(cut -d@ -f1 "$dir/image.txt")" \
+              --summary "$GITHUB_STEP_SUMMARY" || failed=1
+          done
+          exit $failed
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: realworld-${{ matrix.os }}
+          path: |
+            work/report*.json
+            work/settings*.json
+            work/agent.json
+            work/engagement.yaml
+            work/images/
+          retention-days: 30
+
   programs:
+    if: ${{ !inputs.part || inputs.part == 'all' || inputs.part == 'programs' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -196,6 +313,7 @@ jobs:
           retention-days: 30
 
   names:
+    if: ${{ !inputs.part || inputs.part == 'all' || inputs.part == 'names' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:

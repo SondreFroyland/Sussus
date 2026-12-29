@@ -15,31 +15,37 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal, Protocol
+from urllib.parse import urljoin, urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from sussus.discovery.models import Service
+from sussus.discovery.nmap_xml import MAX_SCRIPT_OUTPUT
 from sussus.findings.models import Confidence, Severity
 from sussus.net.session import TlsResult
 from sussus.plugins.cvss import base_score
-from sussus.recognition.pages import icon_path, redirect_path
+from sussus.recognition.pages import icon_path, redirect_path, redirect_target
 from sussus.recognition.products import MAX_VERSION_PATHS, Recognised, recognise
 from sussus.recognition.version import read as read_version
-from sussus.web.urls import debug_endpoint, denied_name, request_refusal
+from sussus.web.urls import debug_endpoint, denied_name, normalize, request_refusal
 
 __all__ = [
+    "MAX_SCRIPT_OUTPUT",
     "MAX_VERSION_PATHS",
+    "NOT_SERVED",
     "AppliesTo",
     "Component",
     "Confidence",
     "HttpResponse",
     "LocalizedText",
     "NoResult",
+    "NotRun",
+    "NothingFound",
     "Observation",
     "Plugin",
     "PluginMeta",
@@ -52,16 +58,25 @@ __all__ = [
     "SiteSeen",
     "TlsResult",
     "WebVisit",
+    "answers_in_tls",
     "band",
     "debug_endpoint",
     "denied_name",
+    "excluded_gap",
     "fingerprint",
+    "http_gap",
     "icon_path",
+    "landing",
+    "own_path",
+    "path_refusal",
+    "plain_path",
     "read_version",
     "recognise",
     "redact_pairs",
     "redirect_path",
+    "redirect_target",
     "request_refusal",
+    "shown_path",
 ]
 
 Category = Literal["tls", "ssh", "web", "service", "smb", "rdp", "dns", "other"]
@@ -207,6 +222,11 @@ class Observation:
     cvss_v31: str = ""
 
 
+def _printable(detail: str) -> str:
+    """A reason may quote the server, and it ends up in the terminal and the report."""
+    return "".join(c if c.isprintable() else "?" for c in detail[:200])
+
+
 class NoResult(Exception):
     """Raised by a plugin that reached the service but cannot say whether the weakness
     is there: the tool it relies on printed nothing it can read, or the service
@@ -221,8 +241,38 @@ class NoResult(Exception):
 
     def __init__(self, detail: str, observations: Sequence[Observation] = ()) -> None:
         super().__init__(detail)
-        self.detail = detail[:200]
+        self.detail = _printable(detail)
         self.observations = tuple(observations)
+
+
+class NotRun(Exception):
+    """Raised by a plugin that has nothing to ask the service with: something it needs is
+    missing on Sussus's side, such as a name for the host in scope. Raised before anything
+    is sent. The engine records the check as ``not_run`` with ``detail``.
+
+    As with :class:`NoResult`, the report lists it as a coverage gap and ``sussus diff``
+    does not close a finding on it. The host's assessment does not count it, because the
+    service did not fail to answer.
+    """
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(detail)
+        self.detail = _printable(detail)
+
+
+class NothingFound(Exception):
+    """Raised by a plugin that got its answer and found nothing, when the answer is worth
+    less than usual: ``detail`` says what it leaves open. The engine records the check as
+    ``ran`` with ``detail``, so this is no coverage gap.
+
+    It is for the code that reads check runs afterwards: ``sussus diff`` does not close a
+    finding the newer run did not look for, and the Windows guesses are not dropped on an
+    answer from another web server. A plugin with nothing to add returns ``[]``.
+    """
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(detail)
+        self.detail = _printable(detail)
 
 
 @dataclass(frozen=True, slots=True)
@@ -298,6 +348,9 @@ class WebVisit:
     failures: int = 0  # in a row
     started: datetime = field(default_factory=lambda: datetime.now(UTC))
     sites: list[SiteSeen] = field(default_factory=list)
+    # Statuses of NOT_SERVED that came with a program's version: its own, not a proxy's. A
+    # sealed Vault answers with a 503.
+    own_statuses: list[int] = field(default_factory=list)
 
     async def ask(
         self, ctx: ProbeContext, path: str, name: str | None, method: Literal["GET", "HEAD"] = "GET"
@@ -331,7 +384,7 @@ class Session(Protocol):
     def timed_out(self) -> bool:
         """Whether the last read stopped because its time ran out. False when it got what
         it asked for or the peer closed the connection. A peer that resets the connection
-        makes the read raise ``ConnectionResetError`` instead."""
+        before it sent anything makes the read raise ``ConnectionResetError`` instead."""
         ...
 
     async def send(self, data: bytes) -> None: ...
@@ -351,6 +404,11 @@ class ProbeContext(Protocol):
 
     @property
     def hostname(self) -> str | None: ...
+
+    @property
+    def site(self) -> str:
+        """The name of the host that :meth:`http` asks by; empty: its address."""
+        ...
 
     @property
     def hostnames(self) -> tuple[str, ...]:
@@ -404,6 +462,33 @@ class ProbeContext(Protocol):
         ...
 
 
+# Answers given in the application's place: by a rate limit (RFC 6585 section 4), a proxy
+# that did not reach it, or a server that is overloaded or in maintenance (RFC 9110
+# section 15.6). They say nothing about what the check asked for. A 500 is not one of
+# them: there the application ran.
+NOT_SERVED = (429, 502, 503, 504)
+
+
+def http_gap(statuses: Sequence[int], own: Sequence[int] = ()) -> str:
+    """Why the answers with ``statuses`` do not speak for the application; empty when they do.
+    ``own``: those that do in spite of their status."""
+    refused = [status for status in statuses if status in NOT_SERVED]
+    for status in own:
+        if status in refused:
+            refused.remove(status)
+    if not refused:
+        return ""
+    names = ", ".join(str(status) for status in sorted(set(refused)))
+    if len(refused) == len(statuses):
+        return f"HTTP {names} to every request"
+    return f"HTTP {names} to {len(refused)} of {len(statuses)} requests"
+
+
+# Names that say nothing about which service answers. Nmap calls a port "tcpwrapped"
+# when it closes every connection at once.
+_UNRECOGNISED = ("", "unknown", "tcpwrapped", "ssl")
+
+
 class Plugin:
     """Base class of Python plugins. A plugin module defines ``PLUGIN = MyPlugin()``."""
 
@@ -415,6 +500,139 @@ class Plugin:
     async def run(self, ctx: ProbeContext) -> list[Observation]:
         raise NotImplementedError
 
+    def no_answer(self, service: Service, detail: str) -> list[Observation]:
+        """What a check returns when the service gave it nothing to judge by: silence, a
+        connection closed too early, half an answer, "too many connections".
+
+        Raises :class:`NoResult`, because the weakness may well be there. The exception
+        is a port that discovery recognised, by an answer, as a service this check is not
+        for (HTTP on port 6379): the check came by the port number alone, and there is
+        nothing to find.
+        """
+        named = (*self.meta.applies_to.services, *_UNRECOGNISED)
+        if service.detection != "table" and service.name not in named:
+            return []
+        raise NoResult(detail)
+
+
+REDIRECTS = (301, 302, 303, 307, 308)
+MAX_HOPS = 3
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def own_path(
+    ctx: ProbeContext, reference: str, base: str = "/", *, other_names: bool = True
+) -> str | None:
+    """The request path of a URL found in an answer, when it leads to the service itself.
+
+    ``reference`` is a ``Location`` or a ``src`` in a page at ``base``. The service is the
+    same scheme and port, under the address or the name in scope that ``ctx`` has; without
+    ``other_names`` only under the one it asks by. None for every other URL, and for one
+    that cannot be read or requested. The path is the page's choice, not the check's: put
+    it through :func:`path_refusal` before asking for it.
+    """
+    scheme = "https" if ctx.service.tls else "http"
+    asked = ctx.site or ctx.address
+    authority = f"[{asked}]" if ":" in asked else asked
+    try:
+        url = urlsplit(
+            urljoin(f"{scheme}://{authority}:{ctx.service.port}{base}", reference.strip())
+        )
+        host, port = url.hostname, url.port or _DEFAULT_PORTS.get(url.scheme)
+    except ValueError:
+        return None
+    hosts = {asked, *((ctx.address, ctx.hostname or asked) if other_names else ())}
+    if (url.scheme, port) != (scheme, ctx.service.port) or "@" in url.netloc:
+        return None
+    if (host or "").rstrip(".") not in {h.lower().rstrip(".") for h in hosts}:
+        return None
+    path = (url.path or "/") + (f"?{url.query}" if url.query else "")
+    readable = path.isascii() and path.isprintable() and " " not in path and len(path) <= 512
+    return path if readable and path.startswith("/") and not path.startswith("//") else None
+
+
+def path_refusal(ctx: ProbeContext, path: str, name: str | None = None) -> str | None:
+    """Why a check must not request ``path``, a path that an answer chose; None when it may.
+
+    The web stage's own gate (``web.urls.request_refusal``, as for the contained browser),
+    so the rules cannot drift: debug endpoints, names of state-changing actions, a path it
+    cannot read, and the paths the engagement excludes for this service ("excluded").
+    ``name``: the one a check that asks by several names (``ctx.visit``) asks for this path.
+    """
+    exclude: tuple[str, ...] = getattr(ctx, "web_exclude", ())
+    exclude = getattr(ctx, "exclude_by_name", {}).get(name, exclude)
+    return request_refusal("http://path.invalid" + path, exclude)
+
+
+_PATH_PARAMETER = re.compile(r";[^/?]*")
+
+
+def shown_path(path: str) -> str:
+    """``path`` for a report: parameter names kept, values, session ids and profile tokens
+    masked. A redirect can carry a code or a token in any of them."""
+    url = normalize("http://path.invalid" + path, max_target=None)
+    if url is None:
+        return path.split("?", 1)[0].split(";", 1)[0]
+    shown, mark, query = url.masked.removeprefix(str(url.origin)).partition("?")
+    return _PATH_PARAMETER.sub("", shown) + mark + query
+
+
+def plain_path(path: str) -> str:
+    """``path`` as ``CheckRun.moved_to`` names it: :func:`shown_path` without the query. The
+    same for a path that was asked for and for one read in an ``evidence.request``."""
+    return shown_path(path).partition("?")[0]
+
+
+EXCLUDED = " is excluded by the engagement"  # after the paths, in a check run's detail
+
+
+def excluded_gap(paths: Iterable[str]) -> str:
+    """The detail of :class:`NoResult` for pages the check left out because
+    :func:`path_refusal` said "excluded"; empty without any. ``sussus diff`` still closes the
+    findings of the check that rest on other paths."""
+    shown = " ; ".join(dict.fromkeys(plain_path(path) for path in paths))
+    return shown and shown + EXCLUDED
+
+
+async def landing(
+    ctx: ProbeContext, path: str = "/", *, headers: Mapping[str, str] | None = None
+) -> tuple[list[tuple[str, HttpResponse]], str]:
+    """``GET path`` and the pages of the same service it redirects to (at most
+    ``MAX_HOPS``), and why the last one was not reached (empty when it was).
+
+    An application whose ``/`` sends everyone to ``/login`` answers there. A redirect to
+    another service (https, another port or host) ends the list: that page is not this
+    service's. So does one from the address to a name of the host, or between two names:
+    the engine asks for that site by itself. The paths are for the report
+    (:func:`shown_path`).
+    """
+    answers: list[tuple[str, HttpResponse]] = []
+    asked, shown = [path], path
+    for _ in range(MAX_HOPS + 1):
+        try:
+            response = await ctx.http("GET", path, headers=headers)
+        except OSError as exc:
+            if not answers:
+                raise
+            return answers, f"no answer to GET {shown} ({type(exc).__name__})"
+        answers.append((shown, response))
+        location = response.header("location")
+        if response.status not in REDIRECTS or not location:
+            return answers, ""
+        target = own_path(ctx, location, path, other_names=False)
+        if target is None:
+            return answers, ""
+        there = shown_path(target)
+        if (refusal := path_refusal(ctx, target)) is not None:
+            if refusal == "excluded":
+                return answers, excluded_gap([target])
+            return answers, f"GET {shown} redirects to {there}, which a check does not request"
+        if target in asked:
+            return answers, f"GET {shown} redirects back to {there}"
+        asked.append(target)
+        path, shown = target, there
+    return answers, f"more than {MAX_HOPS} redirects from GET {answers[0][0]}"
+
 
 # Greedy value on a right-stripped line: a lazy "(.+?)\s*$" is quadratic in line length.
 _PAIR = re.compile(r"^(\s*[\w.\-\[\]]{1,80}\s*[:=]\s*)(.+)$")
@@ -423,6 +641,12 @@ _PAIR = re.compile(r"^(\s*[\w.\-\[\]]{1,80}\s*[:=]\s*)(.+)$")
 def fingerprint(data: bytes) -> str:
     """Short SHA-256 of sensitive evidence: proves what was seen without showing it."""
     return hashlib.sha256(data).hexdigest()[:16]
+
+
+def answers_in_tls(data: bytes) -> bool:
+    """Whether a service answered plain text with a TLS alert (RFC 5246 6.2.1 and 7.2):
+    it wants TLS, which a :class:`Session` does not speak, so the check saw nothing."""
+    return data[:2] == b"\x15\x03"
 
 
 def redact_pairs(text: str, *, max_lines: int = 40) -> str:

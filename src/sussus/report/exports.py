@@ -78,6 +78,9 @@ def _scan(report: ReportData) -> dict[str, Any]:
         **{key: info.get(key) for key in _SCAN_INFO_KEYS},
         "ssh_not_run": None if report.ssh_not_run is None else report.ssh_not_run.record(),
         "web_reduced": None if report.web_reduced is None else report.web_reduced.record(),
+        "sites_not_asked": [
+            {"host": host, "port": port, "url": url} for host, port, url in report.sites_not_asked
+        ],
     }
 
 
@@ -199,6 +202,7 @@ def to_json(report: ReportData) -> str:
     return json.dumps(report_to_dict(report), indent=2, ensure_ascii=False, sort_keys=False)
 
 
+MAX_CSV_CVES = 1000
 CSV_HEADER = (
     "priority",
     "severity",
@@ -228,6 +232,7 @@ CSV_HEADER = (
     # the end: a work list that silently dropped rows would hide scan data.
     "triage",
     "triage_reason",
+    "sites",
 )
 
 # A spreadsheet reads a cell starting with one of these as a formula (OWASP
@@ -261,6 +266,12 @@ def guard_cell(value: str | float | None) -> str | float | None:
     return value
 
 
+def _cves(cves: tuple[str, ...]) -> str:
+    """Excel cuts a cell at 32,767 characters: at most 1,000, and how many more there are."""
+    more = len(cves) - MAX_CSV_CVES
+    return " ".join(cves[:MAX_CSV_CVES]) + (f" (+{more} more)" if more > 0 else "")
+
+
 def _row(rf: ReportFinding) -> list[str | float | None]:
     f = rf.finding
     top = max(f.cvss, key=lambda metric: metric.base_score, default=None)
@@ -278,7 +289,7 @@ def _row(rf: ReportFinding) -> list[str | float | None]:
         f.id,
         rf.name,
         f.title,
-        " ".join(f.cve),
+        _cves(f.cve),
         " ".join(f.cwe),
         None if top is None else top.base_score,
         "" if top is None else top.vector,
@@ -295,6 +306,7 @@ def _row(rf: ReportFinding) -> list[str | float | None]:
         else f"{rf.triage.reason} ({rf.triage.operator}"
         + (f", through {rf.triage.until}" if rf.triage.until else "")
         + ")",
+        f.shown_as,
     ]
     return [guard_cell(cell) for cell in cells]
 

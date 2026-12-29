@@ -5,7 +5,8 @@ file, credentials file) is the same as for Linux and stands in `docs/ssh-scan-ac
 below lists what differs. The design is in `docs/ssh-windows.md`.
 
 What Sussus does on the host: it logs in once per scan and runs eight `reg.exe query` commands that
-read the Windows version, the edition and the names of the installed updates. It changes nothing.
+read the Windows version, the edition and the names of the installed updates. When the engagement says
+`level: config`, ten more read one setting each (section 11). It changes nothing.
 Two things still happen because somebody logged in: Windows creates a profile folder for the account
 the first time, and the login and the commands can be written to the event logs.
 
@@ -104,7 +105,8 @@ was fully updated a minute ago. Open **Settings > Windows Update** (on Server Co
 | Server 2019, Server 2022, Windows 10 | 9.5.5.4 |
 | Server 2025, Windows 11 | 9.5.6.5 |
 
-A later month can give a higher number. **If the number is lower than in the table, the update has not
+If the server was running while the update was installed, restart the machine first: the old version stays
+until then. A later month can give a higher number. **If the number is lower than in the table, the update has not
 reached the server: do not go on.** That includes Windows 10 22H2 without Extended Security Updates. Only
 a machine with hotpatching can show a lower number and still have the fix; check there that the month's
 hotpatch is installed.
@@ -262,15 +264,25 @@ made. Make the image first.
 
 ## 10. Log in once now, and tell those who watch the logs
 
-Ask the operator for one scan at set-up. The first command the account runs takes 13 to 20 seconds,
+Ask the operator for one scan at set-up. The first command the account runs takes 12 to 20 seconds,
 because Windows makes the profile folder then. After that each takes a fraction of a second, and a scan
 creates nothing. The server does not unload the account's profile after a login, so Windows keeps its
 registry file (`NTUSER.DAT`) open until the machine restarts. That does no harm, but the account can only
 be removed after a restart (step 12).
 
 Tell whoever watches the security logs which account, address and time to expect. Reading update names
-and versions with `reg.exe` is also something attackers do, and a public detection rule matches four
-of the eight commands.
+and versions with `reg.exe` is also something attackers do, and a public set of detection rules (Sigma)
+that many monitoring systems use matches what Sussus runs. This is from the text of the rules, not from
+a run:
+
+| Rule | Its level | Matches |
+|---|---|---|
+| reads of names and versions with `reg.exe` | low | four of the eight commands |
+| commands that come through Windows' SSH server | medium | all of them |
+| `reg.exe` queries below `CurrentControlSet\Services` | medium | with `level: config`: four of the ten |
+
+The alarms come for every Windows host at every scan, so with a schedule they can come every night.
+Tell those who watch the alarms before the first scan.
 
 ## 11. For the operator
 
@@ -286,8 +298,12 @@ ssh:
       host_keys: ["ssh-ed25519 AAAAC3Nza...from-step-9..."]
 ```
 
-- Windows and Linux hosts can be in the same engagement. `level: config` and `sudo` add nothing on
-  Windows.
+- Windows and Linux hosts can be in the same engagement. `sudo` adds nothing on Windows.
+- `level: config` holds for the whole `ssh` section. On a Windows host it reads ten named settings
+  after the eight commands: whether the SMBv1 server is installed and on, whether Remote Desktop is on
+  and asks for the login first, and whether somebody switched the protection of Windows' login process
+  (LSA) off. No password and no whole registry key is read (`docs/ssh-windows-config.md`). A schedule
+  that was confirmed before Sussus could read them must be confirmed again.
 - Write the account's name in lower case. Windows does not tell the difference.
 - The name `administrator` is refused unless the entry says `allow_root_login: true`, as for `root`.
 
@@ -403,6 +419,8 @@ run in order, with the machine itself as the scanner:
 - a disabled account gave "Windows dropped the login";
 - members that the four `Deny` rights had before were still there after step 5 and after step 12, and a
   `Match` block of somebody else below ours survived step 12;
+- on 2026-12-27, the month's update was installed on Windows Server 2022 while the SSH server ran:
+  `sshd.exe` was still 8.1.0.1, and a restart was pending;
 - another administrator could log in with a password, and could not with `AllowUsers sussus-scan`;
 - with PowerShell's module logging on, the account's password was not in the log;
 - on the two servers, a second machine (a virtual one on the same computer) got no connection while the
@@ -412,5 +430,5 @@ run in order, with the machine itself as the scanner:
   in the profile list, and steps 0 to 9 could then be run again.
 
 Not checked: a domain member, a policy that sets the four rights, WSUS, Windows Server 2019, Windows 10,
-Windows in other languages than English, and the restart in step 12 itself, because GitHub's machines
-cannot be restarted in the middle of a job.
+Windows in other languages than English, the restart in step 12 itself, and the SSH server's version after
+a restart, because GitHub's machines cannot be restarted in the middle of a job.

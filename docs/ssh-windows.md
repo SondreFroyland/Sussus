@@ -1,9 +1,11 @@
 # Authenticated SSH: Windows hosts (design note)
 
 Status: **approved by the owner on 2026-12-26**, every question in section 10 as recommended, and
-with that the two rule texts in 3.5. Phase W1 (section 8) is built: Sussus logs in to Microsoft's
-SSH server, runs the eight commands, and judges the end of support for the edition. Which updates
-are missing comes with W2; until then the report says that it is not checked.
+with that the two rule texts in 3.5. Phases W1 and W2 (section 8) are built: Sussus logs in to
+Microsoft's SSH server, runs the eight commands, and judges the end of support for the edition and
+which updates are missing. W3, a synthetic lab host and a weekly check on real Windows machines, is
+built too. Of W4, settings on Windows hosts, three findings are built; the rest waits for the owner's
+answers (`docs/ssh-windows-config.md`, section 10).
 
 Builds on `docs/ssh-auth-scanning.md`, which listed Windows as a non-goal. This note proposes
 Windows hosts through the same SSH stage: one login per host, a fixed table of read-only commands,
@@ -50,8 +52,8 @@ the Windows client with long support. Server Core is Windows Server without a de
 customer's own update server. Ordinary updates, hotpatches and baselines are explained in 5.1.
 
 **Releases.** The rule was tested on eight: Server 2016, 2019, 2022 and 2025, Windows 10 22H2, and
-Windows 11 24H2, 25H2 and 26H2. Windows 10 LTSC, Windows 11 23H2 and 26H1 use the same data and
-are tested in W2. Server 2012 R2 and older get end of life only, and so do Windows Server's channel
+Windows 11 24H2, 25H2 and 26H2. In W2 it was also tested on Windows 10 LTSC (2016, 2019 and 2021)
+and Windows 11 23H2 and 26H1, for ordinary updates. Server 2012 R2 and older get end of life only, and so do Windows Server's channel
 releases (1709 to 20H2, and 23H2). For any other build the report says that the release is not known.
 
 **Server 2016 is covered in part**: Windows updates, not .NET Framework. It has no OpenSSH server of
@@ -65,8 +67,8 @@ guide in section 7 does not cover installing and updating the GitHub download.
 - Settings that a fix needs besides the update (6.5; also CVE-2023-24932).
 - Which server roles are in use: a missing update is reported whether or not the host uses the
   part it fixes.
-- Level `config`, whose checks are for Linux. With `level: config` a Windows host gets the eight
-  commands only.
+- The Linux checks of level `config`. With `level: config` a Windows host gets ten commands of its own
+  after the eight (`docs/ssh-windows-config.md`).
 
 ## 3. Login and commands
 
@@ -180,8 +182,8 @@ The rules that follow from the documents (counts in `docs/data-sources.md`):
 - **No licence is stated for the data.** The operator downloads it. Sussus ships none of it,
   except a small slice in its tests, as for its other sources. Question 2.
 
-Stored: about 49,000 rows (release, CVE, kind, build, KB, month, Microsoft's component name) for
-the eight releases, plus .NET's, in a new table, vulndb schema 4. `api.msrc.microsoft.com` joins
+Stored: 157,440 rows in December 2026, one per release, processor, document, CVE, kind, build and
+KB, with the month and Microsoft's component name, in a new table, vulndb schema 4. `api.msrc.microsoft.com` joins
 the hosts `db sync` may contact.
 
 ## 5. The rule
@@ -202,10 +204,18 @@ leaves the revision lower.
 The first line held on every system measured. The second is from another project's recording of a
 real Server 2025 Azure Edition host; no hotpatched machine was available here (question 5).
 
-**The baseline** is the highest `RollupFix` in the list that is below the host's revision and that
-Microsoft's rows know as a baseline: an ordinary update with no hotpatch beside it. The second
-condition is there because the list can also name updates that were downloaded and never
-installed.
+**The baseline** is an ordinary update with no hotpatch beside it. The host's is the newest one in
+Microsoft's rows that is not newer than the highest `RollupFix` below the host's revision. That
+package need not be a baseline itself: the list can also name updates that were downloaded and never
+installed. It also keeps old ones: Windows 11 24H2 and Server 2025 list the update they were made with
+(26100.1742, a baseline) for good. So when the package is newer than everything in the rows, the
+data is older than the host, its baseline is not known, and the kind of updates is "not known".
+
+In October 2025 a second ordinary update without a hotpatch came later in the month (20348.4297 and
+26100.6905, for WSUS), and hotpatched hosts got its fix as a separate update. Such an update is never
+the baseline of a host that runs a hotpatch. Microsoft's article for 26100.6905 (KB5070881) says that
+a host which installs it gets ordinary updates until the next baseline, and that some hosts only
+downloaded it. The same is assumed for 20348.4297, whose article says nothing of it.
 
 A hotpatch stands beside an ordinary update when more than half of that update's CVEs also name a
 hotpatch; it is the one that most of them name.
@@ -232,7 +242,8 @@ fixed.
 (November and December 2026) or WSUS (October 2025). Microsoft's rows do not mark it. A KB is
 separate when its type is `Standalone Security Update`, or when, in every document that names it,
 another ordinary update of the same release has more CVEs and the same or a higher build. On the
-releases with hotpatches this finds the separate updates and no others.
+releases with hotpatches this finds the separate updates and no others, except one that its rows
+call a hotpatch: KB5123607 of August 2026, which stands in the code by its number.
 
 **Some rows are not about the host's revision** and are always undecided: nine CVEs that only the
 separate servicing stack of Server 2016 fixes, and six for the recovery environment and the Secure
@@ -241,15 +252,22 @@ Boot list.
 ### 5.3 How the rule was checked
 
 **Against Microsoft's release calendar.** 722 ordinary builds and 88 hotpatches of the eight
-releases were compared with the CVEs of their release: 4.55 million answers, 727 of them
+releases were compared with the CVEs of their release: 4.55 million answers, 729 of them
 undecided. None is a false "fixed" or a false "missing". (34 more differ from the calendar and are
-right; `docs/data-sources.md` explains them.) Without the hotpatch rule there would be 17,704
-false "missing", and taking the lowest build of any kind gives 119 false "fixed".
+right; `docs/data-sources.md` explains them.) The first version of the rule had 727 undecided and two
+wrong "missing", which the calendar cannot show: CVE-2026-6726, fixed by KB5123607, the separate
+update that its rows call a hotpatch. Without the hotpatch rule there would be 17,704 false
+"missing", and taking the lowest build of any kind gives 119 false "fixed".
 
 The rule was adjusted on these same rows, so this shows that it fits today's data, not next
 month's. The check took the kind of host and its baseline from the calendar, not from a package
 list. It left out 17 hotpatches for which the calendar has no baseline, and the 15 CVEs above. It
-cannot see an error in Microsoft's own rows.
+cannot see an error in Microsoft's own rows. Two are known. May 2026's rows for Windows 10 22H2 and
+Windows 11 23H2 (x64) name June's update (`docs/data-sources.md`, "Wrong build"). A host that has
+May's update and nothing later is told that it has April's, with about 55 CVEs too many. And no row
+names KB5034860 (20348.2277), Server 2022's hotpatch of February 2024. A host that has it and nothing
+later is told that it has January's update, with 40 CVEs too many, three of them exploited. In both
+cases a host with a later update is judged right.
 
 **Against Microsoft's update agent**, the one built into Windows. On the three machines neither
 finds a missing Windows or .NET update. For four older Server images (February 2025 to June 2026)
@@ -264,10 +282,10 @@ CVEs, so this checks the update level only.
 A Server 2022 host one month behind misses about 700 fixes today, a year behind about 4,000, and
 one action installs them all. So one finding per host:
 
-> **Windows security updates after November 2026 are missing (build 20348.5870)**
-> Windows Server 2022 Datacenter has the updates up to November 2026. 691 CVEs are fixed in later
-> updates, 2 of them exploited (CISA KEV): CVE-2026-105519, CVE-2026-145705. Run Windows Update
-> until it offers nothing more, and restart. At least KB5143584 (build 20348.6019) is needed.
+> **Windows security updates are missing (build 20348.5870, monthly update of November 2026)**
+> Windows Server 2022 Datacenter has the monthly update of November 2026. 691 CVEs are fixed in later
+> updates, 2 of them exploited in the wild (CISA KEV): CVE-2026-145705, CVE-2026-105519. Run Windows
+> Update until it offers nothing more, and restart. At least KB5143584 (build 20348.6019) is needed.
 
 - **Rating** as for packages: the worst CVE's score, KEV and EPSS. Most hosts that are behind come
   at the top of the report: 9 of the 12 monthly updates of 2026 for Server 2022 fixed an exploited
@@ -281,8 +299,8 @@ one action installs them all. So one finding per host:
   host may have to take an earlier update first, and Microsoft's data lists security updates only:
   KB5143994, which repairs a start-up fault after the December hotpatches for Server 2025, is not
   in it.
-- **A hotpatched host** with an older baseline is told the newest baseline first, which needs a
-  restart. Only a host on the newest baseline is told a hotpatch.
+- **A hotpatched host** whose hotpatch builds on a newer baseline than its own is told that baseline
+  first, which needs a restart. A host on the newest baseline is told a hotpatch.
 - **A host past its end date with no sign of ESU** (6.4) is told that it needs ESU or a newer
   release: Windows Update offers it nothing.
 - **Waiting for a restart.** The build changes only at the restart (measured on Windows 11). When
@@ -294,7 +312,8 @@ one action installs them all. So one finding per host:
 ### 6.2 `windows-dotnet-missing`
 
 .NET Framework is updated separately on everything newer than Server 2016. CVE-2026-142748, listed
-as exploited on 9 December 2026, is fixed only there. The finding is `confirmed`.
+as exploited on 9 December 2026, is fixed only there. The finding is `confirmed`, or `probable` when
+`win-dotnet` gave no answer.
 
 - `Package_for_DotNetRollup~...~10.0.4813.1` in the package list is `4.8.4813.0` in Microsoft's
   rows. The number also shows the version: 39xx to 41xx is 4.7.2, 44xx to 48xx is 4.8, 90xx and up
@@ -304,8 +323,14 @@ as exploited on 9 December 2026, is fixed only there. The finding is `confirmed`
   exploited CVE. `Package_for_DotNetRollup_481` decides when it is there, else the highest
   `Package_for_DotNetRollup`. If `win-dotnet` names another version, .NET is undecided and the
   report says so.
-- On Server 2016 .NET is not checked, and the report says so.
-- With two versions of the same package and a pending restart, the older one is used.
+- On Server 2016 and Windows 10 1507 and 1607 .NET 4.7.2 and older get their fixes with Windows
+  itself, so 6.1 covers them: a .NET row whose KB is one of Windows' own updates counts as a row of
+  that update there. .NET 4.8 is updated apart; that is not checked, and the report says so. When
+  `win-dotnet` gave no answer, which of the two holds is not known, and the report says that too.
+- **With two updates of the same version in the list and a pending restart**, either can be the one
+  that runs. A CVE fixed only in the newer one is undecided. The report counts these CVEs and says
+  how many are exploited; the JSON report lists them.
+- **After the end of support** the advice is ESU or a newer release, as in 6.1.
 
 ### 6.3 `windows-openssh-outdated`
 
@@ -323,13 +348,17 @@ turn the server on, so it has to find this.
   `possible` and gives both ways out. With a login, no package in `win-openssh` means GitHub's,
   provided `win-packages` answered. A package makes the finding `probable`. On Server 2025 the
   package says nothing, so it stays `possible`.
-- **9.5 does not mean safe**: every version since October 2024 says 9.5. For Windows' own server
-  the build answers the rest. Without a login the report says that it cannot tell. The connect
+- **9.5 does not mean safe**: every version since October 2024 says 9.5. Without a login that read
+  the updates the report says that it cannot tell. With one, the build answers for Windows' own
+  server; a server that is not Windows' own, or not shown to be, stays open. On Server 2025 one that
+  says exactly 9.5 is taken for Windows' own, because that one is always installed there. An old
+  GitHub build of 9.5 looks the same, and nothing the login reads tells them apart. The connect
   engine stops matching a Windows server against the OpenSSH project's version ranges; with Nmap
   that does not happen today either.
-- The CVEs are those Microsoft files under "OpenSSH for Windows" for the host's release. None are
-  listed for a GitHub build or an unknown release; the finding is then High, as for unsupported
-  software.
+- The CVEs are those Microsoft files under "OpenSSH for Windows" for the host's release, and only
+  those every release the host can be has in common. None are listed for a GitHub build or an
+  unknown release; the finding is then High, as for unsupported software. Up to build 14393
+  (Server 2016) Windows has no server of its own, so only GitHub's is named there.
 
 ### 6.4 `windows-eol`
 
@@ -351,7 +380,8 @@ Windows 11 24H2 share a build). It stays when:
 - Microsoft's data has no fix for it on this release. One exception: a CVE from before May 2021
   counts as fixed when the host is at or above the first build of section 4, but not when Microsoft
   lists it under .NET Framework (CVE-2020-0646) or Defender (CVE-2017-8540), which are updated apart
-  from Windows (on Server 2016 only .NET 4.8 is, but .NET is not checked there);
+  from Windows. On Server 2016 and Windows 10 1507 and 1607 .NET 4.7.2 and older are updated with
+  Windows (6.2), so such a .NET CVE counts as fixed there; with .NET 4.8 it stays, not checked;
 - the update is not enough. A short list in the code: CVE-2021-34527, CVE-2021-36942 and
   CVE-2022-26925 (Microsoft asks for further settings), CVE-2021-36934 (old shadow copies must be
   deleted; LTSC 2019) and CVE-2013-3900 (a setting). The text says so;
@@ -369,15 +399,21 @@ says so.
   HTML gets the exploited ones and the 20 with the highest EPSS, then "and N more". A CSV cell
   gets at most 1,000, because Excel cuts longer cells. JSON keeps all. The finding stores its CVEs
   in that order, because the report does not read the database.
-- **New diff rule SW.** A finding closes only when the newer scan could decide the same question:
-  the commands it depends on answered, `msrc` was read and covers the release, and the kind of
-  updates (5.1) or the .NET version (6.2) is known. Otherwise it is "not re-tested". CVEs of the
+- **New diff rule** (WU in the code). A finding closes only when the newer scan could decide the same question:
+  the commands it depends on answered, `msrc` was read and covers the release, and the baseline
+  (5.1) or the .NET version (6.2) is known. Otherwise it is "not re-tested". CVEs of the
   old finding that are now undecided are listed with the closed one. When the host still has a
-  finding of the same kind, the old one closes as `replaced`, not as fixed. A guess that the login
-  answered closes with that reason.
-- **Scheduled scans** report a failed login as a problem; today they say nothing. Guesses that
-  return because this run's login failed are not counted as new. After a failed login the next run
-  is compared with the last one that logged in, so a finding that is really new still counts.
+  finding of the same kind, the old one closes as `replaced`, not as fixed. When the newer login did
+  not read everything, or its scan had older data or no catalogue from CISA, and its finding for the
+  same build (or the same .NET Framework) names no other exploited CVE, the two are the same finding.
+  A guess that the login answered closes with that reason.
+- **Scheduled scans** report a login that failed or did not read everything as a problem; today they
+  say nothing. A finding that appears only because of it is held back, and the run remembers that. The
+  next run's findings are compared with the last login that could judge them, and one that was held
+  back does not count as known, so one that is really new is told a night later and once.
+  "Could judge" is the diff's own rules asked backwards (`shown_gone`), for Linux hosts too. A login
+  that read another build than the finding's shows that the host did not have it then, whatever else
+  that login left open.
 
 ## 7. The account
 
@@ -395,7 +431,7 @@ The guide is `docs/ssh-scan-account-windows.md`. Its main points:
 4. The key in a file under `C:\ProgramData\ssh` that only administrators can change, with
    `restrict,from="<scanner>"`, chosen by a `Match User` block.
 5. **Log in once from the scanner at set-up.** The first login creates the account's profile: a
-   folder under `C:\Users` and registry entries (13 to 20 s). Apart from log entries that is all a
+   folder under `C:\Users` and registry entries (12 to 20 s). Apart from log entries that is all a
    login changes, and it should not happen during a scan (question 4). The profile stays loaded
    until the machine restarts, because the server never unloads it; removing the account has to.
 6. Tell those who watch the logs. A public detection rule matches four of the commands.
@@ -416,7 +452,7 @@ rule). Easy to miss in the existing ones: the platform is part of the command ta
 | W1 | Recognise Windows and stop the Linux commands (own pull request); login, commands, parser, end of life, account guide | recordings from Server 2016 to 2025 and Windows 11 parse; a scan of GitHub's Windows machines gives the right build |
 | W2 | Source `msrc`, the rule, the other findings, report and diff | the check of 5.3 runs as a test on a small slice of the data, and once more on all of it by hand |
 | W3 | Lab host and weekly check | both green |
-| W4 | Level `config` for Windows (SMBv1, NLA, LSA protection, `sshd_config`) | its own note first |
+| W4 | Level `config` for Windows (SMBv1, NLA, LSA protection, `sshd_config`) | its own note, `docs/ssh-windows-config.md`, says what is built |
 
 **Lab.** Docker on Linux cannot run Windows. The lab gets one SYNTHETIC host (.188): an SSH server
 that calls itself `OpenSSH_for_Windows_9.5`, answers the eight commands from a recording and fails
@@ -443,11 +479,68 @@ to find.
   say which hosts are Windows.
 - **An accepted risk on the network's finding does not carry over** to the login's: they are
   different findings to `sussus triage`, though a diff treats them as one.
-- **`restart_pending`** is stored but not judged; that comes with the update rule.
-- **The package names are stored**, ready for W2's rule.
+- **The package names are stored**, so an old scan can be judged again.
 - **Run on GitHub's Windows machines** (Server 2022, Server 2025, Windows 11 25H2), with the account
   guide's own blocks: build, revision and edition were the machine's own. What was checked and what was
   not is in the guide's last section.
+
+### W2 as built
+
+- **Files.** `vulndb/sources/msrc.py` (table `windows_fix`, schema 4 of the local database),
+  `matching/windows_update.py` (the rule), `matching/windows_missing.py` (Windows, .NET, the
+  guesses), `matching/windows_openssh.py`, `report/windows.py`.
+- **A host record says what was judged.** `matching.updates` and `matching.dotnet` hold a result or
+  a reason (`docs/report-format.md`). The report and the diff read only that.
+- **The KB "at least" is the first cumulative update that has every missing fix.** A separate
+  update is never the advice: the next cumulative one has it too. A hotpatched host is told the first
+  hotpatch with the last fix, or the baseline before it. When that hotpatch lacks some of the
+  fixes, the advice says that they may only come with the next baseline.
+- **An older guess of the network can lack the release in its text.** The records of EternalBlue
+  leave out Server 2016. So a guess from before May 2021 is never dropped as "another release".
+- **The diff rule is called WU** (`report/diff.py`). A guess that the login answered closes as
+  "the login showed the fix", "another release" or "replaced". "Replaced" needs a finding in the
+  newer scan that names the CVE.
+- **Without CISA's catalogue in the database** the findings say so. They do not say that none of the
+  CVEs is exploited: the field "CISA KEV" says that it is not known, for every finding with CVEs.
+- **OpenSSH 9.5 or higher without a login** stands under the coverage gaps: every version since
+  October 2024 says it. So does an older version when the scan had no vulnerability database, because
+  its finding is only made with one.
+- **What was not judged counts in the host's assessment** (`matching/windows_gaps.py`). A login
+  removes the network's guesses, so a host whose updates, .NET Framework or OpenSSH server could
+  not be judged is never "most likely not vulnerable"; the assessment names the check.
+- **An update without a build** takes the build that the same KB has in the release's other rows, when
+  they agree. If none has one, the CVE is undecided. This is a guard: no row from May 2021 on lacks its
+  build today, and the older ones follow section 4.
+- **When `win-restart` gave no answer** and the list has two updates of .NET Framework, either can be
+  the one that runs, as when a restart is pending.
+- **A resumed scan is matched again.** When the database has lost a source since the first round, or
+  has older data, what the first round said stands.
+- **`sussus watch` judges the host again** with the data of the day ([`new-cves.md`](new-cves.md), section 4), by the same
+  code (`matching/stored.py`). It goes by the build and the packages of the last login, so an update that came out
+  on that day or later is listed with "Windows may have installed the update since". It never gives a desktop notice, and
+  counts in the assessment as `possible`. A flaw that the scan had named is told when it enters KEV. The guesses that a
+  login answered are not brought back, neither by that scan nor by a later one without a login. The updates a host
+  lacks are remembered by host and check, because the finding's id changes with the exploited flaws.
+- **A document that disappears from Microsoft's list** is kept, unless a new document for the same
+  month has at least half of its rows. A list or a document much smaller than before is refused, and
+  the older data stays.
+- **Data that stops early.** When the last month for the host's release is two or more behind the
+  rest and its support has not ended, the report says that later fixes are not known.
+
+### W3 as built
+
+- **The lab host** is `lab/sshauth/winssh/winssh.py`, a small asyncssh server, with the answers of the
+  recorded Server 2022. The answers are keyed by the exact command texts of `net/ssh.py`'s table, so a
+  command that is changed there gets "is not recognized" until the host is recorded again. It has two
+  states, one month behind and up to date: the lab test scans both and checks that the diff closes
+  the findings.
+- **It does not end the connection on an unknown command**, as section 8 can be read. It answers like
+  cmd and logs the command, and the tests compare the whole log with the table.
+- **The weekly check runs the account guide itself**, not a copy of its commands.
+- **The update agent is compared by question, not by KB number** (`docs/realworld-check.md`,
+  "Windows"). For an image from February 2025 the agent names the update of September 2026, which must
+  come before December's.
+- **An image is judged without a login**, by the same reader and rule.
 
 ## 9. Not verified
 
@@ -456,12 +549,18 @@ to find.
 - Domain accounts, domain controllers, and a password instead of a key. Some domain accounts
   cannot log in with a key since Microsoft's January 2026 updates (an open issue in their OpenSSH
   project).
-- A pending restart on Windows Server. On Windows 11 a standard account sees it.
+- A real host that lacks an update of Windows or .NET Framework. GitHub's machines had them all in
+  December 2026. Microsoft's own update agent agreed on Server 2025 and Windows 11. On Server 2022 it
+  offered the month's update again, because the OpenSSH server had been added after it (6.3).
+- What a login answers of the network's guesses, on a real machine: the CVE sources were not synced
+  there.
+- The version of Windows' own OpenSSH server after the restart that its update asks for, and a
+  pending restart on Server 2025.
 - A real login on Windows 10, Server 2016 and Server 2019. For the two servers the registry was
   read from container images.
 - Adding the OpenSSH server on a host that gets its updates from WSUS.
+- `sussus watch` on a real Windows host.
 - Azure Local, and Windows in other languages than English.
-- How long Sussus's own sync takes for the 371 MB. A plain download took 27 s.
 
 ## 10. Questions for the owner (all answered as recommended, 2026-12-26)
 

@@ -22,8 +22,9 @@ from sussus.engagement.web import LEVELS, WebLevel, level_rank
 from sussus.findings.models import CheckRun, ComponentSeen, Finding, ProgramSeen, Severity
 from sussus.findings.priority import priority, sort_key
 from sussus.findings.verdict import StageGap
+from sussus.matching.windows_settings import TRANSLATIONS as SETTINGS_TEXTS
 from sussus.plugins.api import PluginMeta
-from sussus.report.diff import DiffResult
+from sussus.report.diff import DiffResult, about_another_name, sites_not_asked
 from sussus.report.since import SinceScan, since_scan
 from sussus.report.verdict import (
     HostVerdict,
@@ -150,6 +151,8 @@ class ReportData:
     # Set when the profile turned off or lowered the web testing the engagement asks
     # for: ``web_targets`` shows what was crawled, not what the engagement wanted.
     web_reduced: WebReduced | None = None
+    # (host, port, URL): sites that a port sends visitors to and the checks did not ask.
+    sites_not_asked: list[tuple[str, int, str]] = field(default_factory=list)
     # Every decision that held when the report was built, also on findings this
     # scan does not have (a baseline's closed or not re-tested ones), for ``diff``.
     triage: dict[str, TriageRecord] = field(default_factory=dict)
@@ -179,6 +182,14 @@ PRODUCT_PLUGIN_ID = "web-product"
 _PRODUCT_TITLE = " recognised"
 
 
+def kev_known(report: ReportData) -> bool:
+    """Whether CISA's catalogue was in the database that the scan was compared with."""
+    sources = report.info.get("vulndb") or []
+    return any(
+        isinstance(s, dict) and s.get("source") == "kev" and s.get("last_success") for s in sources
+    )
+
+
 def with_product(finding: Finding, name: str) -> str:
     """``name``, the check's name in the report's language, with the program a
     ``web-product`` finding is about: "Webprogram gjenkjent" says nothing alone."""
@@ -193,6 +204,9 @@ def with_product(finding: Finding, name: str) -> str:
 
 def _texts(finding: Finding, meta: PluginMeta | None, lang: Lang) -> tuple[str, str, str, bool]:
     if meta is None:
+        local = SETTINGS_TEXTS.get(finding.plugin_id, {}).get(lang)
+        if local is not None:
+            return local.name, local.description, local.remediation, True
         return finding.title, finding.description, finding.remediation, lang == "en"
     if lang != "en" and lang in meta.translations:
         text = meta.translations[lang]
@@ -270,6 +284,19 @@ def build_report(
     """Gather the report for ``scan_id``. ``plugins`` maps plugin id to metadata
     (for translated text); ``engagement_file`` is used only for a scan that has
     no stored copy (made before schema 2)."""
+    with store.snapshot():
+        return _gather(store, scan_id, lang, plugins, now, engagement_file, diff)
+
+
+def _gather(
+    store: EngagementStore,
+    scan_id: str,
+    lang: Lang,
+    plugins: Mapping[str, PluginMeta],
+    now: datetime,
+    engagement_file: bytes | None,
+    diff: DiffResult | None,
+) -> ReportData:
     scan = store.get_scan(scan_id)
     if scan is None:
         raise KeyError(scan_id)
@@ -285,7 +312,8 @@ def build_report(
     }
     info = store.scan_info(scan_id)
     findings = sorted(store.findings(scan_id), key=sort_key)
-    first = store.first_seen(f.id for f in findings)
+    mine = {f.id: f for f in findings}
+    first = store.first_seen(mine, other=lambda f: about_another_name(f, mine[f.id]))
     # Triage is read when the report is built, not snapshotted with the scan:
     # rebuilding an old scan's report applies today's decisions, which is what
     # "this is what we live with" means. The cover says how many held.
@@ -329,7 +357,9 @@ def build_report(
     overrides = store.verdicts(scan_id)
     counted = counted_runs(runs, info)
     since = since_scan(store, scan_id, decisions)
-    verdicts = assess_hosts(hosts, findings, counted, stages, gaps, decisions, overrides, since)
+    verdicts = assess_hosts(
+        hosts, findings, counted, stages, gaps, decisions, overrides, ssh_hosts, since
+    )
     return ReportData(
         lang=lang,
         generated_at=now,
@@ -346,13 +376,15 @@ def build_report(
         check_runs=runs,
         tasks=tasks,
         diff=diff,
-        check_names={key: _texts_name(meta, lang) for key, meta in plugins.items()},
+        check_names={k: texts[lang].name for k, texts in SETTINGS_TEXTS.items() if lang in texts}
+        | {key: _texts_name(meta, lang) for key, meta in plugins.items()},
         web_targets=store.web_targets(scan_id),
         ssh_hosts=ssh_hosts,
         ssh_gaps=gaps,
         stage_gaps=stages,
         ssh_not_run=_ssh_not_run(engagement, info, hosts),
         web_reduced=_web_reduced(engagement, info),
+        sites_not_asked=sites_not_asked(runs, store.programs(scan_id)),
         verdicts=verdicts,
         programs=[seen for seen in store.programs(scan_id) if seen.program],
         components=store.components(scan_id),

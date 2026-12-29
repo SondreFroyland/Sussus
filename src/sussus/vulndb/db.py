@@ -23,12 +23,13 @@ from sussus.vulndb.models import (
     KevEntry,
     Metric,
     SyncState,
+    WindowsFix,
 )
 
-SCHEMA_VERSION = 3
-# Schema 1 lacks the distro tables, schema 2 the advisory CVE table; opening
-# read-write adds them.
-_UPGRADABLE = frozenset({1, 2})
+SCHEMA_VERSION = 4
+# Schema 1 lacks the distro tables, schema 2 the advisory CVE table, schema 3 the
+# Windows updates; opening read-write adds them.
+_UPGRADABLE = frozenset({1, 2, 3})
 # ``distro_fix.cve_id`` of a row whose CVE ids are in ``distro_advisory_cve``
 # (schema 3; SUSE, docs/ssh-suse.md section 6): one row per binary and advisory
 # instead of one per CVE.
@@ -171,6 +172,21 @@ CREATE TABLE IF NOT EXISTS distro_advisory_cve (
     source TEXT NOT NULL,
     PRIMARY KEY (advisory, cve_id)
 ) WITHOUT ROWID;
+
+-- Windows updates (schema 4): Microsoft's rows as stated, for the msrc adapter.
+CREATE TABLE IF NOT EXISTS windows_fix (
+    release TEXT NOT NULL,
+    arch TEXT NOT NULL,
+    document TEXT NOT NULL,
+    month TEXT NOT NULL,
+    cve_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    kb TEXT NOT NULL,
+    component TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (release, arch, document, cve_id, kind, revision, kb)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS windows_fix_by_document ON windows_fix (document);
 """
 
 # Which rows of a CVE a source family owns, and therefore replaces on update.
@@ -220,9 +236,11 @@ class VulnDb:
         if number != SCHEMA_VERSION and not (read_only and number in _UPGRADABLE):
             raise ValueError(f"{path}: unsupported vulnerability database schema")
         # A schema-1 file opened read-only has no distribution data yet, a schema-2
-        # file no advisory CVE table (and so no '*' rows).
+        # file no advisory CVE table (and so no '*' rows), a schema-3 file no Windows
+        # updates.
         self.has_distro = number >= 2
         self.has_advisory_cves = number >= 3
+        self.has_windows = number >= 4
 
     def close(self) -> None:
         self._db.close()
@@ -486,7 +504,52 @@ class VulnDb:
             )
         return count
 
+    def replace_windows_fixes(self, document: str, fixes: Iterable[WindowsFix]) -> None:
+        """Replace the Windows rows of one of Microsoft's monthly documents."""
+        self._db.execute("DELETE FROM windows_fix WHERE document = ?", (document,))
+        self._db.executemany(
+            "INSERT OR REPLACE INTO windows_fix VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                (
+                    f.release,
+                    f.arch,
+                    document,
+                    f.month,
+                    f.cve_id,
+                    f.kind,
+                    f.revision,
+                    f.kb,
+                    f.component,
+                )
+                for f in fixes
+            ),
+        )
+
+    def count_windows_fixes(self, document: str = "") -> int:
+        """The Windows rows of one of Microsoft's documents, or of them all."""
+        where, values = ("WHERE document = ?", (document,)) if document else ("", ())
+        query = f"SELECT COUNT(*) FROM windows_fix {where}"  # noqa: S608
+        return int(self._db.execute(query, values).fetchone()[0])
+
     # -- reads (used by the matcher) ----------------------------------------
+
+    def windows_fixes(self, release: str, arch: str) -> list[WindowsFix]:
+        """Every row of one Windows release and processor ("" for a server)."""
+        if not self.has_windows:
+            return []
+        rows = self._db.execute(
+            "SELECT document, month, release, arch, cve_id, kind, revision, kb, component "
+            "FROM windows_fix WHERE release = ? AND arch = ? ORDER BY document, cve_id, revision",
+            (release, arch),
+        )
+        return [WindowsFix(*r) for r in rows]
+
+    def newest_windows_month(self) -> str:
+        """The newest month with a Windows row ("2026-12"), "" without any."""
+        if not self.has_windows:
+            return ""
+        row = self._db.execute("SELECT MAX(month) FROM windows_fix").fetchone()
+        return str(row[0] or "")
 
     def distro_releases(self, prefix: str = "") -> set[str]:
         """Releases with distribution data (``debian:12``, ...), optionally by prefix."""
@@ -727,6 +790,8 @@ class VulnDb:
             tables += ("distro_fix", "distro_open")
         if self.has_advisory_cves:
             tables += ("distro_advisory_cve",)
+        if self.has_windows:
+            tables += ("windows_fix",)
         return {
             table: self._db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]  # noqa: S608
             for table in tables

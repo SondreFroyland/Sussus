@@ -160,6 +160,7 @@
  ],
  "expect": {
   "observations": 0,
-  "note": "CouchDB 3.5.1 with an admin and stock settings: /_session roles [], /_all_dbs answers 401."
+  "note": "CouchDB 3.5.1 with an admin and stock settings: /_session roles [], /_all_dbs answers 401.",
+  "leaves_open": "the database list is closed, so no database was asked for"
  }
 }

@@ -35,16 +35,21 @@ everything the scan found reads `findings` and `suppressed` together.
 
 The host assessment (`sussus verdict`) added `verdict` on each host, also
 without raising the version. The reason keys `ssh_no_login`,
-`ssh_incomplete`, `checks_incomplete`, `checks_off` and `web_incomplete` came
-later (2026-12-26), the same way: readers must accept a reason key they do not
-know. `scan.ssh_not_run` and `scan.web_reduced` were added the same day, also without
-raising the version.
+`ssh_incomplete`, `ssh_not_matched`, `checks_incomplete`, `checks_off` and
+`web_incomplete` came later (2026-12-26), the same way: readers must accept a
+reason key they do not know. `scan.ssh_not_run` and `scan.web_reduced` were
+added the same day, also without raising the version.
+
+Checks that ask a server by its own name (2026-12-27) added `site` and `moved_to` on each
+check run, `sites` on each finding (also the last CSV column) and `scan.sites_not_asked`,
+without raising the version. A reader that counts check runs per host and port now sees one
+more per check for each name asked.
 
 The summary per program added `programs`, and `component` and `matched` on each finding,
 also without raising the version. Since 2026-12-27 `programs` holds every recognised web
 program, also one without a match or without a version, so its `product`, `version`, `matches`,
 `kev` and `epss_at_least_0_1` can be null; `access`, `access_suppressed`, `sites`, `access_sites`,
-`weakness_finding_ids`, `matches_at_least` and `suppressed_matches` were added, and `sites` on each finding.
+`weakness_finding_ids`, `matches_at_least` and `suppressed_matches` were added.
 
 `since_scan`, the reason key `since_scan` and `diff.entries[].told_at` came the same day
 ([`new-cves.md`](new-cves.md)), also without raising the version.
@@ -77,7 +82,7 @@ The assessment of the host (rules in `findings/verdict.py`).
 | Key | Content |
 |---|---|
 | `level` | the level that holds: `likely_vulnerable`, `somewhat_vulnerable` or `likely_not_vulnerable`; the operator's where set, else the suggestion |
-| `suggested` | `{level, reasons}`: Sussus's suggestion. Each reason is `{key, count, examples}`; keys: `serious_firm` (critical or high, confirmed or probable), `kev_firm` (in KEV, confirmed or probable), `serious_possible` (critical or high, possible), `notable` (medium or unrated), `host_incomplete`, `check_gaps` (checks with `no_result` or `error`; examples are `"<check> (<port>)"`), `checks_incomplete` (the host has open services and its checks did not run to the end; the example is `pending` when the scan ended first, also when it ended before the checks were queued and `incomplete_tasks` has nothing for them, `"failed: <error type>"` or `"skipped: <why>"`), `checks_off` (the scan ran without checks, and no SSH login looked at the host either; no examples), `web_incomplete` (web applications on the host that were not tested to the end; examples are their labels), `ssh_no_login` (the engagement lists the host for SSH and the login did not happen; the example is the `status` in `ssh_hosts`), `ssh_incomplete` (the run on the host did not finish; the example is `"<command>: <error>"` for the command it stopped at, `package_list` when the package list was not read or only in part, `module_streams` when the host's module streams were not read, so its module packages were not checked, `windows_inventory` when a Windows host did not say which Windows it is or which updates it has, `windows_updates` when it did (nothing judges yet which ones are missing), or `no_result` when the host has no object in `ssh_hosts`), `since_scan` (of the findings that the reasons before it count, those made after the scan; the example is the day of the newest comparison, `YYYY-MM-DD`). An address or name listed for SSH that none of the scan's hosts has is named only in the HTML report |
+| `suggested` | `{level, reasons}`: Sussus's suggestion. Each reason is `{key, count, examples}`; keys: `serious_firm` (critical or high, confirmed or probable), `kev_firm` (in KEV, confirmed or probable), `serious_possible` (critical or high, possible), `notable` (medium or unrated), `host_incomplete`, `check_gaps` (checks with `no_result` or `error`, and what was not judged on a Windows host: its updates, .NET Framework or OpenSSH server; examples are `"<check> (<port>)"`, without the port for a check of the whole host, such as `windows-update-missing`), `checks_incomplete` (the host has open services and its checks did not run to the end; the example is `pending` when the scan ended first, also when it ended before the checks were queued and `incomplete_tasks` has nothing for them, `"failed: <error type>"` or `"skipped: <why>"`), `checks_off` (the scan ran without checks, and no SSH login looked at the host either; no examples), `web_incomplete` (web applications on the host that were not tested to the end; examples are their labels), `ssh_no_login` (the engagement lists the host for SSH and the login did not happen; the example is the `status` in `ssh_hosts`), `ssh_incomplete` (the run on the host did not finish; the example is `"<command>: <error>"` for the command it stopped at, `package_list` when the package list was not read or only in part, `module_streams` when the host's module streams were not read, so its module packages were not checked, `windows_inventory` when a Windows host did not say which Windows it is or which updates it has, or `no_result` when the host has no object in `ssh_hosts`), `ssh_not_matched` (a Linux host was read to the end, but its packages were compared with nothing; the example is `no_database` when the scan had no vulnerability database, `matching_not_run` when the comparison did not run or failed, `no_advisory_source` when Sussus has no source for the distribution or version, or `no_advisory_data` when the database has nothing for the release), `since_scan` (of the findings that the reasons before it count, those made after the scan; the example is the day of the newest comparison, `YYYY-MM-DD`). An address or name listed for SSH that none of the scan's hosts has is named only in the HTML report |
 | `override` | `null`, or `{level, reason, operator, decided_at}`: the level the operator set for this host in this scan |
 
 ### `since_scan`
@@ -92,7 +97,7 @@ The assessment of the host (rules in `findings/verdict.py`).
 | `older_scans` | `[{scan_id, programs}]`: how many more programs on these hosts stand with an older scan, because this one did not ask there (a scan of a few ports) |
 | `programs` | one object per program or package and host, most urgent first; empty when nothing was found. Not those under a triage decision, but an accepted risk that was exploited after the decision is here |
 | `accepted` | those accepted since (`sussus triage`): objects as in `programs`, each with `triage`, `{state, reason, until, operator, decided_at}`. They count in `suggested`, as an accepted finding of the scan does. False positives are left out |
-| `findings` | the findings behind them, in the shape of `findings` without `priority`, `report_text`, `first_seen_any_scan` and `triage`. An id can be in `findings` too: then this is the later copy, for example with `kev` true |
+| `findings` | the findings behind them, in the shape of `findings` without `priority`, `report_text`, `first_seen_any_scan` and `triage`. An id can be in `findings` too: then this is the later copy, for example with `kev` true. For `windows-update-missing`, `windows-dotnet-missing` and `windows-openssh-outdated` the later copy can have another id, because the id names the exploited flaws: match those by `host`, `proto`, `port` and `plugin_id` |
 
 Each object in `programs`:
 
@@ -103,7 +108,7 @@ Each object in `programs`:
 | `read`, `found_at` | when the scan read the host, and when the most urgent of the vulnerabilities was found |
 | `fix` | what to do, in English |
 | `finding_ids` | ids in `since_scan.findings` |
-| `vulnerabilities` | `[{cve, step, why, found_at, doubt, kev_since}]`, most urgent first. `cve` is empty for an end-of-life date or an update that names none. `why`: `new`, `exploited` (it entered KEV), `rated` (it got a higher rating), `update`, `end_of_life`, `reads_more` (a newer Sussus reads it from the same data) or `first` (the scan was made without a vulnerability database, and this is what it would have found). `doubt`: null, or why it may not hold: `other_part`, `edition`, `packaged`, `patch_level`, `version_unread`, `rebuild`, `self_updating` or `not_seen`. `kev_since`: the day it entered KEV, or null |
+| `vulnerabilities` | `[{cve, step, why, found_at, doubt, kev_since}]`, most urgent first. `cve` is empty for an end-of-life date or an update that names none. `why`: `new`, `exploited` (it entered KEV), `rated` (it got a higher rating), `update`, `end_of_life`, `reads_more` (a newer Sussus reads it from the same data) or `first` (the scan was made without a vulnerability database, and this is what it would have found). `doubt`: null, or why it may not hold: `other_part`, `edition`, `packaged`, `patch_level`, `version_unread`, `rebuild`, `self_updating`, `later_update` (Microsoft's update came out after the login, and Windows may have installed it since) or `not_seen`. `kev_since`: the day it entered KEV, or null |
 
 ### `engagement`
 
@@ -138,6 +143,7 @@ are present, and `note` says why the rest is missing.
 | `scope_changed_on_resume` | SHA-256 of the earlier engagement file when the scope changed before a resume; otherwise null |
 | `ssh_not_run` | set when the engagement asks for SSH login and the scan profile turned it off: `{reason, level, hosts}` with `reason` `level_off_in_profile`, `level` the engagement's (`inventory` or `config`) and `hosts` the scan's hosts that an `ssh.targets` entry names (may be empty). Null otherwise, also when the scan has no stored engagement copy or profile to tell from. The host assessment does not count it |
 | `web_reduced` | set when the scan profile turned off or lowered the web application testing the engagement asks for: `{reason, level, scan_level, intrusive_off, targets}`. `reason` is `level_off_in_profile`, `level_lowered_in_profile` or, when only the intrusive probes were turned off, `intrusive_off_in_profile`; `level` is the engagement's and `scan_level` the one the scan ran at (`off`, `passive`, `active` or `full`); `intrusive_off` is true when the engagement allows intrusive probes and the scan ran without them, at any `reason`; `targets` holds the labels of the engagement's `web.targets` (may be empty). Null otherwise, also when the scan has no stored engagement copy, profile or web plan to tell from. The host assessment does not count it |
+| `sites_not_asked` | `[{host, port, url}]`: a port sent checks to a site by name (`url`, such as `https://www.example.org:443`) that this scan did not ask at this address. The scanned server chose the names. The host assessment does not count them |
 
 Older scans may lack any of these; the key is then present with the value
 null. The full engagement file is deliberately not included.
@@ -148,7 +154,7 @@ null. The full engagement file is deliberately not included.
 |---|---|
 | `findings` | number of open findings |
 | `by_severity` | open findings per severity: `critical`, `high`, `medium`, `low`, `info`, `unrated` |
-| `kev` | number of open findings in CISA KEV |
+| `kev` | number of open findings in CISA KEV; 0 also when CISA's catalogue was not in the database (the HTML report then shows "–") |
 | `hosts_scanned` | number of hosts recorded |
 | `hosts_with_findings` | number of hosts with at least one open finding |
 | `suppressed` | number of suppressed findings |
@@ -157,29 +163,32 @@ null. The full engagement file is deliberately not included.
 ### `hosts`
 
 Each host as stored (`address`, `hostnames`, `services`, `engine`,
-`up_reason`, `complete`, `note`), plus `finding_ids`: the ids of the findings on
+`up_reason`, `complete`, `note`, `udp_ports`), plus `finding_ids`: the ids of the findings on
 that host, open ones in priority order, then suppressed ones. `complete` is false when the scan of the host
 stopped early. `hostnames` holds every in-scope name that resolved to the address; the first is the
 one used for SNI and Host, and the `hostname` of findings. A name that led to another address when
 the scan was resumed is listed there instead. Scans an earlier version made kept one.
+`udp_ports` lists the UDP ports that were probed, open or not; it is empty when UDP was not scanned.
 
 ### `findings`
 
 Each finding has every field of the finding model (`id`, `host`, `hostname`,
 `port`, `proto`, `plugin_id`, `title`, `severity`, `severity_source`, `cvss`,
 `cve`, `cwe`, `kev`, `epss`, `confidence`, `evidence`, `description`,
-`remediation`, `references`, `via`, `component`, `matched`, `condition`, `exploited_versions`, `sites`, `web_target`, `location`, `parameter`,
-`first_seen`, `last_seen`), plus:
+`remediation`, `references`, `via`, `component`, `matched`, `condition`, `exploited_versions`,
+`web_target`, `location`, `parameter`, `sites`, `first_seen`, `last_seen`), plus:
 
 | Key | Content |
 |---|---|
 | `priority` | 0 to 100, or null for an unrated finding (see `docs/priority.md`) |
-| `first_seen_any_scan` | when this finding id was first seen in any scan in the engagement store |
+| `first_seen_any_scan` | when this finding id was first seen in any scan in the engagement store; for a certificate finding, a scan that found it for another name does not count |
 | `report_text` | `{language, name, description, remediation, translated}`: the check's text in the report language; `translated` is false when the Norwegian text is missing and the English text is used instead |
 | `triage` | null for an open finding; in `suppressed`: `{finding_id, state, reason, until, operator, decided_at, sites}`, see "Triage" below |
 
 The finding id is stable: the same issue on the same service has the same id in
-every scan. `first_seen`/`last_seen` describe this scan's record of it.
+every scan. Three are named after what the data says too, the build or version and the
+exploited flaws: `windows-update-missing`, `windows-dotnet-missing` and
+`windows-openssh-outdated`. `first_seen`/`last_seen` describe this scan's record of it.
 
 `component` is the product a finding is about, as `vendor:product` in NVD or `npm:<package>`;
 empty for a finding about something else, and in scans made before 2026-12-26. `matched` is
@@ -192,14 +201,17 @@ product, and which one runs is not known); "" otherwise. `exploited_versions` na
 vulnerabilities in KEV of a program whose version nobody read, on the finding that names the
 program. Both were added on 2026-12-27; an older scan has "" and an empty list.
 
-`sites` is set for the checks of one web program (`docs/web-weaknesses.md`): the names of the host the
-weakness was seen under, "" for by address. It is an empty list for every other finding.
-
 `web_target` and `location` are set for web findings only: the web application
 (origin and base path, such as `https://app.example/shop/`) and the page or form
 the finding is about, with query values masked (`?id=<5>`). They are empty
 strings otherwise. `parameter` is set for the findings of level 2 and intrusive probes only:
 the query parameter that was probed (`id`).
+
+`sites` lists the names by which the service showed the finding, with an empty string for
+its address. It is empty when only the address did, as in scans an earlier version made; a
+weakness of a web program (`docs/web-weaknesses.md`) always lists them, also when it is the
+address alone. It is always empty for the findings of `web-product` and for the version and
+end-of-life matches of a version it read (`via`): `programs[].sites` has their names.
 
 ### `programs`
 
@@ -213,12 +225,12 @@ for both versions is one finding, and counts for one of them.
 |---|---|
 | `host`, `proto`, `port`, `product` | where it runs, and `component` of its findings; null when the program has no name in the vulnerability data |
 | `name`, `version` | the name for people and the version that was read; null when it was not |
-| `matches`, `kev`, `epss_at_least_0_1` | the number of matches, those of them in CISA KEV, and those with an EPSS of at least 0.1; null when nothing was looked up (no version read, no entry for the program in the vulnerability data, or a scan without a database), and for a version next to another one of the same program on the port that has matches |
+| `matches`, `kev`, `epss_at_least_0_1` | the number of matches, those of them in CISA KEV, and those with an EPSS of at least 0.1; null when nothing was looked up (no version read, no entry for the program in the vulnerability data, or a scan without a database), and for a version next to another one of the same program on the port that has matches. `kev` is also null when none is known to be exploited and CISA's catalogue was not in the database |
 | `matches_at_least` | true when another version of the program on the port has matches too: `matches` then does not count those that are listed for both |
 | `suppressed_matches` | the number of matches a triage decision holds on; they are not in `matches` |
 | `access` | what the checks of the program say, seen from where the scan ran: `open` (can be used without a login), `setup` (its set-up was never finished), `cannot_tell`, `sign_up` (a visitor can make an account, or ask for one), `public` (a part of it can be read or used without a login), `closed` (nothing open found; not a promise that it has a login), `not_checked` (no check for it, or none applied), or null (known from a version match only) |
 | `access_suppressed` | true when a triage decision holds on every finding behind `access` |
-| `sites`, `access_sites` | the names it was seen under, and those of them `access` holds for; "" is by address. `access_sites` is empty for the five programs whose access an older check reads (CouchDB, Solr, Consul, Jenkins, Prometheus): it asks the port, not the name |
+| `sites`, `access_sites` | the names it was seen under, and those of them `access` holds for; "" is by address. For the five programs whose access an older check reads (CouchDB, Solr, Consul, Jenkins, Prometheus) `access` is what that check got at the same names, and `not_checked` when it did not ask there. When it found an open one at a name that showed no program, `access` is `open` and `access_sites` is empty |
 | `weakness_finding_ids` | the findings behind `open`, `setup`, `sign_up` or `public`, suppressed ones too |
 | `highest_severity` | the highest rating among them, null when none is rated |
 | `clean_version` | the lowest later version that none of the matches is listed for; `"> 2.63.1"` when the sources only name the last affected version; null when they name neither, or when a named version cannot be compared with every affected range. A patch level belongs to its version: `"> 9.2"` is after 9.2p1 as well. A newer release can have vulnerabilities of its own |
@@ -226,9 +238,18 @@ for both versions is one finding, and counts for one of them.
 
 ### `check_runs` and `incomplete_tasks`
 
-`check_runs`: `{host, port, proto, plugin_id, status, detail}`, where `status`
-is `ran`, `no_result`, `error` or `not_run`. Only `ran` means that a missing
-finding is evidence of absence.
+`check_runs`: `{host, port, proto, plugin_id, status, detail, site, moved_to}`, where
+`status` is `ran`, `no_result`, `error` or `not_run`. Only `ran` means that a missing
+finding is evidence of absence. `site` is the name the service was asked by, and empty when
+it was asked by its address: a check that a redirect sent to a name of the host has one run
+for each. `moved_to` is an object, empty when no answer sent the check anywhere: from a path
+the check asked for to the site it was sent to, such as
+`{"/login": "https://www.example.org:443"}`. The key `*` stands for every path not named. A
+site followed by a path (`{"/.env": "https://www.example.org:443/app/.env"}`) is a page
+there that no check asks for. Paths are without query and without path parameters.
+`status` and `detail` are this service's own answer and hold for the paths that were not
+sent on. For the others the run with that name and port tells, and if there is none, nobody
+asked.
 
 `incomplete_tasks`: `{target, stage, key, status, detail}` for every task whose
 status is not `done`. An empty list means the scan did all its work.
@@ -255,9 +276,30 @@ never stored; this is the parsed result:
 | `modules` | RPM module packages and their stream, `{binary: "module:stream"}` (`{"nodejs": "nodejs:20"}`), from the `rpm-modules` command, which runs only when a module build is installed; `{}` otherwise |
 | `commands` | `{id, exit_status, bytes, truncated, error, seconds}` per command run (ids from `sussus.net.ssh.COMMANDS`); `sudo_refused: true` is added when sudo itself refused a sudo command |
 | `notes` | why something was not read |
-| `matching` | what matching against the distribution's advisories did (absent when the scan had no vulnerability database): `release` (`debian:12`, `ubuntu:24.04`, `alpine:3.20`, `rhel:9`, `rocky:9`, `almalinux:8`, or null for a distribution without advisory data), `data` (the local database had advisories for that release), `packages_matched`, `packages_missing_updates`, `no_fix_cves` (CVEs the release's tracker lists without a fix: counted, not findings), `kernel` (the running kernel's image package and version, "" when not found), `kernel_source` and `kernel_sources` (the kernel source matched, and those set aside; none set aside on rpm hosts), `module_packages`, `modules_not_checked` and `unchecked_sources` (RPM module packages judged in their stream, those whose stream was not known, and their source RPMs; `docs/ssh-rpm.md`), `upstream_fixes` (Rocky and AlmaLinux: source packages with a Red Hat fallback finding, `ssh-package-upstream-fix`; null when Red Hat's advisories were not read, `docs/ssh-rhel-fallback.md`), `eol_checked` (Windows: whether the end of support could be judged; `notes` says why not; null for others), `notes`. On Windows `release` is a name like `windows:server-2022`, or null when the release could not be told (`notes` says why), and `data` is false: missing updates are not judged yet |
+| `matching` | what matching against the distribution's advisories did (absent when the scan had no vulnerability database, or the comparison did not run): `release` (`debian:12`, `ubuntu:24.04`, `alpine:3.20`, `rhel:9`, `rocky:9`, `almalinux:8`, or null for a distribution without advisory data), `data` (the local database had advisories for that release), `packages_matched`, `packages_missing_updates`, `no_fix_cves` (CVEs the release's tracker lists without a fix: counted, not findings), `kernel` (the running kernel's image package and version, "" when not found), `kernel_source` and `kernel_sources` (the kernel source matched, and those set aside; none set aside on rpm hosts), `module_packages`, `modules_not_checked` and `unchecked_sources` (RPM module packages judged in their stream, those whose stream was not known, and their source RPMs; `docs/ssh-rpm.md`), `upstream_fixes` (Rocky and AlmaLinux: source packages with a Red Hat fallback finding, `ssh-package-upstream-fix`; null when Red Hat's advisories were not read, `docs/ssh-rhel-fallback.md`), `eol_checked` (whether the end of support could be judged; on Windows `notes` says why not, elsewhere false means that the local database did not have the release's dates; null in a Linux record from before 2026-12-26), `notes`. On Windows `release` is a name like `windows:server-2022`, or null when the release could not be told (`notes` says why), and `data` is true when Microsoft's update data covers the release. Windows hosts also have `updates`, `dotnet`, `esu` and `answered`, see below |
 | `package_summary` | only for a host with open `ssh-package-update` findings (`docs/report-package-summary.md`): `packages` (their count), `kev_packages` (package names with a CVE in KEV), `epss_at_least_0_1`, `highest_severity` (null when none is rated), `upstream_fixes` (Red Hat fallback findings, not counted in `packages`), `command` and `security_only` (one command that installs the updates, and whether it installs security updates only), `reboot`, `top_finding_ids` (the five highest-ranked package findings) |
-| `config` | level config only (null otherwise): `sshd` (`checked`, `reason`; when checked, `values` with the general value of `permitrootlogin`, `passwordauthentication` and `permitemptypasswords`, each `{value, file, line, match, default}`, `narrowed` (the same keyword set inside a specific Match block), `unread_includes`, `unreadable`, `notes`) and `world_writable` (`checked`, `reason`, `paths` (at most 200), `count`, `count_at_least` (true when `count` is a lower bound: the output was cut at `max_output` or 10,000 paths were read), `partial`); with `ssh.sudo` also `sudo`: `sshd` (`checked`, `reason`, `values`: the three keywords as `sshd -T` printed them) and `sudoers` (`checked`, `reason`, `grants` (at most 50) of `{users, excluded, hosts, runas, why, certain, notes}`, `count`, `notes`) |
+| `config` | level config only (null otherwise): `sshd` (`checked`, `reason`; when checked, `values` with the general value of `permitrootlogin`, `passwordauthentication` and `permitemptypasswords`, each `{value, file, line, match, default, unread_before}` (`unread_before`: a file that sshd reads before the value and Sussus could not, or ""), `narrowed` (the same keyword set inside a specific Match block), `unread_includes`, `unreadable`, `notes`) and `world_writable` (`checked`, `reason`, `paths` (at most 200), `count`, `count_at_least` (true when `count` is a lower bound: the output was cut at `max_output` or 10,000 paths were read), `partial`); with `ssh.sudo` also `sudo`: `sshd` (`checked`, `reason`, `values`: the three keywords as `sshd -T` printed them) and `sudoers` (`checked`, `reason`, `grants` (at most 50) of `{users, excluded, hosts, runas, why, certain, notes}`, `count`, `notes`). A Windows host has `settings` instead, see below |
+
+On a Windows host at level config `config.settings` holds one entry per command, by its id
+(`docs/ssh-windows-config.md` 3.1; ten, from `win-smb1-driver` to `win-lsa-policy`). `state` is one of:
+
+| `state` | With | Meaning |
+|---|---|---|
+| `set` | `value` (a number) | the value as read |
+| `absent` | `missing`: `value` or `key` | the value, or the whole key, is not there |
+| `not_read` | `reason`: `refused` (the account may not read it), `unclear` (the answer cannot be told apart), `cut`, `not_run` (the login ended before it), or a failure of the login such as `timeout` | nothing is known |
+
+Records of Windows hosts from before 2026-12-29 have `sshd` and `world_writable` there, both not checked.
+
+On a Windows host (`docs/ssh-windows.md`) `matching` also has:
+
+| Field | Content |
+|---|---|
+| `updates` | `checked`, and `reason` when it is false: `no_data` (source `msrc` never synced), `not_read` (no revision, or a client without a readable package list), `release_unknown`, `release_not_covered`. When checked: `data_month` (the newest month Microsoft's data has for this release and processor, `2026-12`), `source_month` (the newest month of the whole of Microsoft's data; a diff uses it to see which scan had the older data), `data_ends` (true when that month is two or more behind the rest of the data and no end of support explains it: later fixes are not known), `month` (of the last monthly update or hotpatch the host has; "" when it is older than the data, or when the package list does not show which of the two the build is), `kind` (`ordinary`, `hotpatch`, or `unknown` when the package list does not show it, or the host runs a hotpatch whose baseline is not in Microsoft's data), `baseline` (the revision a hotpatched host builds on), `missing` and `exploited` (counts; `exploited` is null when CISA's catalogue was not in the database), `undecided` (`{cve, why, kbs}`, with `why` one of `separate` (a hotpatched host: the fix is in an update shipped beside the monthly one), `not_in_hotpatch` (a hotpatched host: the fix is in the month's ordinary update and not named for the hotpatch), `hotpatch_only` (a host not known to be on a baseline with hotpatches: Microsoft names only a hotpatch), `elsewhere` (an update that does not change the host's revision: the recovery environment, the Secure Boot list, the servicing stack), `no_build` (Microsoft names no build for the update) or `kind_unknown` (it is not certain which monthly update the host builds on, and the answer depends on it)), `undecided_exploited` (how many of those are in CISA's catalogue, null as for `exploited`), `waiting` (the revision of an installed update that waits for a restart, or null), `older_not_counted` (the host is older than the first build in the data) |
+| `dotnet` | .NET Framework: `checked`, `reason` (as above, with `not_read` also when the registry did not give the version on Server 2016 or Windows 10 1507 or 1607, or `not_on_this_release`, `in_windows` (Server 2016 and Windows 10 1507 and 1607 with .NET 4.7.2 or older, which Windows' own update carries), `no_package`, `version_unknown`), `missing_in_windows` (only with `in_windows`: the CVEs of .NET Framework among those that `windows-update-missing` names), `version`, `revision` (of the newest update in the package list), `older_revision` (an older update of the same version in the list while a restart is pending, or when nothing answered whether one is; else null: either of the two can be the one that runs), `missing`, `exploited`, `undecided` (`{cve, why, kbs}` with `why` `restart`: fixed in `revision`, not in `older_revision`), `undecided_exploited` (as for `updates`) |
+| `other_build` | only when the network showed a build that cannot be the machine the login reached: that build. The two may be different machines, and nothing is dropped or closed across them |
+| `esu` | only for a host past its end of support: whether it gets Extended Security Updates (it has a monthly update from after that day). Absent when nothing read shows it |
+| `answered` | CVEs of the network's guesses (`windows-kev`, `windows-kev-other`) that the login answered, `{cve: "fixed" / "missing" / "other_release"}`. Those guesses are not among the findings. When a resumed scan is matched against newer data, a CVE can also be `undecided`: the first round answered it and dropped the guess, the newer data no longer decides it |
 
 Authenticated findings are host-level (`port` null) and carry `via` `ssh:<command id>`:
 `ssh-package-update` (one per source package, discriminator `pkg:<source>`; `cve` lists the
@@ -270,12 +312,34 @@ CVEs the installed version lacks a fix for, the evidence names the advisories),
 `ssh:sudoers`, Medium) is added. On Windows `windows-eol` (`via` `ssh:win-build`) is judged for
 the host's edition and replaces the network's `windows-eol` when the two builds can be one machine
 (over the network Windows 10 22H2, build 19045, presumably shows 19041); a diff treats the two as one
-finding. The diff decides them by the SSH rules S1-S5, SM, SC and SW in
+finding. `windows-update-missing` (`via` `ssh:win-build`) and `windows-dotnet-missing` (`via`
+`ssh:win-packages`) are one finding per host each, with every missing CVE in `cve`, the exploited
+ones first and then by EPSS. `windows-openssh-outdated` stands on the server's port and needs no login.
+At level config `windows-smb1-on`, `windows-nla-off` (Medium) and `windows-lsa-protection-off` (Low)
+have `via` `ssh:settings` and confidence probable. The first two are left out when `smbv1-enabled` or
+`rdp-no-nla` found the same weakness from the network (its evidence then names the setting too), and when
+the server refused it there. A diff treats the two of each pair as one finding.
+
+The diff decides them by the SSH rules S1-S5, SM, SU, SC, SW, SW1, WU and SE in
 `report/diff.py` (reasons `ssh_not_run`, `login_failed`, `host_key_unverified`,
 `command_failed`, `no_database`, `support_not_judged`, `kernel_not_matched`, `module_not_checked`,
-`config_not_checked`). Under SC an
+`upstream_not_checked`, `superseded_by_distribution`, `config_not_checked`, `updates_not_judged`,
+`setting_not_read` (with the values as detail), `setting_unclear` (the values contradict each other),
+`setting_not_judged` (still weak, but the new scan ended before its findings were made),
+`setting_other_machine` (the new login reached another machine),
+`setting_two_machines` (still weak, and the old scan showed two machines at the address, so that the
+network's answer may be from the other),
+`setting_not_set` (the value is no longer there), `server_refuses` (the setting is as weak as before, and
+the server refused the network check), `replaced`). Under SC an
 sshd finding closes when the files or `sshd -T` were checked, and `sudo-nopasswd-all` only
 when cvtsudoers ran. Each entry in `commands` also has `seconds` (since S3).
+A guess from the network (`windows-kev`, `windows-kev-other`) that the newer login answered closes with
+`login_showed_fix`, `other_release` or `replaced` (the CVE is in the host's own finding). A
+`windows-kev` guess whose flaw a direct test found, such as `smb-ms17-010`, is not re-tested, with
+`found_directly`.
+One that is new because the newer login failed or did not read enough has the reason `answered_before`. So has a
+`windows-eol` that is new because the newer login did not see the Extended Security Updates that the
+older one saw.
 
 ### `web_targets`
 
@@ -294,9 +358,10 @@ engagement's `web.targets`, or found as an HTTP service), from the store's
 | `skip_counts` | links not requested, by reason (`deny_list`, `excluded`, `other_origin`, `outside_base`, `too_deep`, `variants`, `extension`, `invalid`) |
 | `skipped` | the first 200 of those, `{url, reason}`, values masked |
 | `other_origins` | hosts of links to other origins and how often (never requested) |
-| `checks` | page check id -> `ran` or `error: ...` |
+| `checks` | page check id -> `ran`, `error: ...`, `not_run: ...` or, for `web-xss-dom`, `no_result: ...` when the browser loaded no page to the end |
 | `finding_ids` | ids of this target's findings |
-| `probes`, `intrusive` | level `active` and up: the query parameter probes (`params`, `probed`, `not_probed`, `requests`, `errors`, `stopped`, `refetched`) |
+| `probes`, `intrusive` | level `active` and up: the query parameter probes (`params`, `probed`, `not_probed`, `requests`, `errors`, `stopped`, `refetched`, `not_refetched`, `unanswered`, and in `probes` also `probed_on`: the page, values masked, on which each parameter was probed). `unanswered` counts parameters where a probe got no answer from the application (a lost connection, a 429, 502, 503 or 504, or the session ended); they are part of `not_probed`. `not_refetched` counts pages that could not be fetched again after the probes |
+| `dom` | the browser's visits (`visits`, `visited`, `not_loaded`, `requests`, `errors`, `stopped`); a page is in `visited` only when it loaded to the end, its scripts and what they asked for were served, and so was every other page with the same masked URL |
 | `forms_intrusive` | level `full` with `intrusive: true`: the intrusive probes of form fields, same keys |
 | `forms` | level `full` only: the form phase, below |
 
@@ -310,6 +375,9 @@ engagement's `web.targets`, or found as an HTTP service), from the store's
 | `session` | true when the operator's session (`--web-session-file`) went with them; the cookie itself is never in the store or the report |
 | `stopped` | `""`, `budget`, `host_degraded` or `server_errors` |
 | `stored_confirmed`, `csrf_tested` | stored XSS confirmations, forms tested for CSRF |
+| `stored_unconfirmed` | fields whose stored XSS confirmation got no usable answer |
+| `stored_looked_for` | true when that confirmation was made for every stored marker, also when the budget ran out in the CSRF test after it |
+| `csrf_answered` | the forms where the normal submission was accepted and the forged one answered, so that no finding means no CSRF |
 | `submissions` | the data left behind: one `{path, field, markers, check, status}` per submission; every value written holds one of `markers` (each starts with `sus`) |
 
 The HTML report shows `submissions` in the section "Data left behind by this
@@ -332,11 +400,12 @@ scans of the same service.
 | `until` | last day the decision holds, inclusive, as a UTC date (`YYYY-MM-DD`); null: no end |
 | `operator` | who decided |
 | `decided_at` | when |
-| `sites` | for a weakness of a web program: the names the finding had when it was decided, "" for by address; empty for every other finding |
+| `sites` | the names the finding had when it was decided (its `sites`), "" for by address; empty for a finding that had none |
 
-A decision about a weakness of a web program holds only for those names. When the finding is
-later seen at another name, it is open again: two servers of one program can share a finding,
-and accepting one must not hide the other.
+A decision holds only for those names, when it has any. When the finding is later seen at
+another name, it is open again: two servers of one program can share a finding, and accepting
+one must not hide the other. A decision without names, on a finding that only the address
+showed, holds for the finding wherever it is seen.
 
 Decisions are read when the report is made, not when the scan ran: rebuilding
 an old scan's report applies the decisions that hold today. A decision whose
@@ -348,6 +417,10 @@ cover, apart from the open findings.
 `sussus diff` does not change what it calls new, closed or unchanged because
 of a decision. The text marks each entry under a decision that holds, and
 `--json` gives each entry a `triage` key in the same shape (null when none).
+A `finding_id` can occur in two entries, once `new` and once `not_retested`: a
+certificate finding for another name than in the older scan (a mismatch, or
+another certificate). A decision on that id holds for both. The `detail` of a new
+certificate finding is the name it is for.
 
 ## CSV
 
@@ -369,13 +442,13 @@ correctly), comma-separated, with CRLF line endings and RFC 4180 quoting.
 | `priority` | 0 to 100; empty for an unrated finding |
 | `severity` | `critical`, `high`, `medium`, `low`, `info` or `unrated` |
 | `confidence` | `confirmed`, `probable` or `possible` |
-| `kev` | `true` or `false` |
+| `kev` | `true` or `false`; `false` also when CISA's catalogue was not in the database |
 | `epss` | 0 to 1; empty when unknown |
 | `host`, `hostname`, `port`, `proto` | where; `hostname` and `port` may be empty |
 | `plugin_id`, `finding_id` | which check, and the stable finding id |
 | `name` | the check's name in the report language |
 | `title` | the finding's own title |
-| `cve`, `cwe` | space-separated lists |
+| `cve`, `cwe` | space-separated lists. More than 1,000 CVEs are cut there, and the cell ends in ` (+N more)`; the JSON report has them all |
 | `cvss_score`, `cvss_vector` | the highest CVSS 3.1/4.0 base score and its vector; empty when there is none |
 | `severity_source` | where the severity came from |
 | `evidence_summary` | short evidence text |
@@ -386,6 +459,7 @@ correctly), comma-separated, with CRLF line endings and RFC 4180 quoting.
 | `parameter` | web probe findings: the query parameter probed; empty otherwise |
 | `triage` | `accepted_risk` or `false_positive` for a suppressed finding; empty for an open one |
 | `triage_reason` | the reason, then who decided and the last day it holds, as `reason (operator, through YYYY-MM-DD)`; empty for an open one |
+| `sites` | the names by which the service showed the finding, comma-separated, the address among them if it did too; empty when only the address did, and for what rests on `web-product` (see `sites` above) |
 
 ### Formula guard
 

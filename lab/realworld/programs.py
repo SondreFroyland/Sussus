@@ -20,6 +20,7 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 HERE = Path(__file__).parent
 SUSSUS = Path(sys.executable).with_name("sussus")
@@ -370,12 +371,17 @@ def scan(work: Path, key: str, address: str, port: int) -> Said:
         capture_output=True, text=True, timeout=300, check=True,
     )  # fmt: skip
     newest = max(report.glob("*.json"), key=lambda path: path.stat().st_mtime)
-    said = json.loads(newest.read_text(encoding="utf-8"))
+    return read(json.loads(newest.read_text(encoding="utf-8")))
+
+
+def read(said: dict[str, Any]) -> Said:
+    """What a report has of the one program that was scanned."""
     unsure = (run["plugin_id"] for run in said["check_runs"] if run["status"] in UNSURE)
     return Said(
         titles=tuple(f["title"] for f in said["findings"] if f["plugin_id"] == "web-product"),
         weak=frozenset(f["plugin_id"] for f in said["findings"]) - {"web-product"},
-        unsure=frozenset(unsure),
+        # TeamCity's first start is a 503, so its name comes with a gap. The titles tell.
+        unsure=frozenset(unsure) - {"web-product"},
     )
 
 

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import datetime
+import socket
 import ssl
+import struct
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -146,3 +148,24 @@ async def test_tls_handshake_with_a_plain_service_fails_cleanly(
     port, _ = echo_server
     with pytest.raises((ssl.SSLError, OSError, TimeoutError)):
         await live_net().tls_handshake("127.0.0.1", port, handshake_timeout=2)
+
+
+@pytest.mark.parametrize("marker", [None, b"END"])
+async def test_what_came_before_a_reset_is_still_the_answer(marker: bytes | None) -> None:
+    # Redis in protected mode writes its refusal and closes with our command unread.
+    async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        writer.write(b"-DENIED")
+        await writer.drain()
+        await asyncio.sleep(0.1)
+        linger = struct.pack("ii", 1, 0)
+        writer.get_extra_info("socket").setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, linger)
+        writer.transport.abort()
+
+    async with await asyncio.start_server(handle, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        async with live_net().tcp_session("127.0.0.1", port, check="test") as session:
+            read = session.read_until(marker) if marker else session.read_exactly(50)
+            assert await read == b"-DENIED"
+            assert not session.timed_out
+            with pytest.raises(ConnectionResetError):  # and then nothing: that is a reset
+                await session.read_exactly(1)

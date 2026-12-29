@@ -41,8 +41,10 @@ from sussus.findings.models import CheckRun, Finding, Severity
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.matching.matcher import component_findings
-from sussus.matching.stored import derive, fingerprint
+from sussus.matching.stored import derive, fingerprint, tested_guesses
 from sussus.matching.windows import correlate, windows_findings
+from sussus.matching.windows_openssh import openssh_runs
+from sussus.matching.windows_settings import settings_findings
 from sussus.net.backend import LiveBackend
 from sussus.net.browser import BrowserInfo, BrowserUnavailableError, find_browser
 from sussus.net.callback import CallbackPool
@@ -79,6 +81,7 @@ from sussus.scope.targets import HostnameTarget, parse_target
 from sussus.service.report import write_private
 from sussus.ssh.credentials import Credentials
 from sussus.ssh.stage import SshStage
+from sussus.ssh.windows_settings import SETTINGS
 from sussus.store.db import EngagementStore
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.sync import stale_sources
@@ -89,6 +92,11 @@ from sussus.web.stage import WebStage
 
 EXIT_INVALID = 2
 EXIT_INCOMPLETE = 5  # the scan was stopped or paused; it can be resumed
+# Beside findings that do not rest on the database (``FindingsResult.error``).
+NOT_COMPARED = (
+    "the comparison with the vulnerability database failed, so known vulnerabilities, missing"
+    " updates and end of life are not among the findings"
+)
 
 
 class ScanRefused(Exception):
@@ -214,6 +222,11 @@ def ssh_confirmation_lines(plan: SshPlan) -> list[str]:
         "           a Windows host instead gets only: reg.exe query, eight times (build, "
         "revision, type, edition, update packages, .NET version, OpenSSH, pending restart)"
     )
+    if plan.level == "config":
+        lines.append(
+            f"           and at this level {len(SETTINGS)} more, one named setting each (SMBv1 "
+            "file sharing, Remote Desktop and its login, the protection of LSA)"
+        )
     return lines
 
 
@@ -979,10 +992,43 @@ class ScanSession:
 
                 nse = run_scripts
 
-            def context(host: Host, service: Service, plugin: Plugin) -> ProbeContext:
-                names = tuple(h for h in host.hostnames if guard.listed_name((h,)))
+            def own_names(host: Host) -> tuple[str, ...]:
+                return tuple(n for n in host.hostnames if guard.listed_name((n,)))
+
+            def asked_before(host: Host) -> list[tuple[int, str]]:
+                names = own_names(host)
+                return [(p, n) for p, n in self._store.asked_sites(host.address) if n in names]
+
+            def on_site(host: Host, service: Service, name: str, why: str, skipped: str) -> None:
+                # The requests' own records do not tell why a name was asked.
+                audit.write(
+                    "check_site",
+                    {
+                        "ip": host.address,
+                        "port": service.port,
+                        "name": name,
+                        "because": why,
+                        "in_scope_as": guard.listed_name(host.hostnames),
+                        "not_asked": skipped,
+                    },
+                )
+
+            def context(
+                host: Host, service: Service, plugin: Plugin, site: str = ""
+            ) -> ProbeContext:
+                names = own_names(host)
+                known = {host.address, *host.hostnames}
                 live = LiveProbeContext(
-                    net, http, host.address, service, plugin.meta.id, hostnames=names, nse=nse
+                    net,
+                    http,
+                    host.address,
+                    service,
+                    plugin.meta.id,
+                    hostnames=names,
+                    nse=nse,
+                    web_exclude=eng.web.excluded_at(known, service.port, site),
+                    exclude_by_name={n: eng.web.excluded_at(known, service.port, n) for n in names},
+                    site=site,
                 )
                 return live if record_dir is None else RecordingContext(live)
 
@@ -990,6 +1036,7 @@ class ScanSession:
             # The paths of each service whose answer can hold a secret (None: any of them);
             # web-product, which says what runs there, is the first check on every service.
             secret: dict[tuple[str, int], frozenset[str] | None] = {}
+            looked: dict[tuple[str, int], set[str]] = {}  # the names it got a start page by
 
             def save(plugin: Plugin, ctx: ProbeContext) -> None:
                 if record_dir is None or not isinstance(ctx, RecordingContext):
@@ -1000,14 +1047,28 @@ class ScanSession:
                 if not request.record_secrets:
                     if plugin.meta.id == PRODUCT_CHECK:
                         secret[where] = secret_paths(ctx.visit, program_checks)
+                        looked[where] = {seen.name or "" for seen in ctx.visit.sites}
                     paths = secret.get(where, frozenset())
+                    if plugin.meta.id != PRODUCT_CHECK and where in looked:
+                        # Where web-product got no page, nobody knows what program answers.
+                        paths = paths if ctx.site in looked[where] else None
                     # A program can show such a page at any path: of the other checks'
                     # answers from its port only the status is kept.
                     ours = plugin.meta.id == PRODUCT_CHECK or not paths
                     events = without_answers(events, paths if ours else None)
-                data = transcript(plugin.meta.id, ctx.address, ctx.hostnames, ctx.service, events)
+                data = transcript(
+                    plugin.meta.id,
+                    ctx.address,
+                    ctx.hostnames,
+                    ctx.service,
+                    events,
+                    ctx.web_exclude,
+                    ctx.site,
+                    ctx.exclude_by_name,
+                )
                 record_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-                name = f"{plugin.meta.id}__{ctx.address.replace(':', '_')}_{port}.json"
+                site = f"_{ctx.site}" if ctx.site else ""
+                name = f"{plugin.meta.id}__{ctx.address.replace(':', '_')}_{port}{site}.json"
                 (record_dir / name).unlink(missing_ok=True)  # an old one can be readable by all
                 write_private(record_dir / name, json.dumps(data, indent=1).encode())
 
@@ -1021,6 +1082,12 @@ class ScanSession:
                         return windows_findings(vdb, host, service, part, utc_now(), scanned)
                     return component_findings(vdb, host, service, part, utc_now())
 
+            async def answers(host: Host, service: Service, site: str = "") -> bool:
+                names = {host.address, *host.hostnames}
+                if site and "/" in eng.web.excluded_at(names, service.port, site):
+                    return True  # not even its start page is asked for: each check says so
+                return await port_answers(net, http, host, service, site)
+
             engine_ = CheckEngine(
                 plugins,
                 context,
@@ -1028,8 +1095,12 @@ class ScanSession:
                 clock=utc_now,
                 on_run=save,
                 on_component=components if have_vulndb else None,
-                port_answers=lambda host, service: port_answers(net, http, host, service),
+                port_answers=answers,
+                known_sites=asked_before,
+                on_site=on_site,
             )
+
+            self._record_component_sources(vulndb_path)
 
         stop = asyncio.Event()
         self._stop = stop
@@ -1059,6 +1130,27 @@ class ScanSession:
             self._loop = None
             self._stop = None
 
+    def _record_component_sources(self, vulndb_path: Path) -> None:
+        """Which data the checks match components against, for the diff.
+
+        That happens during the scan, not at its end as for ``vulndb``: an interrupted
+        scan may have checked hosts before there was a database. On a resume the oldest
+        state of each source stands, and a source one part lacked is left out.
+        """
+        now: dict[str, str] = {}
+        if vulndb_path.is_file():
+            try:
+                with VulnDb(vulndb_path, read_only=True) as db:
+                    now = {s.source: s.last_success for s in db.all_sync_states()}
+            except (sqlite3.Error, OSError, ValueError):
+                now = {}  # unreadable: the scan says so when it matches versions
+        if self.request.resume is not None:
+            before = self._store.scan_info(self.scan_id).get("component_sources")
+            if not isinstance(before, dict):
+                return  # the first part ran before this was recorded
+            now = {s: min(at, before[s]) for s, at in now.items() if s in before}
+        self._store.update_scan_info(self.scan_id, component_sources=now)
+
 
 # -- after the scan: version matching (local database only) ------------------------
 
@@ -1069,6 +1161,99 @@ class FindingsResult:
     stale: list[str] = field(default_factory=list)
     vulndb_missing: bool = False
     error: str | None = None
+
+
+def _match_versions(
+    store: EngagementStore,
+    scan_id: str,
+    summary: ScanSummary,
+    runs: list[CheckRun],
+    vulndb_path: Path,
+    now: datetime,
+    result: FindingsResult,
+) -> None:
+    """The findings that rest on the vulnerability database. Without one, only what the
+    direct tests answered is settled."""
+    if vulndb_path.is_file():
+        ssh_records = store.ssh_hosts(scan_id)
+        with VulnDb(vulndb_path, read_only=True) as db:
+            result.stale = stale_sources(db, now)
+            states = db.all_sync_states()
+            components = store.components(scan_id)
+            # A resumed scan is matched again, perhaps against newer data, or older.
+            info = store.scan_info(scan_id)
+            derived = derive(
+                db,
+                now,
+                hosts=summary.hosts,
+                findings=store.findings(scan_id),
+                components=components,
+                runs=runs,
+                ssh_records=ssh_records,
+                tested=info.get("tested_guesses") or (),
+                windows_month=str(info.get("windows_month") or ""),
+            )
+            steps, decided = steps_of(db, now, summary.hosts, derived, components)
+        with store.whole():  # a record that names a finding goes with the finding
+            store.update_scan_info(
+                scan_id,
+                tested_guesses=[list(guess) for guess in derived.tested],
+                windows_month=derived.windows_month,
+            )
+            # The host record keeps what matching did, for the report and the diff: also
+            # which of the network's guesses a login answered, before they are removed.
+            for record in ssh_records:
+                match = derived.ssh.get(record["host"])
+                if match is not None:
+                    kept = record | {"matching": match.record()}
+                    store.save_ssh_host(scan_id, record["host"], kept)
+            store.delete_findings(scan_id, derived.dropped)
+            store.save_findings(scan_id, derived.findings)
+            # What this scan tells is not news to ``sussus watch`` later.
+            store.save_steps(scan_id, SCAN, now.isoformat(), steps)
+            store.save_steps(scan_id, DECIDED, now.isoformat(), decided)
+            # Matching ran on every service found: absent matches are "not affected".
+            store.save_check_runs(
+                scan_id,
+                [
+                    CheckRun(
+                        host=h.address,
+                        port=s.port,
+                        proto=s.proto,
+                        plugin_id=i,
+                        status="ran",
+                    )
+                    for h in summary.hosts
+                    for s in h.services
+                    for i in (MATCH_PLUGIN_ID, EOL_PLUGIN_ID)
+                ]
+                + [run for h in summary.hosts for run in openssh_runs(h)],
+            )
+            store.update_scan_info(
+                scan_id,
+                vulndb=[
+                    {
+                        "source": s.source,
+                        "last_success": s.last_success,
+                        "records": s.records,
+                    }
+                    for s in states
+                ],
+                vulndb_stale=result.stale,
+                matching=fingerprint(),
+                matched_at=now.isoformat(),
+            )
+    else:
+        store.update_scan_info(scan_id, vulndb=None, vulndb_stale=[], matched_at=now.isoformat())
+        result.vulndb_missing = True
+        # Direct tests replace version guesses about the same Windows flaw.
+        found = store.findings(scan_id)
+        correlated = correlate(found, runs, store.hosts(scan_id))
+        before = store.scan_info(scan_id).get("tested_guesses") or ()
+        tested = tested_guesses(found, correlated.dropped, before)
+        store.update_scan_info(scan_id, tested_guesses=[list(guess) for guess in tested])
+        store.delete_findings(scan_id, correlated.dropped)
+        store.save_findings(scan_id, correlated.changed)
 
 
 def finalize_findings(
@@ -1082,64 +1267,17 @@ def finalize_findings(
         try:
             store.update_scan_info(scan_id, engine=summary.engine, notes=summary.notes[:200])
             runs = store.check_runs(scan_id)
-            if vulndb_path.is_file():
-                ssh_records = store.ssh_hosts(scan_id)
-                with VulnDb(vulndb_path, read_only=True) as db:
-                    result.stale = stale_sources(db, now)
-                    states = db.all_sync_states()
-                    components = store.components(scan_id)
-                    derived = derive(
-                        db,
-                        now,
-                        hosts=summary.hosts,
-                        findings=store.findings(scan_id),
-                        components=components,
-                        runs=runs,
-                        ssh_records=ssh_records,
-                    )
-                    steps, decided = steps_of(db, summary.hosts, derived, components)
-                # The host record keeps what matching did, for the report and the diff.
-                for record in ssh_records:
-                    match = derived.ssh.get(record["host"])
-                    if match is not None:
-                        kept = record | {"matching": match.record()}
-                        store.save_ssh_host(scan_id, record["host"], kept)
-                store.delete_findings(scan_id, derived.dropped)
-                store.save_findings(scan_id, derived.findings)
-                # What this scan tells is not news to ``sussus watch`` later.
-                store.save_steps(scan_id, SCAN, now.isoformat(), steps)
-                store.save_steps(scan_id, DECIDED, now.isoformat(), decided)
-                # Matching ran on every service found: absent matches are "not affected".
-                store.save_check_runs(
-                    scan_id,
-                    [
-                        CheckRun(
-                            host=h.address, port=s.port, proto=s.proto, plugin_id=i, status="ran"
-                        )
-                        for h in summary.hosts
-                        for s in h.services
-                        for i in (MATCH_PLUGIN_ID, EOL_PLUGIN_ID)
-                    ],
-                )
-                store.update_scan_info(
-                    scan_id,
-                    vulndb=[
-                        {"source": s.source, "last_success": s.last_success, "records": s.records}
-                        for s in states
-                    ],
-                    vulndb_stale=result.stale,
-                    matching=fingerprint(),
-                    matched_at=now.isoformat(),
-                )
-            else:
-                store.update_scan_info(
-                    scan_id, vulndb=None, vulndb_stale=[], matched_at=now.isoformat()
-                )
-                result.vulndb_missing = True
-                # Direct tests replace version guesses about the same Windows flaw.
-                correlated = correlate(store.findings(scan_id), runs, store.hosts(scan_id))
-                store.delete_findings(scan_id, correlated.dropped)
-                store.save_findings(scan_id, correlated.changed)
+            try:
+                _match_versions(store, scan_id, summary, runs, vulndb_path, now, result)
+            except (sqlite3.Error, OSError, ValueError) as exc:
+                result.error = str(exc)  # the settings below need no database
+            # What the logins read of Windows' settings, beside what the network checks saw.
+            settled = settings_findings(
+                store.ssh_hosts(scan_id), store.findings(scan_id), runs, now
+            )
+            with store.whole():
+                store.delete_findings(scan_id, settled.dropped)
+                store.save_findings(scan_id, settled.changed)
             result.findings = store.findings(scan_id)
         finally:
             store.close()

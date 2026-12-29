@@ -22,7 +22,7 @@ import json
 import os
 import sqlite3
 import uuid
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -35,7 +35,7 @@ from sussus.findings.verdict import LEVELS, Level
 # Additive only: a newer version adds tables (``CREATE TABLE IF NOT EXISTS``), so an
 # older database opens and is upgraded in place (``_NEW_COLUMNS`` for a table that grew).
 # Scans made before an upgrade lack the new data; reports say so instead of guessing.
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -98,6 +98,21 @@ CREATE TABLE IF NOT EXISTS check_runs (
     status TEXT NOT NULL,
     detail TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (scan_id, host, proto, port, plugin_id)
+);
+
+-- Schema 10. A check asked by a name of the host (``site``), and where answers sent a check
+-- (``moved_to``, path -> site; ``site`` is empty for one asked by address, which is in
+-- ``check_runs`` as well).
+CREATE TABLE IF NOT EXISTS site_runs (
+    scan_id TEXT NOT NULL REFERENCES scans(id),
+    host TEXT NOT NULL,
+    port INTEGER NOT NULL,
+    plugin_id TEXT NOT NULL,
+    site TEXT NOT NULL,
+    status TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '',
+    moved_to TEXT NOT NULL,  -- JSON object
+    PRIMARY KEY (scan_id, host, port, plugin_id, site)
 );
 
 -- Schema 3. One row per web target of a scan (listed, or a web service found):
@@ -184,6 +199,7 @@ CREATE TABLE IF NOT EXISTS components (
     label TEXT NOT NULL DEFAULT '',
     edition TEXT NOT NULL DEFAULT '',
     seen_at TEXT NOT NULL DEFAULT '',
+    sites TEXT NOT NULL DEFAULT '',  -- schema 10: a JSON list; '' at the address only
     PRIMARY KEY (scan_id, host, proto, port, product, version, plugin_id)
 );
 
@@ -229,7 +245,7 @@ CREATE TABLE IF NOT EXISTS web_programs (
 """
 
 # Columns a table got after its first version; all of them text, empty when unknown.
-_NEW_COLUMNS = {"components": ("label", "edition", "seen_at")}
+_NEW_COLUMNS = {"components": ("label", "edition", "seen_at", "sites")}
 
 type ScanStatus = Literal["running", "paused", "interrupted", "completed", "failed"]
 type TaskStatus = Literal["pending", "done", "skipped", "failed"]
@@ -281,8 +297,8 @@ class TriageRecord:
     decided_at: str
     sites: tuple[str, ...] = ()  # ``Finding.sites`` when it was made; "" is by address
 
-    def covers(self, sites: Iterable[str]) -> bool:
-        return not self.sites or set(sites) <= set(self.sites)
+    def covers(self, sites: Collection[str]) -> bool:
+        return not self.sites or set(sites or ("",)) <= set(self.sites)
 
     def active(self, on: date) -> bool:
         """Whether the decision still holds on ``on`` (the expiry day included)."""
@@ -457,7 +473,7 @@ class EngagementStore:
                 for f in findings
             ],
         )
-        self._db.commit()
+        self._commit()
 
     def delete_findings(self, scan_id: str, finding_ids: Iterable[str]) -> None:
         """Remove findings of one scan that a later step replaced (``windows.correlate``)."""
@@ -465,7 +481,7 @@ class EngagementStore:
             "DELETE FROM findings WHERE scan_id = ? AND id = ?",
             [(scan_id, key) for key in finding_ids],
         )
-        self._db.commit()
+        self._commit()
 
     def findings(self, scan_id: str) -> list[Finding]:
         rows = self._db.execute(
@@ -495,7 +511,7 @@ class EngagementStore:
             "INSERT OR REPLACE INTO scan_info(scan_id, data) VALUES (?, ?)",
             (scan_id, json.dumps(info, sort_keys=True)),
         )
-        self._db.commit()
+        self._commit()
 
     def scan_info(self, scan_id: str) -> dict[str, Any]:
         """The scan's info object; empty for a scan made before schema 2."""
@@ -506,15 +522,41 @@ class EngagementStore:
 
     def save_check_runs(self, scan_id: str, runs: Iterable[CheckRun]) -> None:
         """Record check runs. A repeated run (a resumed scan) replaces the earlier one."""
+        runs = list(runs)
         self._db.executemany(
             "INSERT OR REPLACE INTO check_runs"
             "(scan_id, host, proto, port, plugin_id, status, detail) VALUES (?, ?, ?, ?, ?, ?, ?)",
             [
                 (scan_id, r.host, r.proto, r.port or 0, r.plugin_id, r.status, r.detail)
                 for r in runs
+                if not r.site
             ],
         )
-        self._db.commit()
+        self._db.executemany(
+            "DELETE FROM site_runs WHERE scan_id = ? AND host = ? AND port = ? AND plugin_id = ?",
+            {(scan_id, r.host, r.port or 0, r.plugin_id) for r in runs if r.proto == "tcp"},
+        )
+        self._db.executemany(
+            "INSERT OR REPLACE INTO site_runs VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                (
+                    *(scan_id, r.host, r.port or 0, r.plugin_id, r.site, r.status, r.detail),
+                    json.dumps(r.moved_to),
+                )
+                for r in runs
+                if r.site or r.moved_to
+            ],
+        )
+        self._commit()
+
+    def asked_sites(self, host: str) -> list[tuple[int, str]]:
+        """The (port, name) pairs by which any scan of this store asked ``host``."""
+        rows = self._db.execute(
+            "SELECT DISTINCT port, site FROM site_runs WHERE host = ? AND site != '' "
+            "ORDER BY port, site",
+            (host,),
+        )
+        return [(int(port), str(site)) for port, site in rows]
 
     def check_runs(self, scan_id: str) -> list[CheckRun]:
         rows = self._db.execute(
@@ -522,20 +564,49 @@ class EngagementStore:
             "WHERE scan_id = ? ORDER BY host, proto, port, plugin_id",
             (scan_id,),
         ).fetchall()
+        named: list[Any] = []
+        # A store opened read-only can be from before schema 10.
+        if self._db.execute("SELECT 1 FROM sqlite_master WHERE name = 'site_runs'").fetchone():
+            named = self._db.execute(
+                "SELECT host, port, plugin_id, site, status, detail, moved_to FROM site_runs "
+                "WHERE scan_id = ? ORDER BY host, port, site, plugin_id",
+                (scan_id,),
+            ).fetchall()
+        moved = {(h, port, i): json.loads(to) for h, port, i, site, _, _, to in named if not site}
         return [
-            CheckRun(host=h, proto=p, port=port or None, plugin_id=i, status=s, detail=d)
+            CheckRun(
+                host=h,
+                proto=p,
+                port=port or None,
+                plugin_id=i,
+                status=s,
+                detail=d,
+                moved_to=moved.get((h, port, i), {}) if p == "tcp" else {},
+            )
             for h, p, port, i, s, d in rows
+        ] + [
+            CheckRun(
+                host=h,
+                port=port,
+                plugin_id=i,
+                site=site,
+                status=s,
+                detail=d,
+                moved_to=json.loads(to),
+            )
+            for h, port, i, site, s, d, to in named
+            if site
         ]
 
     def save_components(self, scan_id: str, seen: Iterable[ComponentSeen]) -> None:
         self._db.executemany(
             "INSERT OR REPLACE INTO components"
-            "(scan_id, host, proto, port, product, version, plugin_id, label, edition, seen_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "(scan_id, host, proto, port, product, version, plugin_id, label, edition, seen_at,"
+            " sites) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 (
                     *(scan_id, c.host, c.proto, c.port or 0, c.product, c.version, c.plugin_id),
-                    *(c.label, c.edition, c.seen_at),
+                    *(c.label, c.edition, c.seen_at, json.dumps(c.sites) if c.sites else ""),
                 )
                 for c in seen
             ],
@@ -545,7 +616,8 @@ class EngagementStore:
     def components(self, scan_id: str) -> list[ComponentSeen]:
         """The products recognised; none for a scan made before schema 7."""
         columns = ["host", "proto", "port", "product", "version", "plugin_id"]
-        # A store opened read-only can be from before schema 7 (no table) or 9 (fewer columns).
+        # A store opened read-only can be from before schema 7 (no table) or 9 and 10 (fewer
+        # columns).
         held = {row[1] for row in self._db.execute("PRAGMA table_info(components)")}
         columns += [name for name in _NEW_COLUMNS["components"] if name in held]
         if not held:
@@ -556,7 +628,12 @@ class EngagementStore:
             (scan_id,),
         )
         seen = (dict(zip(columns, row, strict=True)) for row in rows.fetchall())
-        return [ComponentSeen.model_validate({**s, "port": s["port"] or None}) for s in seen]
+        return [
+            ComponentSeen.model_validate(
+                {**s, "port": s["port"] or None, "sites": json.loads(s.get("sites") or "[]")}
+            )
+            for s in seen
+        ]
 
     def save_programs(self, scan_id: str, seen: Iterable[ProgramSeen]) -> None:
         self._db.executemany(
@@ -581,16 +658,21 @@ class EngagementStore:
             return []  # opened read-only, before schema 8
         return [ProgramSeen.model_validate_json(row[0]) for row in rows]
 
-    def first_seen(self, finding_ids: Iterable[str]) -> dict[str, str]:
-        """Earliest ``first_seen`` of each finding id across every scan in this store."""
+    def first_seen(
+        self, finding_ids: Iterable[str], *, other: Callable[[Finding], object] | None = None
+    ) -> dict[str, str]:
+        """Earliest ``first_seen`` of each finding id across every scan in this store, but for
+        the stored findings that ``other`` says are something else under the same id."""
         wanted = set(finding_ids)
         seen: dict[str, datetime] = {}
         # ponytail: scans every stored finding; one engagement holds thousands, not millions.
         for key, data in self._db.execute("SELECT id, data FROM findings"):
             if key in wanted:
-                when = Finding.model_validate_json(data).first_seen
-                if key not in seen or when < seen[key]:
-                    seen[key] = when
+                stored = Finding.model_validate_json(data)
+                if other is not None and other(stored):
+                    continue
+                if key not in seen or stored.first_seen < seen[key]:
+                    seen[key] = stored.first_seen
         return {key: when.isoformat() for key, when in seen.items()}
 
     def finding_targets(self, finding_ids: Iterable[str]) -> dict[str, tuple[str, int | None, str]]:
@@ -621,13 +703,20 @@ class EngagementStore:
         return out
 
     def finding_sites(self, finding_id: str) -> tuple[str, ...]:
-        """The names a finding was seen under in the latest scan that has it."""
+        """The names a finding was seen under in the latest scan that has it, or by the
+        latest ``sussus watch`` when no scan does."""
         row = self._db.execute(
             "SELECT f.data FROM findings f JOIN scans s ON s.id = f.scan_id "
             "WHERE f.id = ? ORDER BY s.started_at DESC LIMIT 1",
             (finding_id,),
         ).fetchone()
-        return Finding.model_validate_json(row[0]).sites if row else ()
+        if row is not None:
+            return Finding.model_validate_json(row[0]).sites
+        row = self._db.execute(  # what ``sussus watch`` found after a scan
+            "SELECT data FROM watch_findings WHERE finding_id = ? ORDER BY updated_at DESC LIMIT 1",
+            (finding_id,),
+        ).fetchone()
+        return Finding.model_validate(json.loads(row[0])["finding"]).sites if row else ()
 
     def set_triage(self, record: TriageRecord) -> None:
         """Store (or replace) the decision about one finding."""
@@ -683,7 +772,8 @@ class EngagementStore:
 
     @contextlib.contextmanager
     def whole(self) -> Iterator[None]:
-        """What a comparison keeps, all of it or nothing, while no other process writes."""
+        """What matching or a comparison keeps, all of it or nothing: a host's record says what
+        its findings say. No other process writes meanwhile."""
         self._db.execute("BEGIN IMMEDIATE")
         self._in_whole = True
         try:
@@ -695,6 +785,19 @@ class EngagementStore:
             self._db.commit()
         finally:
             self._in_whole = False
+
+    @contextlib.contextmanager
+    def snapshot(self) -> Iterator[None]:
+        """One state for all reads inside, whatever another process stores meanwhile: a host's
+        record and its findings are of the same matching. Nothing inside may write."""
+        if self._db.in_transaction:  # nested, or inside ``whole()``
+            yield
+            return
+        self._db.execute("BEGIN")
+        try:
+            yield
+        finally:
+            self._db.rollback()
 
     def _commit(self) -> None:
         if not self._in_whole:
@@ -743,13 +846,13 @@ class EngagementStore:
         )
         self._commit()
 
-    def watch_findings(self, scan_id: str) -> list[WatchFinding]:
-        """Those that still hold; empty before schema 9."""
+    def watch_findings(self, scan_id: str, *, ended: bool = False) -> list[WatchFinding]:
+        """Those that still hold, and with ``ended`` the others too; empty before schema 9."""
         try:
             rows = self._db.execute(
                 "SELECT finding_id, found_at, updated_at, data FROM watch_findings "
-                "WHERE scan_id = ? AND gone_at IS NULL ORDER BY finding_id",
-                (scan_id,),
+                "WHERE scan_id = ? AND (gone_at IS NULL OR ?) ORDER BY finding_id",
+                (scan_id, ended),
             ).fetchall()
         except sqlite3.OperationalError:
             return []
@@ -766,6 +869,13 @@ class EngagementStore:
             ):
                 told.setdefault(finding_id, []).append(at)
         return told
+
+    def watch_made(self) -> list[dict[str, Any]]:
+        """Every finding that ``sussus watch`` made after a scan, once, as JSON."""
+        query = "SELECT data FROM watch_findings GROUP BY finding_id"
+        with contextlib.suppress(sqlite3.OperationalError):  # read-only, before schema 9
+            return [json.loads(data)["finding"] for (data,) in self._db.execute(query)]
+        return []
 
     def watch_found(self, finding_id: str) -> bool:
         """Whether ``sussus watch`` found this one after a scan."""
@@ -892,11 +1002,11 @@ class EngagementStore:
 
     def save_ssh_host(self, scan_id: str, host: str, data: dict[str, object]) -> None:
         """Store what the SSH stage learned about one host, replacing an earlier run."""
-        with self._db:
-            self._db.execute(
-                "INSERT OR REPLACE INTO ssh_hosts(scan_id, host, data) VALUES (?, ?, ?)",
-                (scan_id, host, json.dumps(data, sort_keys=True)),
-            )
+        self._db.execute(
+            "INSERT OR REPLACE INTO ssh_hosts(scan_id, host, data) VALUES (?, ?, ?)",
+            (scan_id, host, json.dumps(data, sort_keys=True)),
+        )
+        self._commit()
 
     def ssh_hosts(self, scan_id: str) -> list[dict[str, Any]]:
         """The SSH stage's host records; empty for a scan or store before schema 5."""

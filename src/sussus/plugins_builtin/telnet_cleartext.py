@@ -86,10 +86,17 @@ class TelnetCleartext(Plugin):
     async def run(self, ctx: ProbeContext) -> list[Observation]:
         async with ctx.tcp() as session:
             opening = await session.read(1024, wait=3.0)
-        # A Telnet server opens with a command; random binary data rarely does.
-        found = negotiations(opening) if opening[:1] == bytes([IAC]) else []
+        if not opening:
+            return self.no_answer(ctx.service, "the server sent nothing")
+        # A Telnet server opens with a command; random binary data rarely does. Where Nmap
+        # knew the server by its greeting, a command may come after the text as well.
+        recognised = ctx.service.name == "telnet" and ctx.service.detection != "table"
+        found = negotiations(opening) if recognised or opening[:1] == bytes([IAC]) else []
         if not found:
-            return []  # no Telnet option negotiation: something else on this port
+            if recognised or (len(opening) < 3 and opening[:1] == bytes([IAC])):
+                # A login prompt alone, or "another session is in progress".
+                return self.no_answer(ctx.service, "a greeting without option negotiation")
+            return []  # something else on this port
         text = printable(opening)
         excerpt = "negotiation: " + ", ".join(found) + (f"\ntext: {text}" if text else "")
         return [

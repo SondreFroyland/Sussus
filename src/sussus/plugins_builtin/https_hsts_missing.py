@@ -13,6 +13,7 @@ from __future__ import annotations
 import re
 
 from sussus.plugins.api import (
+    NOT_SERVED,
     AppliesTo,
     Confidence,
     HttpResponse,
@@ -118,7 +119,7 @@ class HstsMissing(Plugin):
         if not ctx.service.tls or not response.url.startswith("https://"):
             return []
         problem = self.problem(response)
-        if problem is None:
+        if problem is None or response.status in NOT_SERVED:  # a proxy's error page
             return []
         header = response.header("strict-transport-security")
         shown = "".join(c for c in (header or "")[:200] if c.isascii() and c.isprintable())

@@ -22,7 +22,7 @@
  },
  "events": [],
  "expect": {
-  "observations": 0,
+  "not_run": "needs a host name in scope to take the zone from",
   "note": "Live recording without a scope hostname (shared lab scanner): the check sends nothing, even to the planted AXFR-open server."
  }
 }

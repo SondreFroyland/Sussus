@@ -1,0 +1,126 @@
+{
+ "source": "recorded 2026-12-27 over SSH on GitHub's hosted machine windows-2022 (x64), as the account of docs/ssh-scan-account-windows.md, with cmd as the server's shell (Windows PowerShell and PowerShell 7 gave the same bytes)",
+ "states": {
+  "default": {
+   "win-smb1-driver": {
+    "exit": 1,
+    "stdout": "",
+    "stderr": "ERROR: The system was unable to find the specified registry key or value.\r\n"
+   },
+   "win-smb1": {
+    "exit": 1,
+    "stdout": "\r\n\r\n",
+    "stderr": "ERROR: The system was unable to find the specified registry key or value.\r\n"
+   },
+   "win-smb-service": {
+    "exit": 0,
+    "stdout": "\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\LanmanServer\r\n    Start    REG_DWORD    0x2\r\n\r\n",
+    "stderr": ""
+   },
+   "win-rdp": {
+    "exit": 0,
+    "stdout": "\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server\r\n    fDenyTSConnections    REG_DWORD    0x0\r\n\r\n",
+    "stderr": ""
+   },
+   "win-rdp-policy": {
+    "exit": 1,
+    "stdout": "\r\n\r\n",
+    "stderr": "ERROR: The system was unable to find the specified registry key or value.\r\n"
+   },
+   "win-rdp-service": {
+    "exit": 0,
+    "stdout": "\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\TermService\r\n    Start    REG_DWORD    0x3\r\n\r\n",
+    "stderr": ""
+   },
+   "win-nla": {
+    "exit": 0,
+    "stdout": "\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server\\WinStations\\RDP-Tcp\r\n    UserAuthentication    REG_DWORD    0x1\r\n\r\n",
+    "stderr": ""
+   },
+   "win-nla-policy": {
+    "exit": 1,
+    "stdout": "\r\n\r\n",
+    "stderr": "ERROR: The system was unable to find the specified registry key or value.\r\n"
+   },
+   "win-lsa-protection": {
+    "exit": 1,
+    "stdout": "\r\n\r\n",
+    "stderr": "ERROR: The system was unable to find the specified registry key or value.\r\n"
+   },
+   "win-lsa-policy": {
+    "exit": 1,
+    "stdout": "\r\n\r\n",
+    "stderr": "ERROR: The system was unable to find the specified registry key or value.\r\n"
+   }
+  },
+  "weak": {
+   "win-smb1-driver": {
+    "exit": 1,
+    "stdout": "",
+    "stderr": "ERROR: The system was unable to find the specified registry key or value.\r\n"
+   },
+   "win-smb1": {
+    "exit": 0,
+    "stdout": "\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\LanmanServer\\Parameters\r\n    SMB1    REG_DWORD    0x1\r\n\r\n",
+    "stderr": ""
+   },
+   "win-smb-service": {
+    "exit": 0,
+    "stdout": "\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\LanmanServer\r\n    Start    REG_DWORD    0x2\r\n\r\n",
+    "stderr": ""
+   },
+   "win-rdp": {
+    "exit": 0,
+    "stdout": "\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server\r\n    fDenyTSConnections    REG_DWORD    0x0\r\n\r\n",
+    "stderr": ""
+   },
+   "win-rdp-policy": {
+    "exit": 1,
+    "stdout": "\r\n\r\n",
+    "stderr": "ERROR: The system was unable to find the specified registry key or value.\r\n"
+   },
+   "win-rdp-service": {
+    "exit": 0,
+    "stdout": "\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\TermService\r\n    Start    REG_DWORD    0x3\r\n\r\n",
+    "stderr": ""
+   },
+   "win-nla": {
+    "exit": 0,
+    "stdout": "\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server\\WinStations\\RDP-Tcp\r\n    UserAuthentication    REG_DWORD    0x0\r\n\r\n",
+    "stderr": ""
+   },
+   "win-nla-policy": {
+    "exit": 0,
+    "stdout": "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows NT\\Terminal Services\r\n    UserAuthentication    REG_DWORD    0x0\r\n\r\n",
+    "stderr": ""
+   },
+   "win-lsa-protection": {
+    "exit": 1,
+    "stdout": "\r\n\r\n",
+    "stderr": "ERROR: The system was unable to find the specified registry key or value.\r\n"
+   },
+   "win-lsa-policy": {
+    "exit": 1,
+    "stdout": "\r\n\r\n",
+    "stderr": "ERROR: The system was unable to find the specified registry key or value.\r\n"
+   }
+  }
+ },
+ "controls": {
+  "absent-value": {
+   "exit": 1,
+   "stdout": "\r\n\r\n",
+   "stderr": "ERROR: The system was unable to find the specified registry key or value.\r\n"
+  },
+  "absent-key": {
+   "exit": 1,
+   "stdout": "",
+   "stderr": "ERROR: The system was unable to find the specified registry key or value.\r\n"
+  },
+  "refused-value": {
+   "exit": 1,
+   "stdout": "",
+   "stderr": "ERROR: Access is denied.\r\r\n"
+  }
+ }
+}

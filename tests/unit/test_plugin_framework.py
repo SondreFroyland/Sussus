@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import ssl
-from collections.abc import Mapping
-from contextlib import AbstractAsyncContextManager
+from collections.abc import AsyncIterator, Mapping
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -21,6 +22,7 @@ from sussus.plugins.api import (
     Component,
     HttpResponse,
     NoResult,
+    NotRun,
     Observation,
     Plugin,
     PluginMeta,
@@ -29,10 +31,11 @@ from sussus.plugins.api import (
     WebVisit,
     redact_pairs,
 )
+from sussus.plugins.context import _RecordingSession
 from sussus.plugins.cvss import base_score
 from sussus.plugins.engine import NO_ANSWER_DETAIL, SILENT_PORT_LIMIT, CheckEngine
 from sussus.plugins.loader import BUILTIN_DIR, PluginError, load_dir, load_plugins
-from sussus.plugins.replay import ReplayContext, ReplayMismatch
+from sussus.plugins.replay import ReplayContext, ReplayMismatch, transcript
 from sussus.plugins.safety import plugin_violations
 from sussus.plugins.yaml_plugin import YamlPlugin, YamlSpec, safe_regex
 from sussus.ratelimit.limiter import HostDegradedError
@@ -272,6 +275,7 @@ class FakeContext:
         self.service = service
         self.address = "10.20.0.5"
         self.hostname: str | None = None
+        self.site = ""
         self.hostnames: tuple[str, ...] = ()
         self._responses = responses
         self.requests: list[tuple[str, str]] = []
@@ -343,6 +347,41 @@ async def test_yaml_missing_headers() -> None:
     assert await plugin.run(FakeContext(HTTP, {"/": secure})) == []
     (obs,) = await plugin.run(FakeContext(HTTP, {"/": partial}))
     assert obs.summary == "missing: x-content-type-options"
+
+
+async def test_yaml_silence_is_no_result_and_earlier_paths_stand() -> None:
+    @asynccontextmanager
+    async def silent() -> AsyncIterator[Any]:
+        class Silent:
+            async def read_exactly(self, count: int, *, wait: float | None = None) -> bytes:
+                return b""
+
+        yield Silent()
+
+    ctx = FakeContext(HTTP, {})
+    ctx.tcp = silent  # type: ignore[method-assign]
+    plugin = yaml_plugin(probe={"tcp": {"read": 10}}, match={"body_contains": ["x"]})
+    with pytest.raises(NoResult, match="the server sent nothing"):
+        await plugin.run(ctx)
+
+    class Drops(FakeContext):
+        async def http(self, method: Any, path: str, **kwargs: Any) -> HttpResponse:
+            if path != "/a":
+                raise ConnectionError("ReadTimeout")
+            return HttpResponse("http://10.20.0.5/a", 200, (), b"x")
+
+    plugin = yaml_plugin(
+        probe={"http": {"paths": ["/a", "/b"]}},
+        match={"status": [200]},
+        report={"summary": "{path}"},
+    )
+    with pytest.raises(NoResult, match="no answer to GET /b") as raised:
+        await plugin.run(Drops(HTTP, {}))
+    assert [o.summary for o in raised.value.observations] == ["/a"]
+
+
+def test_what_a_server_says_cannot_steer_the_terminal() -> None:
+    assert NoResult("code \x1b[2J\n\u202eok").detail == "code ?[2J??ok"
 
 
 def test_yaml_spec_needs_exactly_one_probe() -> None:
@@ -601,6 +640,21 @@ async def test_a_per_host_check_that_cannot_tell_moves_on(why: Exception) -> Non
     assert len(result.notes) == 2
 
 
+async def test_a_per_host_answer_whose_finding_was_lost_settles_nothing() -> None:
+    smb = (Service(port=139, name="netbios-ssn"), Service(port=445, name="microsoft-ds"))
+
+    class Broken(Plugin):
+        meta = meta(id="per-host", applies_to={"ports": [139, 445]}, per_host=True)
+
+        async def run(self, ctx: ProbeContext) -> list[Observation]:
+            if ctx.service.port == 139:
+                raise NoResult("cannot tell")
+            return [Observation(summary="x", cvss_v31="CVSS:3.1/AV:X")]
+
+    result = await engine(Broken()).check_host(Host(address="10.20.0.5", services=smb))
+    assert [(r.port, r.status) for r in result.checks] == [(139, "no_result"), (445, "error")]
+
+
 async def test_a_plugin_error_on_an_earlier_port_stays_visible() -> None:
     smb = (Service(port=139, name="netbios-ssn"), Service(port=445, name="microsoft-ds"))
 
@@ -615,6 +669,26 @@ async def test_a_plugin_error_on_an_earlier_port_stays_visible() -> None:
     result = await engine(Buggy()).check_host(Host(address="10.20.0.5", services=smb))
     assert [(r.port, r.status) for r in result.checks] == [(139, "error"), (445, "ran")]
     assert result.notes == ["per-host on 10.20.0.5:139: plugin error (KeyError)"]
+
+
+async def test_a_check_with_nothing_to_ask_did_not_run() -> None:
+    # Recorded, but nothing was sent: no run, no note, and no word on whether the port
+    # answers. Three refused checks silence it, also with such a check between them.
+    refused = [Raising(ConnectionRefusedError(), f"refused-{i}") for i in range(3)]
+    named = Raising(NotRun("needs a name\x1b[2J"), "needs-name")
+    result = await engine(*refused[:2], named, refused[2], Finds()).check_host(
+        Host(address="10.20.0.5", services=(HTTP,))
+    )
+    assert [(r.plugin_id, r.status) for r in result.checks] == [
+        ("refused-0", "no_result"),
+        ("refused-1", "no_result"),
+        ("needs-name", "not_run"),
+        ("refused-2", "no_result"),
+        ("test-plugin", "no_result"),
+    ]
+    assert result.checks[2].detail == "needs a name?[2J"
+    assert result.runs == 3
+    assert not any("needs-name" in note for note in result.notes)
 
 
 async def test_what_a_check_found_before_it_had_to_stop_is_kept() -> None:
@@ -714,6 +788,8 @@ async def test_component_findings_name_the_check_that_found_the_component() -> N
         ("test-plugin", ""),
         ("cve-version-match", "test-plugin"),
     ]
+    # Both name the product, so that the diff can tell this one is gone from the page.
+    assert [f.component for f in result.findings] == ["npm:jquery", "npm:jquery"]
 
 
 async def test_replay_raises_an_error_recorded_mid_session() -> None:
@@ -727,6 +803,62 @@ async def test_replay_raises_an_error_recorded_mid_session() -> None:
     ctx = ReplayContext(data)
     with pytest.raises(OSError, match="ConnectionResetError"):
         await TranscriptPlugin(b"PING\r\n").run(ctx)
+
+
+@pytest.mark.parametrize("error", [ConnectionResetError, BrokenPipeError, TimeoutError])
+async def test_replay_raises_the_error_a_check_reads_as_an_answer(error: type[OSError]) -> None:
+    data = recorded(b"PING\r\n")
+    data["events"] = [{"type": "tcp", "steps": [], "error": error.__name__}]
+    with pytest.raises(error):
+        await TranscriptPlugin(b"PING\r\n").run(ReplayContext(data))
+
+
+async def test_replay_does_not_keep_a_timeout_past_the_next_read() -> None:
+    wait = {"op": "read", "max": 10}
+    data = recorded(b"PING\r\n")
+    data["events"][0]["steps"] = [
+        {**wait, "data": "", "timed_out": True},
+        {**wait, "error": "ConnectionResetError"},
+    ]
+    async with ReplayContext(data).tcp() as session:
+        assert await session.read(10) == b"" and session.timed_out
+        with pytest.raises(ConnectionResetError):
+            await session.read(10)
+        assert not session.timed_out
+
+
+async def test_a_replay_gives_the_same_verdict_on_answers_in_the_applications_place() -> None:
+    def answer(status: int) -> dict[str, Any]:
+        response = {"url": "http://10.20.0.30/", "status": status, "headers": [], "body": "",
+                    "truncated": False, "blocked_redirect": None}  # fmt: skip
+        return {"type": "http", "method": "GET", "path": "/", "headers": {},
+                "follow_redirects": False, "response": response}  # fmt: skip
+
+    data = recorded(b"") | {"events": [answer(200), answer(503)], "web_exclude": ["/admin"]}
+    ctx = ReplayContext(data)
+    await ctx.http("GET", "/")
+    assert ctx.http_gap == ""
+    await ctx.http("GET", "/")
+    assert ctx.http_gap == "HTTP 503 to 1 of 2 requests"
+    assert ctx.web_exclude == ("/admin",)
+    kept = transcript("x", "10.20.0.30", (), REDIS, [], ("/admin",))
+    assert ReplayContext(kept).web_exclude == ("/admin",)
+    assert "web_exclude" not in transcript("x", "10.20.0.30", (), REDIS, [])
+
+
+async def test_a_call_cut_by_the_time_limit_is_recorded_as_a_timeout() -> None:
+    class Hangs:
+        timed_out = False
+
+        async def read(self, max_bytes: int = 4096, *, wait: float | None = None) -> bytes:
+            await asyncio.sleep(60)
+            return b""
+
+    steps: list[dict[str, Any]] = []
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(0.01):
+            await _RecordingSession(Hangs(), steps).read(10)  # type: ignore[arg-type]
+    assert steps == [{"op": "read", "max": 10, "error": "TimeoutError"}]
 
 
 async def test_a_port_that_never_answers_stops_getting_checks() -> None:

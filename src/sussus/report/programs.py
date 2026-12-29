@@ -17,7 +17,7 @@ from typing import Any, Final, Literal
 from sussus.findings.models import CheckRun, Finding, ProgramSeen, Severity
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.plugins.programs import PRODUCT_CHECK, Outcome
-from sussus.report.model import ReportData, ReportFinding
+from sussus.report.model import ReportData, ReportFinding, kev_known
 from sussus.report.packages import EPSS_OPEN, LISTED, RATED
 
 # Host, proto, port (0: none), product and version: two sites on one port can show the
@@ -34,7 +34,7 @@ class ProgramSummary:
     name: str
     version: str
     matches: int
-    kev: int
+    kev: int | None  # None: not known, CISA's catalogue was not in the database
     epss_high: int  # those with an EPSS of at least EPSS_OPEN
     highest: Severity | None  # None when none is rated
     clean_version: str  # "": the data names no version that is free of them all
@@ -73,7 +73,7 @@ def program_summaries(report: ReportData) -> list[ProgramSummary]:
         where = place(item.finding)
         if where is not None:
             groups.setdefault(where, []).append(item)
-    summaries = []
+    summaries, known = [], kev_known(report)
     for items in groups.values():
         first = items[0].finding
         assert first.matched is not None
@@ -87,7 +87,7 @@ def program_summaries(report: ReportData) -> list[ProgramSummary]:
                 name=first.matched.name,
                 version=first.matched.version,
                 matches=len(items),
-                kev=sum(1 for i in items if i.finding.kev),
+                kev=sum(1 for i in items if i.finding.kev) or (0 if known else None),
                 epss_high=sum(1 for i in items if (i.finding.epss or 0) >= EPSS_OPEN),
                 highest=next((s for s in RATED if s in ratings), None),
                 clean_version=first.matched.clean_version,
@@ -109,7 +109,7 @@ _ACCESS: Final[tuple[tuple[Access, frozenset[str]], ...]] = (
     ("closed", frozenset({Outcome.SAFE})),
 )
 _ORDER: Final[tuple[Access, ...]] = (*(word for word, _ in _ACCESS), "not_checked")
-# Programs that a check of the whole port tells of, older than those in plugins/programs.py.
+# Programs that a check of the engine's own tells of, older than those in plugins/programs.py.
 PORT_CHECKS: Final = {
     "Apache CouchDB": "couchdb-no-auth",
     "Apache Solr": "solr-no-auth",
@@ -135,6 +135,18 @@ def _port_access(run: CheckRun | None, found: bool) -> Access:
     if run is None or run.status == "not_run":
         return "not_checked"
     return "closed" if run.status == "ran" else "cannot_tell"
+
+
+def _says_of(
+    f: Finding, places: list[ProgramSeen], port_check: str | None, named: set[str]
+) -> bool:
+    """Whether ``f`` says who gets into the program seen at ``places``. One of the older
+    checks at a name (or the address) where nothing named a program counts for each program
+    of the port."""
+    if port_check is not None and f.plugin_id == port_check:
+        at = set(f.sites or ("",))
+        return not at.isdisjoint(p.site for p in places) or at.isdisjoint(named)
+    return any(p.site in f.sites and f.plugin_id in p.checks for p in places)
 
 
 @dataclass(frozen=True, slots=True)
@@ -243,31 +255,36 @@ def program_rows(report: ReportData) -> list[ProgramRow]:
         for c in report.components
         if c.version and ranges
     }
-    runs: dict[tuple[str, str, int | None, str], CheckRun] = {
-        (r.host, r.proto, r.port, r.plugin_id): r for r in report.check_runs
+    runs: dict[tuple[str, str, int | None, str, str], CheckRun] = {
+        (r.host, r.proto, r.port, r.plugin_id, r.site): r for r in report.check_runs
     }
+    named: dict[tuple[str, str, int | None], set[str]] = {}  # where some program was named
+    for one in report.programs:
+        if one.program:
+            named.setdefault((one.host, one.proto, one.port), set()).add(one.site)
     rows = []
     for key in dict.fromkeys([*matched, *suppressed, *seen]):
         places = seen.get(key, [])
         name = places[0].program if places else names[key]
-        words = [access(one) for one in places]
-        shown = min(words, key=_ORDER.index) if words else None
         port_check = PORT_CHECKS.get(name) if places else None
         weak = [
             item
             for item in report.all_findings()
             if (item.finding.host, item.finding.proto, item.finding.port) == key[:3]
-            and (
-                item.finding.plugin_id == port_check
-                or any(
-                    one.site in item.finding.sites and item.finding.plugin_id in one.checks
-                    for one in places
-                )
-            )
+            and _says_of(item.finding, places, port_check, named.get(key[:3], set()))
         ]
+        if port_check is not None:
+            open_at = {site for item in weak for site in item.finding.sites or ("",)}
+            words = [
+                _port_access(runs.get((*key[:3], port_check, p.site)), p.site in open_at)
+                for p in places
+            ]
+        else:
+            words = [access(p) for p in places]
+        shown = min(words, key=_ORDER.index) if words else None
+        if port_check is not None and weak:
+            shown = "open"
         access_sites = tuple(p.site for p, word in zip(places, words, strict=True) if word == shown)
-        if port_check is not None:  # it does not tell the names of the host apart
-            shown, access_sites = _port_access(runs.get((*key[:3], port_check)), bool(weak)), ()
         # A vulnerability of two versions on one port is one finding, counted for one of them.
         shared = any(other[:4] == key[:4] and other != key for other in (*matched, *suppressed))
         rows.append(

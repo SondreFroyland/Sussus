@@ -23,6 +23,7 @@ from sussus.plugins.api import (
     Confidence,
     HttpResponse,
     LocalizedText,
+    NoResult,
     Observation,
     Plugin,
     PluginMeta,
@@ -102,7 +103,13 @@ class DirectoryListing(Plugin):
     async def run(self, ctx: ProbeContext) -> list[Observation]:
         found: list[Observation] = []
         for path in PATHS:
-            response = await ctx.http("GET", path)
+            try:
+                response = await ctx.http("GET", path)
+            except OSError as exc:
+                if not found:
+                    raise
+                # What the earlier paths showed stands.
+                raise NoResult(f"no answer to GET {path} ({type(exc).__name__})", found) from exc
             server = self.listing_server(response)
             if server is None:
                 continue

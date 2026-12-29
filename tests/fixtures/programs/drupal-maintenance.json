@@ -197,7 +197,7 @@
   },
   "checks": {
    "": {
-    "drupal-setup-open": "safe"
+    "drupal-setup-open": "cannot_tell"
    }
   },
   "note": "Drupal 12.0, installed, in maintenance mode."

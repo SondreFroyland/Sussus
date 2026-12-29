@@ -8,7 +8,9 @@ URL". A controller without Overall/Read for anonymous refuses the request
 job configurations, build history and console logs (where credentials often
 leak) are open to anyone. The root document's ``useSecurity`` field (seen in
 the lab recording of 2.580.3) is false when security is switched off, which
-makes anonymous an administrator with the script console.
+makes anonymous an administrator with the script console. A job takes about 180
+bytes, and ``useSecurity`` comes after the jobs, so the check reads up to
+``MAX_ROOT``; a longer answer is ``NoResult``.
 Sources: jenkins.io/doc/book/using/remote-access-api/ and
 jenkins.io/doc/book/security/access-control/ (read 2026-12-03).
 """
@@ -21,6 +23,7 @@ from sussus.plugins.api import (
     AppliesTo,
     Confidence,
     LocalizedText,
+    NoResult,
     Observation,
     Plugin,
     PluginMeta,
@@ -29,6 +32,7 @@ from sussus.plugins.api import (
     fingerprint,
 )
 
+MAX_ROOT = 4 * 1024 * 1024
 UNSECURED = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
 
 
@@ -97,9 +101,11 @@ class JenkinsAnonymousRead(Plugin):
     )
 
     async def run(self, ctx: ProbeContext) -> list[Observation]:
-        response = await ctx.http("GET", "/api/json")
+        response = await ctx.http("GET", "/api/json", max_body=MAX_ROOT)
         version = response.header("x-jenkins")
         found = root_info(response.body) if response.status == 200 and version else None
+        if found is None and version and response.status == 200 and response.truncated:
+            raise NoResult("Jenkins listed its jobs without a login, too many to read to the end")
         if found is None or version is None:
             return []  # 403 without anonymous read, or not Jenkins
         info, jobs = found

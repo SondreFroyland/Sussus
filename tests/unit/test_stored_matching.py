@@ -4,17 +4,21 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Iterator
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any, Literal
 
 import pytest
 
 from sussus.discovery.models import Host, Service
 from sussus.findings.models import ComponentSeen, Finding, Severity
+from sussus.matching import stored
+from sussus.matching.distro import HostMatch
 from sussus.matching.stored import component_of, derive, fingerprint, match_components
 from sussus.plugins.api import Component
 from sussus.scan.runner import ScanSummary
 from sussus.service.scan import finalize_findings
+from sussus.ssh.inventory import CommandRun, SshHostResult
 from sussus.store.db import SCHEMA_VERSION, EngagementStore
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.models import KevEntry, Metric
@@ -82,6 +86,21 @@ def test_a_stored_scan_gives_its_own_findings_again(tmp_path: Path, filled: Vuln
         assert found.model_copy(update=times) == kept[key]
 
 
+def test_only_the_copies_of_one_check_are_one(filled: VulnDb) -> None:
+    """``web-product`` lists no names on its findings, and a list would make it a program's
+    own weakness in ``sussus diff``."""
+    row = {"plugin_id": "web-app-versions"}
+    named = [
+        seen(version, **row).model_copy(update={"sites": (site,)})
+        for site, version in (("a.test", "9.5.1"), ("b.test", "9.5.2"))
+    ]
+    (found,) = match_components(filled, NOW, [HOST], named, None)
+    assert (found.sites, found.hostname) == (("a.test", "b.test"), "b.test")
+    assert found.matched is not None and found.matched.version == "9.5.2"
+    (found,) = match_components(filled, NOW, [HOST], [*named, seen()], None)
+    assert (found.via, found.sites) == ("web-product", ())
+
+
 def test_new_data_gives_a_new_finding_without_a_scan(tmp_path: Path, filled: VulnDb) -> None:
     scan = finished(tmp_path / "e.sqlite", filled)
     add(filled, "CVE-2026-9001", nvd("grafana", "grafana", end_incl="9.5.2"))
@@ -96,6 +115,41 @@ def test_new_data_gives_a_new_finding_without_a_scan(tmp_path: Path, filled: Vul
     # The store is as it was: this only reads.
     assert store.findings(scan) == sorted(store.findings(scan), key=lambda f: f.id)
     assert {f.cve[0] for f in store.findings(scan)} == old.keys()
+
+
+def test_equal_logins_are_matched_once(filled: VulnDb, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ninety nights of a host give the same record but for how long each command took. For a
+    Windows host the month of the login counts (Extended Security Updates)."""
+    asked: list[str] = []
+
+    def windows(*_: Any) -> tuple[HostMatch, None]:
+        asked.append("windows")
+        return HostMatch(), None
+
+    def linux(*_: Any) -> HostMatch:
+        asked.append("linux")
+        return HostMatch()
+
+    monkeypatch.setattr(stored, "windows_match", windows)
+    monkeypatch.setattr(stored, "host_findings", linux)
+    memo: stored.Memo = {}
+    platforms: tuple[Literal["windows", "posix"], ...] = ("windows", "posix")
+    for platform in platforms:
+        for month, day in ((11, 29), (11, 30), (12, 1)):
+            run = CommandRun("uname", 0, seconds=day / 100)
+            login = SshHostResult("192.0.2.10", "ok", platform=platform, commands=[run])
+            derive(
+                filled,
+                NOW,
+                hosts=[],
+                findings=[],
+                components=[],
+                runs=[],
+                ssh_records=[login.record()],
+                read=datetime(2026, month, day, tzinfo=UTC),
+                memo=memo,
+            )
+    assert asked == ["windows", "windows", "linux"]
 
 
 def test_only_the_services_asked_for_are_matched(filled: VulnDb) -> None:

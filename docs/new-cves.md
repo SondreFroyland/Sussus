@@ -84,7 +84,9 @@ What a thing is, for each kind of data the store holds:
 | A program without a version | only a new KEV entry for that program: "check it by hand". Always *listed* |
 | Packages read over SSH | an update that fixes a CVE and is not installed, also when the package already had an open finding |
 | Packages read over SSH, no update yet | a CVE in KEV that the distribution lists as open for an installed package; again when the update is out |
-| A Windows version | a KEV entry for that release, one line for all the Windows machines. *Listed* only: Sussus cannot see whether this month's update is installed. A Windows 11 24H2 machine would have had 7 in six months, most of them on the day the update came out. For a release that no longer gets updates it is *exploited*, but only what entered KEV after the updates ended |
+| The updates of a Windows host, read over SSH ([`ssh-windows.md`](ssh-windows.md)) | a flaw that an update fixes and the host lacked; again when it enters KEV. An update that came out after the login is *listed* only: Windows may have installed it by itself since, and Sussus cannot see that |
+| An OpenSSH server for Windows without its updates | a flaw of that server |
+| A Windows version | a KEV entry for that release that no login to the host has answered, one line for all the Windows machines. *Listed* only: Sussus cannot see whether this month's update is installed. A Windows 11 24H2 machine would have had 7 in six months, most of them on the day the update came out. For a release that no longer gets updates it is *exploited*, but only what entered KEV after the updates ended |
 | An operating system or program with an end-of-life date | the date has passed |
 
 Three of five new matches had no rating, and that is normal now: NVD gives many CVEs no score at all. Of 400
@@ -94,7 +96,11 @@ records from the CVE List, 389 had one.
 printed with `--all`. One exception: a risk you accepted before it was exploited is told once when it enters KEV, since
 that changes what you accepted. Accept it again after that, and it stays silent. The output says how many findings a
 decision holds back. A package has one finding, whatever is wrong with it, so a false positive on a package also holds
-back what is found in that package later.
+back what is found in that package later. The three findings on what a Windows host lacks (`windows-update-missing`,
+`windows-dotnet-missing`, `windows-openssh-outdated`) are different: a decision on one, also a false positive, holds
+until another of its flaws is exploited, or a scan reads another build or version. That makes a new finding. It tells
+the exploited flaw and what the decision had held back, and must be decided again
+([`ssh-windows.md`](ssh-windows.md), question 3).
 
 ## 4. How false news is kept out
 
@@ -114,6 +120,21 @@ A tool that calls every day must be right, or it is switched off.
   longer has the program, because it comes from nginx.org now for example.
 - **Machines that update themselves.** The package list is from the day of the scan. If it has `unattended-upgrades`,
   `dnf-automatic` or `yum-cron`, a new update is listed with "probably done by now", unless it is exploited.
+- **A Windows host that was logged in to.** The build and the list of updates from the day of the login decide
+  (`matching/windows_missing.py`), as they do in a scan. Nothing in them tells whether the host installs updates by
+  itself, so an update that came out on the day of the login or later is listed with "Windows may have installed the
+  update since", also when the flaw is exploited. It counts in the host's mark as `possible`. A flaw that the scan
+  itself had named is told as exploited the day it enters KEV, and so is an older update that the host lacked. The
+  day is the patch day, the second Tuesday, of the month that the update belongs to. That is not always the month of
+  the document that names the flaw: Microsoft's fix can come later than the document, and a document can name a flaw
+  that an older update fixed. For an update beside the month's own, the data gives no day: when the host had that
+  month's own update, and was read in that month, Sussus takes the extra one to be from after the login. A host that
+  was read between the two and did not have the month's own is told of the extra one as if it had been out. What the login
+  answered of the network's guesses stays answered: neither the same scan nor another one without a login brings a
+  guess back. The same goes for the flaws of an OpenSSH server for Windows, which only a login can tell. When the host
+  key is another one, the address can be another machine, and what the old login said of the server no longer counts. All the
+  updates a host lacks are one finding, whose id names the build and the exploited flaws. What was told is remembered
+  by host and check, so a new id tells nothing twice.
 - **A CVE that needs another component, or another edition.** NVD says so for some matches. Those are *listed*, never
   more. OpenSSH's CVE-2026-123158 entered KEV on 9 November and affects only systems like Alpine, but it matches the
   version on every Linux machine.
@@ -125,8 +146,10 @@ A tool that calls every day must be right, or it is switched off.
 - **A program that was updated or removed.** Every scan of the last 90 days counts, not only the newest, because a
   quick scan of a few ports says nothing about the rest. An older scan's match is dropped as soon as a newer scan
   closes it, with the rules of `diff` (`report/diff.py`): the port is closed, another version was read, the package
-  was upgraded. "Not re-tested" keeps the match, with its date. A program that comes back in the old version is news
-  again.
+  was upgraded. The rule about a scan whose database lacked a source is left out, since every scan is matched with the
+  data of today here. "Not re-tested" keeps the match, with its date, unless the newer scan has it in another finding:
+  a guess about Windows that a check has confirmed since, or the same one on another port. A program that comes back in
+  the old version is news again.
 - **A CVE that is taken back.** When a CVE is rejected or its versions are corrected, the match ends: it leaves the
   output, the report and the host's mark. When a whole source is missing, after the database was made again for
   example, nothing that came from it ends: the output says that the source was there before, and what it said stands.
@@ -158,7 +181,8 @@ added first, and the weekly real-world check now looks for the next such move
 - **Cost.** A real run one day after the first sync, with NVD, KEV, EPSS, end of life and JavaScript and a scan of 45
   addresses, took 7 seconds in all, and NVD's part was 3 MB. The CVE List publishes 4 to 8 MB a day. The distributions
   publish whole files, 308 MB in all, each fetched again when one record in it has changed. If all of them changed
-  every day that is up to 9 GB a month, and two to three minutes a day; how often they do was not measured. Ubuntu's
+  every day that is up to 9 GB a month, and two to three minutes a day; how often they do was not measured.
+  Microsoft's documents are fetched one by one when their date has moved: 177 MB in one week of December. Ubuntu's
   76 MB used to be fetched every time. Now the server is asked whether the file has changed: 2 minutes and 7 seconds
   the first time, 0.9 seconds the next.
 - **The CVE List is what makes it quick.** NVD had version ranges for 59 % of the CVEs from July and 14 % of those from
@@ -176,9 +200,15 @@ added first, and the weekly real-world check now looks for the next such move
   left out.
 
 **A scheduled scan** ([`scheduled-scans.md`](scheduled-scans.md)) uses the same rule for news: a known finding whose CVE
-enters KEV is told, a package that gets a second, exploited CVE is told, and what `watch` has told is not told again.
-The schedule's own `min_severity` still holds for the rest. An exploited CVE that has no update yet is told by the daily
-comparison only, since it is no finding of a scan. So a schedule alone is not enough: let `db sync --watch` run as well.
+enters KEV is told, a package that gets a second, exploited CVE is told, and what `watch` has told is not told again,
+except at a name of the host where it was not then.
+The schedule's own `min_severity` still holds for the rest. What a run holds back, because its login told less than an
+earlier one, is in no notice of the schedule until a login can judge it ([`scheduled-scans.md`](scheduled-scans.md),
+section 3). `watch` does not bring back a guess that a login had answered either. It does tell what follows from the
+last login itself, such as support that has ended since. A run that died before its notice has told nothing. When a run
+had no database, the next one with a database compares with the last run before it that had one, so a CVE that entered
+KEV in between is told. An exploited CVE that has no update yet is told by the daily comparison only, since it is no
+finding of a scan. So a schedule alone is not enough: let `db sync --watch` run as well.
 
 ## 6. Where it is shown
 
@@ -194,7 +224,7 @@ comparison only, since it is no finding of a scan. So a schedule alone is not en
 - **The mark for the host** counts both, with the number and the date beside the other reasons, in the report, `sussus
   verdict` and the web UI. An accepted risk counts, as one of the scan's own does; a false positive does not. What a
   machine has probably installed by itself counts only when it is exploited, and then as `possible`, beside what the
-  scan itself confirmed. What a newer scan did not see is only listed, and does not count.
+  scan itself confirmed. An update that came out after the login to a Windows host always counts, as `possible`. What a newer scan did not see is only listed, and does not count.
 - **`diff`** marks a new finding that `watch` told about before the newer scan, with the date.
 - **The scan page** in the web UI has the same list as the report.
 
@@ -271,6 +301,7 @@ Given on 2026-12-27: every recommendation.
 3. **May a client's engagement be compared after its window has closed?** No. Nothing is sent to the client, but using
    their data after the assignment is a question for the agreement.
 4. **Should an accepted risk come back when it starts to be exploited?** Yes, once. False positives never.
+   (The three findings on what a Windows host lacks follow another answer: section 3.)
 5. **Should what is found after a scan count in the report's mark for the host?** Yes, with the date beside it.
 
 ## 13. What differs from the note as approved
@@ -334,3 +365,16 @@ The fixes of that round were checked by three reviewers more, who had ten findin
 
 **Not covered.** When one distribution's source has never been fetched, its packages are not compared, and the output
 names the source under "Never fetched". It does not say which hosts that concerns.
+
+**Windows, on a host with a login.** The comparison uses what the login read, however old it is, up to 90 days. It cannot
+see:
+
+- whether an update that came out after the login is installed. A desktop notice never comes of one, also when it is
+  against an exploited flaw. The next scan with a login tells it, with the rating it has;
+- whether the host has restarted, moved to another release or got another edition since;
+- whether the host gets Extended Security Updates, when support ended after the login: the end of support is told, and
+  the line does not say which hosts have them.
+
+When source `msrc` has never been fetched, the updates are not judged, and the output names it under "Never fetched".
+When it was there before and is missing now, or is older than what the scan had, the scan's own answers stand.
+None of this was run against a real Windows host: the tests use Microsoft's own rows and stored logins.

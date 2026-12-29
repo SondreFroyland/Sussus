@@ -2,7 +2,12 @@
 
 Sends one read-only command, ``INFO server``, which reports the server version
 and nothing about the stored data. An unauthenticated server answers with a
-bulk string; a protected one answers ``-NOAUTH``.
+bulk string; a protected one refuses (``REFUSED``). Any other error ("max
+number of clients reached", "unknown command": INFO is renamed) and no answer
+say nothing about the password: ``NoResult``. So does ``-NOPERM``: a default user
+that needs a password answers ``-NOAUTH`` to everything, so this one was let in
+without one, but INFO is not among the commands it may run (seen with Redis 7.0
+after ``ACL SETUSER default -@dangerous``, which leaves the data open).
 """
 
 from __future__ import annotations
@@ -16,10 +21,13 @@ from sussus.plugins.api import (
     PluginMeta,
     ProbeContext,
     Severity,
+    answers_in_tls,
     redact_pairs,
 )
 
 REQUEST = b"INFO server\r\n"
+# requirepass or ACL, protected mode, and requirepass before Redis 2.8.
+REFUSED = ("-NOAUTH", "-DENIED", "-ERR operation not permitted")
 
 
 class RedisNoAuth(Plugin):
@@ -66,7 +74,19 @@ class RedisNoAuth(Plugin):
         text = reply.decode("utf-8", "replace")
         # A bulk-string reply that is Redis INFO output: the command was executed.
         if not (text.startswith("$") and "redis_version:" in text):
-            return []
+            if not reply:
+                return self.no_answer(ctx.service, "no answer to INFO server")
+            if answers_in_tls(reply):
+                return self.no_answer(ctx.service, "the port wants TLS; asked without it")
+            if text.startswith("-NOPERM"):
+                return self.no_answer(
+                    ctx.service,
+                    "the default user needs no password, but may not run INFO server",
+                )
+            if text.startswith(("-", "$")) and not text.startswith(REFUSED):
+                line = "".join(c for c in text.split("\r\n", 1)[0] if c.isprintable())
+                return self.no_answer(ctx.service, f"INFO server was answered with {line[:80]!r}")
+            return []  # refused, or not Redis
         version = next(
             (line.split(":", 1)[1].strip() for line in text.splitlines()
              if line.startswith("redis_version:")),

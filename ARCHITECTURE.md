@@ -1604,9 +1604,9 @@ Versions matched against known vulnerabilities:
   page that answers 200 (in up to eight same-origin scripts it may fetch): when it ran and
   reported nothing, the library is normally gone and its matches close (final review:
   otherwise removing jQuery 1.x would never close its CVEs). A start page that no longer
-  answers 200 (a login redirect, a 503 during maintenance), or a library moved to a ninth or
-  refused script, closes them too: the check cannot yet report "no result" without an
-  exception; accepted. A via finding
+  answers 200 (a login redirect; not a 503 during maintenance since 2026-12-27, see "No
+  answer is not nothing found"), or a library moved to a ninth or
+  refused script, closes them too: accepted. A via finding
   without a component (version unreadable this time) still closes the match: accepted,
   rare, and visible in the newer scan's evidence.
 
@@ -3574,7 +3574,7 @@ MSYS2's SSH server on the same machines (`uname` answers `MSYS_NT-10.0-20348` an
 **What was built.** `ssh.inventory.ssh_gaps` gives at most one gap per host, from the scan's SSH records and the hosts it was to log in to: those queued for the SSH stage and those the stored SSH plan names. The assessment and the Coverage gaps section both use it.
 
 - **`ssh_no_login`:** the record's status is not `ok`. A status that a later version adds counts too. Also a listed host the scan has no result for (down, not resolved, port scan failed): it has no level, but Coverage gaps names it. Of a listed network only the addresses discovery found up count, since most are unused. Of a name each address counts, except an unreachable one of the other IP version: that is normally the machine already read.
-- **`ssh_incomplete`:** the host was scanned, but its SSH run did not finish or was never started. Four cases (a fifth, a Windows host after a whole login, is in the entry above):
+- **`ssh_incomplete`:** the host was scanned, but its SSH run did not finish or was never started. Four cases:
   - a command failed, and the ones after it were skipped;
   - the package list was not read, or only in part (operating system not known, a Windows host behind another SSH server, output cut, non-zero exit);
   - the module streams were not read (`rpm-modules` cut or non-zero exit), so no module package was matched;
@@ -3637,9 +3637,9 @@ MSYS2's SSH server on the same machines (`uname` answers `MSYS_NT-10.0-20348` an
 
 **The scope is not wider.** The guard's rules are unchanged: the name must be listed, the address must be private, and exclusions and the time window come first. The name counts for one address: in the HTTP client for the literal address in the caller's URL. A redirect to another address or name is judged on its own, also after a hop through a listed host.
 
-**The requests are the same.** `scope_name` is never sent: `Host` stays the address and there is no SNI. Sending the name would change what the checks see on every host that has one, and findings would differ from earlier scans.
+**The requests are the same.** `scope_name` is never sent: `Host` stays the address and there is no SNI. Sending the name would change what the checks see on every host that has one, and findings would differ from earlier scans. (Since 2026-12-27 the checks ask once more by a name that the server itself sends them to: "A server that sends everyone to its own name".)
 
-**Name-based virtual hosts, not built.** A check that asks for a site by name at the scanned address needs a client that pins the request to that address. The rule for it: the address must be in scope by itself or through `scope_name`, the name the scan resolved it from. The host in the URL never authorises the address, because a page, a redirect or a certificate may have chosen it.
+**Name-based virtual hosts.** Built on 2026-12-27 (`address=`, see that entry). A check that asks for a site by name at the scanned address needs a client that pins the request to that address. The rule for it: the address must be in scope by itself or through `scope_name`, the name the scan resolved it from. The host in the URL never authorises the address, because a page, a redirect or a certificate may have chosen it.
 
 **Effect on earlier scans.** A host in scope only by name that an Nmap scan called down was not scanned. A resume does not redo its discovery, so it needs a new scan.
 
@@ -3741,6 +3741,37 @@ Then it lists the engagement's `web.targets`, when there are any.
 **Checked.** Unit tests: the HTML report in both languages with web testing off by profile, lowered, without the intrusive probes, with web testing on, and without a `web` section; the JSON value for every built-in profile and three custom ones; a `tls` and a `quick` scan through the CLI against a web server on 127.0.0.1. Not run in the lab.
 
 **Reviewed** (three readers, each finding reproduced by a second one). The text for level `active` said that Sussus submits no forms. It does fill in GET forms at that level (`web/probes.py`), and a scan reported cross-site scripting in such a form beside that sentence; both languages now say POST. A long URL among the listed applications ran off the page and shrank the printed report: paragraphs wrap now. Tests were added for the full text of every line, for web testing and SSH taken away together, and for these lines beside a check that gave no answer.
+
+### Packages compared with nothing are a coverage gap (2026-12-26)
+
+**Why.** After a whole SSH login the assessment took for granted that the packages had been compared with the distribution's advisories. When there was nothing to compare them with, the host was still "most likely not vulnerable", and Coverage gaps could say "Every check that applied to a service ran and gave an answer". Reproduced through `finalize_findings` and `build_report` in four cases: Debian without a vulnerability database (checks on, and checks off), Debian with an empty database, and Fedora, which has no advisory source. With the checks off, nothing at all had judged the host: the exception in `scan_stage_gaps` for a host that a login read (the entry "Checks that did not finish are a coverage gap") rested on the same assumption.
+
+**What was built.** A gap of its own, `ssh_not_matched`, from `ssh.inventory.ssh_gaps`: the login is `ok` and the run finished, but the host record's `matching` is missing or its `data` is not true. `ssh.inventory.not_matched` gives the reason, and the update cell in the SSH table shows the same text:
+
+- **`no_database`:** the scan had no vulnerability database (`vulndb: null` in `scan_info`). The cell was empty before.
+- **`matching_not_run`:** no result, although nothing says that the database was missing. The scan was killed before the matching, the matching failed (a damaged database), or the scan is older than the matching.
+- **`no_advisory_source`:** Sussus has no source for the distribution or the version.
+- **`no_advisory_data`:** there is a source, but the database has nothing for the release: it is empty, or that source was never synced.
+
+A login that did not happen or did not finish keeps its own reason; a host has at most one SSH gap. A Windows host never gets this one: after a whole login it has `windows_updates` (the entry "Windows hosts over SSH: login, eight commands, end of life"), with or without a database.
+
+**Consequence: a distribution without a source is always at least "somewhat vulnerable"** (owner's decision). This holds for Fedora, CentOS and CentOS Stream, Oracle Linux, Amazon Linux, derivatives such as Raspbian, and Debian testing and unstable, which have no `VERSION_ID`. A new scan or `sussus db sync` does not change it, and neither does a fully updated host. Only the operator can set the lower level, per scan, with `sussus verdict`. The alternative was to name the host in Coverage gaps and leave the level alone, as for SSH turned off by the profile. It was not chosen: there the operator asked for less, while here the operator asked for the packages to be judged and Sussus could not do it.
+
+**Also changed in the report.** The text on how packages are matched, under the SSH table, is shown only when at least one host's packages were. It said "Installed packages were matched against the distribution's own advisories" also when none were. For a package list that was not read whole, the cell now says so; it used to say "no advisory data for this release".
+
+**Effect.**
+
+- The reason leads to "somewhat vulnerable". A firm serious finding still decides first, and the operator's level still holds.
+- Levels are computed when shown, so an old scan's report changes when it is made again. A scan without a database keeps the gap until a new scan is made after `sussus db sync`. `sussus watch` compares its packages with newer data too, and what that finds counts beside the gap (entry "New vulnerabilities without a new scan, P4"); that it finds nothing does not close the gap.
+- JSON: one new reason key; `format_version` stays 1.
+
+**Known limits.**
+
+- `data` says that the database has rows for the release, not that they are complete or fresh. An outdated source is stated under "Vulnerability data", and it is no gap.
+- Module packages whose stream the advisories do not name are counted in the host's notes (`modules_not_checked`), and they are no gap.
+- Only SSH hosts are covered. For a host without a login, a missing database is stated in the summary and under "Vulnerability data", and it does not change the level.
+
+**Checked.** `tests/unit/test_ssh_not_matched.py`: the login through the real runner against a fake SSH server, then `finalize_findings` with a real small database. It has the four cases above, Debian without `VERSION_ID`, a damaged database, a package list that was cut, a host whose packages were compared (no gap, with the checks on and off), and a scan without a database that `sussus watch` compared later. It looks at the level, the JSON export and the HTML report in both languages. The gap tests fail when the fix is taken out. The shared fakes in the other SSH tests now carry a `matching` record, as `finalize_findings` leaves it. Not verified: the lab, a real Fedora host.
 
 ### web-product reads versions, and their CVEs follow (2026-12-26)
 
@@ -3933,7 +3964,7 @@ Everything else raises `NoResult` with the reason: silence for 10 seconds, an an
 
 - A host with only port 139 open, or scanned without 445, gets a coverage gap when Nmap does not list SMBv1.
 - A filter that resets the connection, or closes it, looks like a server without SMBv1. For `smb-ms17-010` that also removes the guesses.
-- An answer of one to three bytes followed by a reset counts as a reset without an answer, in both checks: `read_exactly` loses what it had read when the connection is reset. A reset after the 4-byte length is `no_result`, and `smb-ms17-010` says so in words, because its reason ends up in the evidence of the guesses.
+- An answer of one to three bytes followed by a reset counts as a reset without an answer, in both checks: `read_exactly` loses what it had read when the connection is reset. A reset after the 4-byte length is `no_result`, and `smb-ms17-010` says so in words, because its reason ends up in the evidence of the guesses. (Since 2026-12-27 `read_exactly` keeps what arrived before a reset: one to three bytes are "not an SMB message", and a longer cut answer "stopped after 36 of 69 bytes".)
 
 **Checked.** `tests/unit/test_smbv1_answers.py`: servers on 127.0.0.1 that are silent, close, reset, refuse, accept and send garbage, each with both checks, through the check engine and then replayed from the recording. The tests for silence and unreadable answers, and those for a reset, fail on the old checks. `sussus scan` with Nmap 7.94, old and new code, between two network namespaces:
 
@@ -3968,6 +3999,142 @@ A third run had `smb-ms17-010` and the Windows data of the lab test (`_windows_v
 
 The lab job passed on `wsl-lab` (75de5e9: 30 passed, 4 skipped), but none of its hosts is silent. Not verified: a Windows host.
 
+### Windows hosts over SSH: missing updates, .NET Framework, outdated OpenSSH (2026-12-26)
+
+**Why.** Phase W2 of `docs/ssh-windows.md`. The network gives a guess per exploited CVE that names the Windows release (109 for Server 2022); the update revision and the list of update packages, which W1 reads, answer nearly all of them.
+
+**Decided.**
+
+- **Source `msrc`**: Microsoft's own monthly documents, the 132 for Windows, read whole (371 MB the first time, afterwards only the documents whose date in Microsoft's list has moved). The Linux documents are left out. One row per CVE, release, processor and update goes into `windows_fix` (schema 4).
+- **The rule is `matching/windows_update.py`**, and it answers `fixed`, `missing` or `undecided` with a reason. A hotpatched host is judged by its baseline and its hotpatch. An update that Microsoft ships beside the monthly one is never called installed, because how it looks in the package list is not known.
+- **One finding per host for Windows and one for .NET Framework**, with the exploited CVEs in the id: another exploited CVE makes another finding, so an accepted risk does not hide it. The CVEs are stored exploited ones first, then by EPSS, and the HTML report cuts the list.
+- **`windows-openssh-outdated` needs no login.** A server name below 9.5 is Windows' server without an update since October 2024, or an old build from GitHub. The connect engine now calls the product "OpenSSH for Windows", so it is no longer matched against the OpenSSH project's version ranges.
+- **A login answers the network's guesses**, but only when both can be one machine, and never for the five CVEs where Microsoft asks for more than the update. A direct test that disagrees with the login keeps its finding, and the finding says so.
+- **Extended Security Updates** show in the build: a host with a monthly update from after the end of support has them.
+- **A diff closes these findings only when the newer scan judged the same question**, and says "replaced" when another finding of the same kind took over. A scheduled scan reports a failed login as a problem.
+- **What a login could not tell counts in the host's assessment** (`matching/windows_gaps.py`). A login removes the network's guesses, so a host whose updates were not judged would otherwise look clean. This takes the place of phase W1's `windows_updates`, and Coverage gaps names the host too; `windows_inventory` stays for a login that did not read everything.
+
+**Reviewed adversarially** (four reviewers, each checked by another who had to reproduce every finding; all but one held). The faults that gave a wrong answer, all fixed:
+
+- A client product without a processor in its name, a .NET name without one (Microsoft writes some so since August 2026) and a build with an odd ending were dropped without a word, so a missing fix was not seen. The reader now reads them, and `db sync` counts the rows whose product looks like a Windows release but is spelled in a way it does not know.
+- An update that has no build in one row and one in another gave "missing" on a host that had it. The build is now taken from the release's other rows with the same KB, when they agree.
+- A host without a readable package list, or with a release Sussus does not know, was called "most likely not vulnerable". The gaps above came of that.
+- The build cannot show that an OpenSSH server for Windows is updated (a feature added later starts at its first version), so a guess about it is never "fixed" by the build alone.
+- With two .NET Framework updates in the list and a restart pending, the older one was judged and a fixed CVE called missing; it is undecided now.
+- In a diff, a guess could close as "replaced" without any finding that names the CVE, and a scan with older Microsoft data could close a finding. A resumed scan dropped findings before the new ones were saved.
+- A shrunken list or document from Microsoft could empty the table. Both are refused, and the stored rows stay. A single document that disappears from the list is kept.
+
+**Reviewed a second time**, the fixes above and the rule, three reviewers and a verifier each: 24 of 25 findings held. The ones that gave a wrong answer, all fixed:
+
+- A hotpatched host newer than the data was judged by the update its image was made with, which stays in the package list: 628 false "missing". Its baseline is now "not known".
+- One separate update (KB5123607) is called a hotpatch in Microsoft's rows, so an up-to-date Windows 11 host of August 2026 lacked it for good.
+- On Server 2016 the .NET Framework fixes that come with Windows itself were in no finding, CVE-2026-142748 among them, though the report said that Windows' update covers them.
+- A hotpatched host just after a new baseline was said to have an older month than it had.
+- A scheduled scan called old findings new when a login broke off after the build was read, and a scan resumed against an older database lost findings.
+
+One was a fault in Microsoft's rows (May 2026, two releases), and is documented instead: the fix that was proposed would have given a false "fixed" elsewhere. One was not taken: refusing a document that renames a release would keep every other release's new months out too.
+
+**Reviewed a third time**, the fixes of the second review, in the same way: all 16 findings held. The ones that gave a wrong answer, all fixed:
+
+- A hotpatched host of late 2025 was put on the month's extra update for WSUS, which it had not installed, so the exploited CVE-2025-59287 counted as fixed.
+- When a login read less than the one before, the finding's id lost a CVE, and the diff and the schedule's notice called an old finding new. A finding that disappeared and came back was not told, though every login could see it.
+- On Server 2016 a login that did not read the version of .NET Framework was said to have checked all of Windows' updates, and an update to .NET Framework 4.8 closed the finding without a word about the .NET flaw in it.
+- A host without a login lost its OpenSSH flaws when a scan was matched again with older data.
+
+**Reviewed a fourth time**, the fixes of the third review, two reviewers and a verifier each: 10 of 11 findings held. Fixed:
+
+- The first fault above was only half gone: a hotpatched host that had downloaded the extra update for WSUS still counted CVE-2025-59287 as fixed. Microsoft says that a host which installs that update gets no hotpatches until the next baseline, so it is never the baseline of one.
+- Server 2025 on its first two hotpatches (November and December 2024) was told that the hotpatch's own CVEs are missing, because the rows know no baseline before them. They are undecided now.
+- When the login broke off before `win-restart`, a .NET Framework update that waits for a restart counted as installed.
+- **The notice of a scheduled scan** compared with the last login through a rule of its own, which knew Windows only. A Linux login that broke off for one night made all the host's old findings look new, and an update rolled back after an incomplete login was not told. It now asks the diff's rules backwards, and compares builds first.
+- Rarer cases of old findings told as new: Extended Security Updates that a broken-off login did not see, older data or no catalogue from CISA for one night, and a GitHub build of OpenSSH after CISA adds a flaw of Windows' own server. (The fifth review found that these were not all of them.)
+
+One is a gap in Microsoft's rows (the hotpatch of February 2024) and is documented: naming it in the code would leave the same 40 CVEs open on hosts that have the fix. One was not taken: judging a server's OpenSSH anew with older data would lose its newest flaws.
+
+**Reviewed a fifth time**, the fixes of the fourth review, one reviewer and a verifier: all five findings held. The first three had one cause: the notice of a scheduled scan did not remember what it had left out.
+
+- Support that ended on a night when the login failed was never told: that night the finding was left out, and the next night it was no longer new. The same with Extended Security Updates that a host lost. A run now stores what it held back (`held_back` in its `scan_info`), and a finding that was held back does not count as known.
+- A flaw of Windows' own OpenSSH server that CISA adds on such a night was never told either, because the finding's id named the exploited flaws of the whole database. It names the finding's own now, and a finding that names fewer of them is the same finding.
+- One night with poorer data still made old findings look new when the finding was there that night too: older data from Microsoft, an OpenSSH server without CISA's catalogue, and an unchanged .NET Framework on a host whose Windows was updated.
+- A test of the fourth review's fix could not fail.
+- Older than this phase: `os-eol` of a Linux host closed as fixed when the database had no dates for the release. It is "not re-tested" now.
+
+The reviewer's and the verifier's random sequences of nights (whole, broken-off and failed logins, hosts away, older or missing data; about 2,500 of them after the fixes) lose no finding any more. A new finding can still be told twice: when it appears on a night with poorer data, and again when more exploited flaws are known.
+
+**Reviewed a sixth time**, the fixes of the fifth review, one reviewer and a verifier: all four findings held, two of them made by those fixes. All are about the notice of a scheduled scan:
+
+- An old OpenSSH server for Windows that came back after its port had been closed was not told. A run that found the port closed now shows that the server was gone.
+- The notice kept every earlier run in memory (878 MB for ten hosts and 90 nights). It reads one at a time now (112 MB).
+- Older than this phase: what a run found that was killed before its notice (a restart at night, a full disk) was never told, because the next run compared with it. Only a run whose notice was made counts as the previous one now.
+- No test saw a scheduled run tell a finding, or store what it held back. Three live tests do.
+
+A last reader of these fixes found two smaller faults, both reproduced: a run that died was mentioned nowhere, and when the first run of a schedule died, the next one had nothing to compare with and did not say so. The notice now counts the runs that did not finish and says when the run it compares with started, and a run that fails with an error leaves a notice itself.
+
+**Merged with main's coverage gaps** (the entries above on a missing SSH login and unfinished checks), and that merge reviewed:
+
+- The notice of a scheduled scan had a rule of its own for logins, from the stored records only. A host without a record, a listed name that no host has and a Linux login that read half the package list were gaps in the report and not in the notice, while their findings were held back. It takes them from the report's own rule now (`scan_ssh_gaps`), and unfinished checks and web applications from `scan_stage_gaps`.
+- An OpenSSH server for Windows below 9.5 looked better than a newer one when the scan had no vulnerability database: its finding is only made with one, and no gap said so.
+
+**Merged with the resume after DNS has changed and the silent SMB servers** (the entries above of those names), and that merge reviewed by three reviewers, with a verifier for the findings of each: all seven findings held. Fixed:
+
+- A scheduled scan held back a host's guesses for ever, without a word, when no login was due at the host any more: its name led to another address, or the engagement no longer listed it. A finding is now held back only where the scan was to log in (`_login_due` in `service/schedule.py`). Elsewhere it is news, told once.
+- A guess that a clean direct test had removed left no trace of the login's answer. On a night when the test got no answer and the login failed, a fixed flaw was then told as new. The answer is recorded now, except for a flaw that the direct test found.
+- Older than this phase: a diff said "the check ran and no longer reports the finding" of an MS17-010 guess when the direct test had just confirmed the flaw. It says "replaced" now.
+- The live tests of scheduled scans gave their port back to the system between two servers, so another test process could take it.
+- Three statements in the documents. One said that the rule had been tested on Windows 11 23H2 and 26H1 and Windows 10 LTSC. It had not, and has been now (below).
+
+Those fixes reviewed again, by two reviewers and two verifiers: all nine findings held, five of them inexact statements in the documents. Fixed:
+
+- A finding was still held back for ever when the name now led to a host that was down, or to an address out of scope. Only a name that DNS gave no answer for can still lead where it did.
+- The login's answer beside a clean direct test was lost when the scan had been stopped between the two and resumed. Which guesses the direct tests removed is stored now (`tested_guesses` in `scan_info`).
+- With a restart pending, the advice for an old OpenSSH server said that a newer package was installed. The package list cannot show that. The advice names the updates first and adds that one of them may be waiting for the restart.
+- Three conditions could be removed without a failing test.
+
+**Merged with `sussus watch`** (2026-12-28; the entries on P4 above). Main had moved all matching of a stored scan into `matching/stored.py`, which a scan's end and `watch` share. The Windows matching went with it, so `watch` tells of updates that came out after a scan. What the merge decided:
+
+- **An update from after the login is only listed**, also against an exploited flaw, and counts in the host's assessment as possible (`Doubt.LATER_UPDATE`). The owner approved for P4 that Windows is only listed, because a PC that updates itself would give a notice about once a month. A flaw that the scan had named, or an update that was out before the login, is told like any other.
+- **What was told is remembered by host and check** for the three findings whose ids name the exploited flaws (`thing` in `watch/steps.py`). By id, one more exploited flaw would have made all the host's missing updates news, in `watch` and in the schedule's notice, and have counted them twice in the assessment.
+- **A guess that a login answered stays answered in `watch` too**, also when a newer scan did not log in: by the diff's own rule (`held_back`). Data that is older than the scan's, or that lacks Microsoft's, takes nothing back.
+- **A login from before the first Extended Security Updates came out does not show that a host lacks them**, when its scan is matched again later (`read` in `has_esu`).
+- **The schedule's notice uses both rules.** First what is held back is left out, in every form. Of the rest, what `watch` told since the last run that could judge the finding is not told again, unless it is worse now. A run that died before its notice, and what a run held back, do not count as told.
+
+**The merge reviewed** (2026-12-28 and 29) by six readers, two of them from the session that built `watch`, with every finding run on the merge and on both parents. What mattered most, and what was decided:
+
+- **The report said "most likely not vulnerable" of a host that lacked updates** when the disk was full, or the process was killed, between the host's record and its findings. What matching stores is one transaction now (`EngagementStore.whole`).
+- **An update belongs to its own month, not to that of the document that names the flaw** (`ReleaseData.came_in`). October 2026's document names CVE-2026-111497, which only November's update fixes: it was told as exploited to hosts that updated themselves. December's names two flaws that November's update had fixed: they were only listed for hosts that had lacked it for weeks. In Microsoft's data since 2025, 482 pairs of a flaw and a release are of the first kind and 2,382 of the second. The day of an update beside the monthly one is in no data. That one still counts as later than the login when the host had the month's own: a KEV entry before the login does not show that the update was out, since such updates come against flaws that are exploited already.
+- **The OpenSSH server for Windows was told again** by the schedule each time a login failed or worked again, and `watch` was silent when one of its flaws was exploited after a failed login. The server's finding from the last login that could tell stands now, also when it says that the server is a build from GitHub, without known flaws. The finding without flaws is no news once they were named (`told_step`).
+- **Flaws that one night did not name were told again**, after a login that did not read .NET Framework for example. For a host with the same build, all that was told since it got that build counts.
+- **The host's assessment** weighs the flaws whose update came after the login apart from the others (`Found.sure`), and counts what `watch` found on a Windows host once.
+- **A login of a resumed scan** answers the guesses of a newer scan too.
+- **A weakness at one more name of the host, a package rated Low, and support that has ended** were lost or told twice in the schedule's notice.
+- **A decision on one of the three Windows findings ends when another flaw is exploited**, a false positive too. That follows from the id, as the owner chose for W2, and `docs/new-cves.md` says so now.
+
+**Merged with the gap for packages that were compared with nothing** (the entry of that name above). It stays a gap of Linux hosts: what a login to a Windows host left unjudged is `matching/windows_gaps.py`, so the reason `windows_updates` is gone. A scheduled scan does not name such a host in its notice. Nothing went wrong that night, and a host whose distribution no source covers would have given a notice every night. The same goes for a host without a package database that Sussus knows, such as Arch.
+
+**The fixes reviewed** (2026-12-29) by three readers, with every finding run by another one on the code before and after. Seventeen held, and two of them mattered:
+
+- **A run without a database hid a flaw that had entered KEV.** Its findings have no steps, and the next run took everything as told. The next run now compares with the last one before it that kept its steps. A finding that was new in the run without a database is told as exploited by the next one, because that run could not know it.
+  The first version of this fix told an accepted risk as exploited again after such a night. A run without a database, or whose comparison failed, had also always been taken as proof that matches by version were gone, so the next run told every one as new. It now says nothing about findings that only the database makes (`_standing`). A scan of another host does not say that a finding was gone either (`last_that_kept`).
+- **A login that could not name the flaws of an OpenSSH server for Windows silenced them in `watch`**: a login to another port of the host, or one that did not read whether it is a server or a client. A finding without flaws now stands only for the login's own port, and only when the login shows a build from GitHub.
+
+The others: a flaw is news again when the host lacks it again after a newer build, .NET Framework or OpenSSH server; a new flaw that the network names of a server from GitHub is held back also when the finding is known; another host key ends what the old login said of the server; an ordinary host's update is not dated by a hotpatch, and an update that two months name as often is of the later one; a High flaw stays sure when NVD is missing; `diff` finds when `watch` told of an update also when the login did not read the package list. A report and a diff read one state of the store (`EngagementStore.snapshot`): they could take a host's record from before the matching and its findings from after it.
+
+Checked with random nights and random `watch` runs on the old and the new code: the only differences were fewer repeats and the news that had been lost. In 110 random sequences where a quarter of the runs had no database, the notices told 362 things instead of 577, and nothing was lost.
+
+**Merged with "No answer is not nothing found"** (2026-12-29; the entries below). Both sides had new rules for `diff`. Where they met:
+
+- **A guess that a direct test confirmed** is "not re-tested" with `found_directly`, as `main` has it. This entry had closed it as `replaced`.
+- **A database that lacks a source, or has an older copy of it,** closes nothing that rests on it. `windows-openssh-outdated` rests on none: the server's own version makes the finding, and Microsoft's data only names its flaws. (The merge first said `msrc` there, so a server that had been updated was "not re-tested". Three readers of the merge found it.) The findings about missing updates keep their own rule, which goes by Microsoft's month. The rule is left out where a scheduled run looks back (`shown_gone`): the data of an earlier scan is always older.
+- **A certificate finding for another name** has the id of the old one. The schedule's notice compares findings by id, so it would have left the new one out (`says_again`).
+
+Left as they are: a flaw that enters KEV on a night without a login is told from the network although the last login's build has the fix (`docs/scheduled-scans.md`), and a database that has lost one of Microsoft's months can tell a flaw of the OpenSSH server once more.
+
+The tests are `tests/unit/test_watch_windows.py`. Nothing of the merge was run on a real Windows host.
+
+**Run.** A real sync of `msrc` with the reviewed code took 101 s and gave 157,440 rows; a second one read only the list (0.4 s). The rule, run over the synced rows, was compared with Microsoft's release calendars: 4,549,933 answers for eight releases, none wrong, and 6,681,643 for Windows 11 23H2 and 26H1 and Windows 10 LTSC 2016, 2019 and 2021, none wrong (ordinary updates; 7,395 more are undecided, and 5,793 were left out: `docs/data-sources.md`). Two of the first differ from the first version of the rule, both the separate update KB5123607 above. Every hotpatch since January 2026 was also replayed on its own baseline with an old package left in the list, against the whole data and against data cut at nine months: 288 hosts, no false "missing" and no false "fixed". It went through a cloud session's proxy, with a transport made for that run: `sussus db sync` itself uses no proxy.
+
+**On Windows** (2026-12-27, GitHub's Server 2022, Server 2025 and Windows 11 25H2 on ARM64; the account made with the guide's own blocks): `sussus db sync --source msrc,eol,kev,epss` took 89 to 91 s, and a second one read only the list. The first login on each machine took 12 to 17 s, because Windows creates the account's profile then; each scan's login ran its eight commands in under half a second. Sussus found no missing update of Windows or .NET Framework. Microsoft's update agent agreed: nothing to offer on Server 2025, only Defender's own updates on Windows 11. On Server 2022 it offered the month's update again, because the OpenSSH server had been added after it, and there Sussus reported `windows-openssh-outdated`. After that update was installed with the server running, `sshd.exe` was still 8.1.0.1, a restart was pending, and the finding rightly stayed. Its advice said to restart the service, and now says to restart the host. **Not run:** a real host that lacks updates (all three machines were up to date), a hotpatched host, a domain member, a real login on Windows 10, Server 2016 or Server 2019, and the guesses' answers on a real machine (the CVE sources were not synced there).
+
 ### A silent RDP server is no proof of NLA (2026-12-26)
 
 **Why.** `rdp-no-nla` returned "no finding" for every answer it did not understand: no script output, a table without protocols, a closed connection, bytes that are not an X.224 confirm, every failure code except 2 (standard RDP security only, a finding). The engine records that as `ran`. The coverage section then showed no gap, and `matching.windows` wrote "RDP requires NLA (rdp-no-nla ran and found it enforced)" on the BlueKeep guess (CVE-2019-0708). Reproduced with real scans of stand-in servers on loopback: one that closes the connection, one that never answers, one that sends an SSH banner and one that refuses every protocol were all said to require NLA.
@@ -3991,6 +4158,177 @@ Everything else raises `NoResult` with the reason. What counts as a finding is u
 - A missing row in the table is read as a refusal. That holds for the script of Nmap 7.94, which ends with an error text when a request gets no readable answer. Other versions were not read.
 
 **Checked.** Unit tests, with three new recordings of the stand-ins; the new tests fail on the old code. `sussus scan` with Nmap 7.94, old and new code against the same six stand-ins (the lab's Windows 6.1.7601 replay on port 445 gave the BlueKeep guess): the four above went from `ran` to `no_result`, each with its reason in the report's Coverage gaps and in the note, while the one that requires NLA and the one that accepts TLS came out as before. The three RDP lab hosts (.102-.104), built from the lab's Dockerfiles in a scratch network and scanned from the host: both xrdp servers are found, and FreeRDP with NLA only is `ran` without a finding. The lab job passed on GitHub's runner (25808f3, 2026-12-27: 30 passed, 4 skipped, pytest 29 minutes). It requires the findings on .102 and .103 and none on .104, but it does not look at the status of the check, and no RDP host in the lab is silent. Not verified: a Windows host.
+
+### No answer is not "nothing found" (2026-12-27)
+
+**Why.** A check that returns nothing is recorded as `ran`, which means "looked, not there". The assessment reads it that way, and `sussus diff` closes an earlier finding on it. On 2026-12-26 this was fixed for RDP, SMBv1 and MS17-010, one check at a time. All 56 checks were then run against stand-ins that never give a usable answer: 16 more recorded `ran` for silence, and all 29 checks that use HTTP did so for a 429, 502, 503 or 504. Reproduced with `sussus scan` against real servers in a network namespace: Redis and vsftpd stopped with SIGSTOP and nginx answering 503 gave "Closed (5)" in the diff, an open Redis (critical) and an exposed Git repository (high) among them. Nothing had been fixed.
+
+**The rule.** `[]` is for an answer that says no: a refusal, or another protocol. Everything else is `no_result` with the reason. Three things in the plugin API carry it:
+
+- **`Plugin.no_answer`** raises `NoResult`. On a port where Nmap recognised another service by its answer it returns `[]` instead: the check came by the port number alone (HTTP on 6379), and a gap there would be noise.
+- **`NoResult` takes observations.** What a check found before it had to stop becomes a finding, and the check is still a gap for the rest. The five checks that ask for several paths lost what they had found when a later path was not answered.
+- **429, 502, 503 and 504** come from a rate limit, a proxy or a server in maintenance. The engine records the check as `no_result` when one of its requests got such an answer, so new checks and YAML checks follow without doing anything. A 500 is the application's own answer and still counts. This ends the exception that a 503 on the start page closed the matches of `web-js-libraries`.
+
+**What counts as an answer, per check.**
+
+- **Redis:** the known refusals. A TLS alert, "max number of clients" and a renamed `INFO` are gaps.
+- **Memcached:** with `-S` (SASL, which the check's own remediation recommends) or `-B binary` a server says nothing to the text protocol. Silence is now followed by the same read-only question in the binary protocol. "Auth failure." is the refusal, and an open binary-only server, which was never found before, is a finding.
+- **MongoDB:** code 13 (Unauthorized) is the refusal. A secondary answers 13435 to a client that did not say it may read there, so the check asks once more with `$readPreference: secondaryPreferred`. Before, an open secondary was never found.
+- **FTP:** a 5xx to the login, unless the text asks for TLS or says that the server is full (ProFTPD's `MaxClients` uses 530). Any other answer but 230, and a login reply that never came, is a gap. A login reply that comes only after `QUIT` was sent is read as the login reply.
+- **VNC, rsync, SSH, DNS:** half a greeting or none, "Exceeded MaxStartups" and an unreadable DNS message are gaps. Unbound refuses a client with a bare header, without the question; that is a refusal.
+- **Telnet:** silence is a gap. So is a greeting without option negotiation from a server that Nmap knew as Telnet by that greeting ("Another telnet session is in progress"). Negotiation after some text now counts there too.
+- **TLS versions and ciphers:** an alert is a refusal. A closed or reset connection is one only on a port that speaks TLS, shown by another answer or by one ordinary handshake that is made only then. Two alerts may be about the host name (`unrecognized_name`, `internal_error`) and need the same handshake. A warning alert is skipped, as a TLS client does: OpenSSL can send one about the name and then complete the handshake, and TLS 1.0 was missed behind it. Silence is a gap. One silent probe now costs the check its `ran`; the findings of the others stay.
+- **NFS:** Nmap's script prints nothing both without NFS and when mountd hangs. The check then asks rpcbind for its list of programs, as the script itself does first. No mountd in the list is an answer, so a host that only runs rpcbind gets no gap. The check no longer applies to mountd's own port: the script crashes there (Nmap 7.94) and never gave a result.
+- **A reset after some data:** what came before it is the answer (`net/session.py`). Redis in protected mode writes `-DENIED` and closes with the command unread, so its refusal was lost about every other time.
+- **YAML checks:** a TCP check that read nothing is a gap.
+
+**The contract.** `tests/unit/test_plugins_silence.py` runs every built-in check, on every service name and port it applies to, against a service that is silent, closes or resets, and every HTTP check against the four statuses. A check that is added later fails there until it tells the two apart. `rdp-no-nla` was an expected failure there until the entry above was merged. For `smbv1-enabled` and `smb-ms17-010` a closed connection is the answer "no" (the entry above), so only silence is tried on them.
+
+**Effect.** More gaps, all of them questions that got no answer. A host with one is at least "somewhat vulnerable". A web port that always answers 503 (a load balancer without a backend) gets a gap for each web check. A scan made before this change keeps its `ran` records.
+
+**Known limits.**
+
+- `dns-zone-transfer` and `tls-cert-hostname-mismatch` need a name in scope. Without one they sent nothing and still recorded `ran`; the next entry fixes this.
+- A mountd behind a filter and one that hangs look the same, so both are gaps.
+- A telnet server that only ever sends text gets a gap in every scan.
+- `https-hsts-missing` judges the page it gets, a 401 or 404 included. nginx leaves the header out of those unless `add_header` says `always`.
+
+**Checked.** Unit and scope tests. The two scans above, repeated: the healthy host has the same nine findings and no gap in its 27 check runs, and after the servers hang the diff says "Closed: 0, Not re-tested: 9". Old and new code against real servers, through the engine: vsftpd (full, TLS only, anonymous off), Redis (password, TLS, full, `INFO` renamed), Memcached (password, SASL, full, binary only), a MongoDB 7.0 replica set, Unbound, rpcbind with and without mountd, and for TLS nginx (TLS 1.3 only, 1.2 and 1.3, client certificates, unknown names rejected), Go, Java, Node and OpenSSL. Every healthy or refusing server gives the same result as before, or the one described above. 63 of the lab's hosts (.10-.114 and LDAP), built from the lab's files in a scratch network and scanned with both versions: the same 612 check runs with the same status and detail, and the same 133 findings. Not verified: the lab job itself, the lab's other families, Windows servers.
+
+**Reviewed** by a second reader, who ran the change against stand-ins and real servers. Ten findings, each reproduced and fixed. Four were new: Unbound's refusal, mountd's own port and Memcached with SASL gave gaps on healthy servers, and MongoDB's error code went unfiltered into the reason, so a server could write control characters to the operator's terminal (`NoResult` now removes them for every check). Six were older cases of the same fault: the warning alert, telnet greetings, ProFTPD's 530, the lost data before a reset, `web-js-libraries` and YAML checks.
+
+### A check without a name to ask about did not run (2026-12-27)
+
+**Why.** `dns-zone-transfer` asks for the zone that the host's name lies in, and `tls-cert-hostname-mismatch` compares the certificate with that name. Two things made the diff close findings that were still open, both seen with BIND and nginx:
+
+- **No name in scope.** Both checks sent nothing and recorded `ran`. A scan of the same host by address alone "closed" an open zone transfer.
+- **Another name.** Both ask about the first of the host's names, which is the one listed last in `scope.include`. Adding a name for the same address changed the question, so the finding about the old name was "closed" by an answer about the new one.
+
+**What was built.**
+
+- **`NotRun`** in the plugin API, for a check that lacks something on Sussus's side. It is raised before anything is sent. The engine records `not_run` with the reason, as it does for "needs Nmap". Nothing was sent, so it does not count as a check that ran, nor for or against the port being silent.
+- **`name_not_checked`** in the diff, for these two checks (since the next entry, for every check whose answer depends on the name): a finding is closed only when the newer scan asked about the same name. The name comes from the host's names and the scan's `resolved_names`, which are stored already. The rule also covers scans made before this change, which recorded `ran` without a name.
+
+**`not_run`, not `no_result`.** The report lists both under Coverage gaps, and the diff closes nothing on either. The difference is the assessment: `no_result` makes a host at least "somewhat vulnerable". Most scans list addresses only, and there every TLS port would do that because of how the scope is written, not because of the host.
+
+**Effect.** In a scan by address, Coverage gaps has one row per check with the TLS and DNS ports it did not run on, and the count in the summary includes them. No line per port is written to the terminal.
+
+**Known limits.**
+
+- Only the first name is checked, also when the host has several.
+- `ns1.example.org` and `ns2.example.org` lead to the same zone. When the scope goes from one to the other, a zone transfer that was fixed is "not re-tested" and not "closed".
+
+**Checked.** Unit and scope tests, and BIND and nginx on 127.0.0.1 with and without a name in scope. The review of this change is the next entry.
+
+### More checks that called something else a no (2026-12-27)
+
+**Why.** The two entries above end the cases where silence was read as "not there". A review then looked for the rest of the family: a check, or `diff`, that gets an answer, but to another question than the finding asks. Several agents searched, and others tried to reproduce every hit against real servers (BIND, Redis, nginx, PHP, Go, Node, OpenSSH, Chromium). What they reproduced is fixed here, apart from the three at the end.
+
+**Checks that now see more.**
+
+| Check | Before | Now |
+|---|---|---|
+| `dns-zone-transfer` | stopped after the first open zone, so the second one looked closed | asks for the parent zone and the name itself; one finding for each |
+| `dns-open-resolver` | NXDOMAIN for the test name was a no | NXDOMAIN with recursion offered is an answer from a resolver |
+| `redis-no-auth` | `-NOPERM` was a no | `no_result`: an ACL that closes `INFO` may leave the rest open |
+| `kubernetes-anonymous-access`, `jenkins-anonymous-read` | a list longer than the read limit did not parse, and was a no | read as far as it goes |
+| `vnc-no-auth` | only the security type "None" | also VeNCrypt's types without a password (`TLSNone`, `X509None`) |
+| `http-exposed-env`, `http-exposed-backup` | one byte outside UTF-8, or a comment before `<configuration>`, hid the file | both are read |
+| `symfony-profiler-exposed` | the prefix was read from the headers of `/` only, which another server may answer | also from the application's own 404 for `/_profiler/` |
+| `rsync-modules-listed`, `nfs-exports` | names outside ASCII, exports after the fiftieth | read, and counted |
+| `http-security-headers`, `http-insecure-cookie`, `http-cors-misconfig` | judged `/` alone, also when it only redirects to `/login` | follow a redirect on the same service, at most `MAX_HOPS` times (`plugins.api.landing`) |
+| `web-js-libraries` | missed a script written with the site's full URL, without quotes, or far down the page | reads all three |
+
+**A clean run can say what it leaves open.** `NothingFound(detail)` in the plugin API records `ran` with a detail. Three checks use it: `http-ms15-034` against a web server that is not IIS (it no longer sets the KEV guess for CVE-2015-1635 aside), `couchdb-no-auth` when the list of databases is closed (an open database it found earlier may still be open), and `smb-ms17-010` when the server ended the negotiation (worth nothing when `smbv1-enabled` found SMBv1 in the same scan).
+
+**What `diff` asks before it writes "closed".** The rules are in the docstring of `report/diff.py`; new are:
+
+- **The same name**, for all TLS checks as well as zone transfers. A server chooses certificate, protocols and ciphers by the name it is asked for. The name is stored when the checks run (`checked_names` in `scan_info`), because a resumed scan can have another scope.
+- **The same product.** `web-app-versions` reports several. When PHP hides its version and WordPress does not, the CVE for PHP was closed on the word of WordPress. Findings carry `component` now.
+- **The same sources.** A database without `eol`, `kev` or a CVE source that the older scan had closes nothing that rests on it. Neither does an older copy of a source (`component_sources` in `scan_info`).
+- **As much of the version.** "Apache/2.4" after "Apache/2.4.48" matches no range.
+- **UDP only when UDP was scanned** (`udp_ports` per host). The port list names TCP ports.
+- **sshd files.** An unreadable file that sshd reads before the value can hold another one; sshd uses the first.
+- **Web applications.** A page or probe that got a 429, 502, 503 or 504, lost its connection or met the end of the session was not tested. A 403 is an answer. A page the browser did not load to the end, or whose script was not served, was not visited. Stored XSS, CSRF and remote includes are closed only by their own test (rule 0). A finding on one page of a front controller (`/index.php?page=...`) is not closed by a probe of another.
+
+**Effect.** More rows say "not re-tested" and fewer say "closed". A few checks send more: the HTTP checks up to three GETs more to a service that redirects, `symfony-profiler-exposed` one, and `dns-zone-transfer` asks for both zones each time. The web stage sends what it did, plus the original request of a parameter once more when the crawl got a 429, 502, 503 or 504 for it, and one GET for each further page (at most five) that showed a stored marker at the same path. Scans from before this change can be compared as before, but a CSRF, stored XSS or DOM XSS finding is closed only by a scan made after it.
+
+**Known limits.**
+
+- A weakness fixed at the same time as the scope got another name is "not re-tested" in that one comparison.
+- A firewall that answers payloads with 429 or 503 keeps a web finding "not re-tested" for good.
+- A page that needs more than 15 s to load is never tested for DOM XSS. A note says how many.
+- `.env` and `web.config` in UTF-16 are not recognised.
+- Scripts under a site name that is not in scope are not fetched.
+- A query parameter is probed on one page per path. With a front controller, `q` on a second page is neither probed nor closed; `diff` names the page that was probed.
+- The shorter version is noticed on the service itself, not on a component (`PHP/8.1` after `PHP/8.1.2`).
+
+**Paths from an answer.** A check that asks for a path an answer chose (a redirect, a script, a prefix) puts it through `path_refusal`: the web stage's gate, the engagement's `exclude` for that service included (`WebConfig.excluded_at`). What a redirect carries is masked in evidence and gap texts (`shown_path`): it can be a session id or a one-time code.
+
+**Checked.** All unit and scope tests pass. Each verifier's script was run again against the real servers with the fixed code: every false "closed" is gone, and a finding that was really fixed still closes. 63 of the lab's hosts, in a scratch network in a cloud session, scanned with this code and with the code on `main`: 612 check runs, the same 133 findings, and three kinds of difference, all meant (15 zone transfer and certificate name checks are `not_run` without a name, and `http-ms15-034` says what it leaves open on three hosts). The lab's web application, in a scratch network too, at level full with intrusive probes and Chromium and with stand-ins for its two databases: the same 41 findings as with `main`, and no trap requested. Both ran again after the review below. Not verified: the lab job itself, a Windows server, and the lab families devops, debug, infra, ELMAH and SSH.
+
+**Reviewed.** Three reviewers tried to break the result, one for `diff`, one for the checks and one for the web stage, and reproduced 19 defects. All are fixed, with a test for each, and the reviewers' own scripts were run again. The ones that matter most:
+
+- `nfs-exports` got a list cut at 16 KB, and the export at the cut, its clients gone, was "open to every host". The last export of a cut list is dropped, and the run is a gap.
+- `landing` followed a redirect into a path the engagement excludes.
+- One 429 for the crawl's request to a page made that answer the baseline: no comparison worked, and a critical SQL injection was "closed".
+- A page whose script got a 503 loaded "to the end", so its DOM XSS was "closed".
+- A session that ended after the probes confirmed nothing and closed a stored XSS, and gave a protected form a "verified" CSRF. While at it: two redirects with the same empty body no longer count as the same answer when they lead to different places.
+- The stored text was looked for on the last page with that path, not on the one that had shown it.
+- A dropped connection in the last form checks lost every finding of the form phase.
+
+Running the lab's web application afterwards showed one more, in this change itself: a page that writes the value into a header with its line break answers with something that is not HTTP, and the intrusive probes called that no answer, on every scan. It is an answer to the value (`net.http.unreadable_header`), as long as the value had a line break; anything else that cannot be read is still a gap.
+
+**Reviewed again after the merge of `main`** (the entry on silent SMB servers above). Two reviewers looked for what the two changes do to each other, and two others tried to refute them. The merge itself broke nothing, but twelve older defects in the same code came up. Eight are fixed, each with a test that fails without the fix, and the reviewers' scripts and scans (Nmap against stand-in SMB servers in a network namespace) were run again:
+
+- `smb-ms17-010` read a reset as "no SMBv1", also when `smbv1-enabled` had just found SMBv1 on the same host: EternalBlue was "closed" and its KEV guesses dropped. Now the finding is "not re-tested" and the guesses stay, with a note.
+- A guess that the newer scan confirmed was "closed". It is "not re-tested", with the confirmed finding named (`found_directly`).
+- A finding of a check that asks once per host was "closed" with its port (139), although the check could not tell on 445, or still reported there.
+- A check whose finding was lost to an error on 445 still answered for 139.
+- `ldap-anonymous-access` read silence after a refused bind as a closed directory. Only a close is one now.
+- `tls-legacy-protocol` and `tls-weak-cipher` read a reset inside a ServerHello, or before the question was sent, as "refused".
+- A recording did not replay as the scan had gone: a reset at connect, a read cut by the time limit, a 503, the paths the engagement excludes. This touches recordings and tests only.
+
+Left as they are:
+
+- **A server on 445 that ends every connection, SMB2 too,** closes the SMBv1 findings (known since the entry on silent SMB servers).
+- **A second SMB server on another port of the address** answers for the host, as the rule for such checks says. A silent 445 beside a patched 1445 closes EternalBlue.
+- **A port where another service now answers** gives a gap on a reset and none on a close. For SMB it is always a gap, because another service on 445 must not answer for the host. Both err on the careful side.
+
+**Reproduced, but not fixed here.** It got a pull request of its own, the entry "A server that sends everyone to its own name":
+
+- **A site that sends everyone to its own name** (`http://10.0.0.5/` to `https://www.example.org/`, both in scope): the path checks ask by address and record that the file is not there. Host and SNI are the address by an earlier decision. Counting it as a gap would give every healthy site of this kind one gap per check, so this needs a decision, not a patch.
+
+**Two more, on the owner's word.** Both were on that list until the owner chose:
+
+- **MS15-034 behind a hidden `Server` header.** `http-ms15-034` read the vulnerable answer without the header as another web server's, so `diff` closed the finding of a host that had only hidden it. It is `no_result` now. It is no finding: a proxy can hide the header of nginx too, whose answer has the same words (seen on nginx 1.24). The price is a gap on such a server. A patched HTTP.sys is recognised by its text, header or not.
+- **A certificate mismatch for another name.** The finding's id does not hold the name, so a mismatch for `b` after one for `a` was "unchanged". `diff` compares the names: the one for `b` is new, the one for `a` "not re-tested", under one id. The id stays as it is, because a name in it would call every such finding closed and new after the upgrade and drop the triage decisions on them. A decision on the id therefore still holds for both names.
+
+Checked with whole scans (Nmap, the CLI, two network namespaces) of a stand-in IIS and a TLS server under two names, before and after: "closed" and "unchanged" became "not re-tested", and the patched answer still closes the finding.
+
+**What two reviewers and a verifier found in those two.** All seven confirmed by reproduction, and fixed:
+
+- **A nameless server that gives any other answer** (200, a redirect, 404) still counted as "another web server", and `diff` closed the finding. The run is clean, so there is no gap on every server that sends no `Server` header, but it carries `UNNAMED_SERVER`: `diff` closes nothing on it, and the KEV guess stays. The patched answer closes as before.
+- **Two `Server` headers.** Only the first was read, so `edge` before `Microsoft-IIS/8.5` was another web server. All are read. Seen from a stand-in only: HAProxy and nginx put their own header last.
+- **Port 8080.** Nmap names it `http-proxy` when it does not know the server, and `http-ms15-034` did not ask such a port. It does, unless Nmap names another product.
+- **Apache does not answer 416** to this range: 2.4.49 and 2.4.62 send the whole page with 200. The texts name nginx only.
+- **Which name a new certificate finding is for** was in no text. It is the entry's detail in `diff`, the report and a schedule's notice.
+- **"New", first seen last month.** The report took the date from the id, so from the other name's finding. Such a finding no longer counts for the date.
+- **Another certificate for each name.** An expired, self-signed or weak certificate was "unchanged" also when the two names have one each. The excerpt tells them apart. Two certificates with one subject still look alike to `tls-cert-self-signed`.
+
+**A session in the evidence.** The lab job failed on this: `http-security-headers` now reads the page that `/` redirects to, and quoted its `Set-Cookie` with the value. It did so before too, for a cookie set at `/` itself. A YAML check that quotes headers now masks cookie values and cuts a redirect before its query and path parameters.
+
+**Merged with `main` (2026-12-28).** `main` had meanwhile got `web-product`, 93 checks of one web program each, `sussus watch` and store schema 9. All 150 checks are now held to the rule, by `test_plugins_silence.py`. Where the two sides met:
+
+- **The checks of one web program** get their pages from `web-product`, so they are run on a recording of their program, and then without the answers they rest on. A 429, 502, 503 or 504 is no sign that a program is closed, whatever its page says: an error page can carry a program's name and headers. A Drupal or Joomla in maintenance mode was called closed on such a page, and is "cannot tell" now. The exception is written in the row (`own_statuses`): a sealed Vault or OpenBao says with a 503 on its health path that it is initialised. A sign of a *weak* program still counts there, because TeamCity's first start is a 503.
+- **`web-product`** says "no result" when the start page sends the visitor to a page it did not read (refused, a loop, or the fourth redirect) and nothing names the program; AdGuard Home before its set-up is one. So it does when a page that names nothing was cut off (the server stalled, or the page is longer than 1 MB). It does not follow a redirect, or fetch an icon, into a path the engagement excludes. A program that was named stays a finding when a later request got no answer (its version path, the page `/` leads to, an icon), and that request is a gap, as a 503 to it is; `main` recorded a clean run. The same goes for an address that answered and could not be judged (a 500, a redirect loop) while a name showed a program. Only an address without any answer is no gap then: many servers show their programs by name only. A 503 on a version path that carries the program's version is no gap. A program named from a 503 start page is a finding and a gap, so the weekly job no longer counts that gap against TeamCity's first start.
+- **`web-product` in `diff`.** It asks by the address and by every name, so what it found closes only when every site that had shown the program was asked again (`site_not_asked`), and a match by the version only when each of them told a version again. When they did, a gap in the rest of the run does not hold the match open. Otherwise a proxy that answers 503 by address, an icon that never answers or a TeamCity that starts with a 503 would keep the CVE of a replaced version for good, and `sussus watch` would tell it as exploited after every update.
+- **`sussus watch`** matches both scans with the data of today, so the rule about a database that lacked a source is left out there. With it, a program that had been updated was still told as news. "Not re-tested" also covers two cases that `main` called closed, and where the newer scan has the vulnerability in another finding: a guess that a direct test confirmed (`found_directly`), and a finding of a per-host check that is now on another port. `watch` drops the older one, so that it is told once.
+- **Findings from a component** carry its product in the same words from a scan (`plugins/engine.py`) and from `watch` (`matching/stored.py`); the two are compared by it.
+- **Quoted headers.** Both sides had stopped `http-security-headers` from showing a session. Now a header the row does not ask about gives only its name, and one it asks about its value, masked as above.
+- **The Windows guesses.** "Answered for the host on port 445" on port 139 counted as an answer of its own, so a guess for MS17-010 was dropped although 445 had said only that no SMBv1 server answered and `smbv1-enabled` had found one.
+
+Checked with the unit and scope tests, and with whole scans (Nmap, the CLI, `diff` and `watch`) of a stand-in on 127.0.0.1 that shows Grafana by name and answers 503 by address. The lab job, real servers and Windows were not run again after the merge.
 
 ### GET links that create something or log in (2026-12-27)
 
@@ -4042,3 +4380,232 @@ Two of these were not in the report that started this. `/Startup/FirstUser` is a
 Level `active` with the browser was run with the new code only, on HedgeDoc (no empty note), and on Jellyfin and FreshRSS before their set-up (no user created, set-up not marked as done). n8n's page never got as far as `/rest/login` in the contained browser, with old or new rules, so there the browser is covered by the test page only. CodiMD was read, not run: its route table and titles match HedgeDoc's. Not run: TeamCity.
 
 The container runs were made before this list was joined with the other branch's (2026-12-28); the unit tests of both and the two end-to-end tests pass on the joined rules. The lab job passed before that (c6e8991: 30 passed, 4 skipped), but no lab host is one of these programs.
+
+### A server that sends everyone to its own name is asked by that name (2026-12-27)
+
+`http://10.0.0.5/` answers every request with a redirect to `https://www.example.org/`, the same server under its own name. The checks ask by address, so `/.git/HEAD` was "not there": a first scan reported nothing, and `diff` closed findings that the site still showed to every visitor. Reproduced with real nginx: five findings on port 80 "closed" while each file answered 200 under the name. Counting it as a gap would have given every healthy site of this kind one gap per check, so the owner chose to ask again.
+
+**The rule.** When an answer sends a check to a name of the host, every HTTP check runs once more with that name as `Host` and SNI, at the same address (`CheckEngine._ask_by_name`).
+
+- **Which names.** Only a name the server itself pointed to, or one that an earlier scan in the same store asked here. It must be in `scope.include`, and DNS must have led from it to this address. What is sent is Sussus's own copy of the name, never the text of the `Location`.
+- **Which ports.** The port the redirect names, and the port that sent it: `http://www...` can still serve the files that `http://10.0.0.5/` no longer does. One name can lead to the next (`example.org`, then `www.example.org`).
+- **Which checks.** Every one that applies, except those that send no HTTP, such as the TLS checks. That includes checks that were held back because the address was silent: a default server that refuses a handshake without a name (nginx `ssl_reject_handshake`) is common.
+- **Always, without comparing.** Two sites can have the same start page and the same 404 and still differ in one path.
+- **At most six per host** (`MAX_SITES`, a port asked by a name), since the redirect is the target's choice. A site that does not answer one `GET /` costs that request and one to the address, which keeps it from tripping the host's circuit breaker.
+
+**The scope is not wider.** `GuardedHttpClient.request(address=...)` takes the name from the URL for `Host` and SNI, and the address from the scan, so the name cannot authorise anything. It must be listed, no name is looked up, and no redirect is followed. The transport, the last line of defence, now refuses a `Host` or SNI that is neither the permit's address nor a listed name. The audit log gets a `check_site` record before the first request (the name, what led to it, and the name that puts the address in scope). Each `http_request` record has the name in `url` and the address in `ip`.
+
+**Excluded paths** (`exclude` on a web target) are not requested by name, on any port, although a check's fixed paths are requested by address as before: by name they reach the application the exclusion was written for. An exclusion written for the host's address or another of its names holds on both 80 and 443, where one application often answers to all names; one for port 8443 does not blank 443. The check is a gap that names the paths, also when it left the path out itself because an answer chose it (a script, a profiler, the page `/` leads to). `diff` still closes a finding of it that rests on other paths, since the exclusion is there in every scan. With `/` excluded, the site gets no request at all from the checks.
+
+**One run per name, not one per check.** `CheckRun.site` is the name asked, and `CheckRun.moved_to` where the answers sent the check: the path asked for and the site it led to, or `*` when every path led to one. A path that led to another on the same service goes where that one went. A first version merged the two answers into one run. A reviewer built it and `diff` said "closed" in seven setups where the weakness was still there: other code compares a run's detail as text, and one status cannot stand for two sites. `Finding.sites` lists the names that showed a finding, with "" for the address. Both are in store schema 10 (table `site_runs`; `check_runs` keeps the address's runs as before). Finding ids are unchanged, so a triage decision made for the address also holds for the name.
+
+- `diff` judges a finding by every name it was seen by, and follows `moved_to` to the runs that asked there, for the paths the finding rests on (`evidence.request`). When nobody asked there, it is "not re-tested". A path that was not sent on is judged by the run itself. So a finding closes when the site has been asked and is clean, also when the address no longer answers anything itself.
+- A weakness that moved with its site (from `http://10.0.0.5/` to `https://www.example.org/`) is "not re-tested" at the old port, "still reported at www.example.org:443", and new at the other.
+- What the address showed of a check that got only redirects is dropped when the site they led to has answered: a missing HSTS header on the redirect says nothing about the site. Software that named itself there (`X-Powered-By` on the redirect) and an insecure cookie that it set are kept: they are there whatever comes after.
+- When both show a finding, the one with the higher CVSS score is kept, then the confirmed one, then the site's. Its `evidence.request` names the requests of both.
+- Coverage gaps does not list the address's silence when the site was asked, and the host assessment does not count it. Silence of a site asked by its name is always a gap.
+
+**A name nobody asked** (not in scope, in scope at another address, on a port that was not scanned, over the limit): `diff` closes nothing that a check was sent there for. Coverage gaps, and `scan.sites_not_asked` in the JSON report, name the site. The report does not advise listing it: the target chose the name. A site that some check asked is not named there. The host assessment does not count these.
+
+**Which redirects count.** To a name of the host: all. To any other name: one to the path asked for or to `/`, without a query of its own. A login service in front of the application gets another path or the way back in the query, and an application that moved behind one is a real fix. A start page that leads to another page of such a name counts when other paths lead to that name too, on any port of the host. A redirect that puts something in front of the path (`/.env` to `/app/.env`, `/` to `/shop/`) counts, but no check asks the site for that page, so `diff` closes nothing on it, unless the site's own `/` leads there. Repeated slashes are one, and a missing last slash makes no other page.
+
+**A check that was shut out.** A default server can also refuse everyone who does not give the name. Then the check has no redirect of its own, and `_shut_out` works out where it has to ask (`moved_to` as above):
+
+- *When.* The check was refused (401 or 403; 400 from IIS and Django, and 421, for a name they do not know), and no check got an answer of the port's own (a page, a 404); or it got no answer, and no check got any HTTP answer from the port, redirects included. A port that serves something speaks for itself, and a 403 there is the usual fix. A port that redirects but lost one request has a gap for that path. HTTP 429, 502, 503 and 504 are nobody's answer.
+- *Where.* Where the port sends visitors of its start page. Without that, where the other ports send visitors of theirs, if that is this port, and per path where they sent the same check: a CDN for `/static/` must not decide for `/.git/HEAD`. Without that, wherever the port sends anyone. When the ports name two sites, the one that nobody asked counts, then one that gave no answer: a clean site must not speak for the other. A site is never pointed to itself.
+
+**Cost.** 46 requests per site with the built-in checks, about 9 seconds at 5 requests per second. A host with http and https and one name goes from about 100 requests to 200. The rate does not change. A host without a name in scope, or whose server points to none, gets the same requests as before.
+
+**Not covered.**
+
+- A site that its address does not mention: a default server that answers 404, or redirects to `https://$host/`. Nothing says that there is a site to ask for.
+- A redirect to the address itself, on another port or from a site by its name, is not followed by `diff`: port 443 has runs and gaps of its own, but a finding on port 80 closes. Neither is one that puts something in front of the path on the same service (`/.env` to `/app/.env`).
+- A port that answered before and is silent to every check now counts as a default server when a redirect leads to it. If its site is clean, the finding closes, although the files may be there for someone the filter lets through.
+- An excluded path that a check needs before it can ask for the others: `diff` takes the others as asked for.
+- TLS checks still use the host's first name. A certificate shown only to another name is not looked at.
+- The web stage: it has `web.targets` for this.
+- Redirects by JavaScript or `<meta http-equiv="refresh">`.
+
+**What the review of the first version found** (2026-12-28; five reviewers, each finding tried by another: 34 held, 2 did not). Two rules of the first version closed findings that were still there, reproduced with real nginx:
+
+- *One redirect stood for the whole run.* `/files/` led to a clean site, `/uploads/` answered 503, and the open listing at `/uploads/` was "closed" by the clean site's answer. A CDN redirect for `/static/` did the opposite and kept every finding of the check open for good. Hence the site per path.
+- *A check without an answer went wherever any redirect led*, although the port served pages to the checks before it. Rate limiting was enough. Hence the condition that the port has no answer of its own.
+
+A host that stopped answering in the middle also lost the note of where its checks had been sent. The stand-in answer for an excluded path was 403, which a check can take for a finding; it is 503 now, which the checks already read as "not the application's answer" (`NOT_SERVED`). The rest was about texts and counts, and rules that no test held.
+
+**What the review of the second version found** (2026-12-28; two reviewers, each with a checker: 18 findings, all held, two of them the same). The worst was a mistake in the first review's own fix: "no answer of its own" did not count redirects, so on a port that redirects everything one lost request to `/uploads/` was enough for the clean site to close an open listing there. The rest, all reproduced:
+
+- The guess took the first redirect it met, so a CDN could keep findings open for good, or a clean site close one that belonged elsewhere. Hence the start page first, and the path.
+- Paths were compared as written: `/..;/manager/html` and `/%7Ebackup/` never matched. Both sides go through `plain_path` now.
+- `web-js-libraries` named only `/`, not the script it had read the version in. Its `evidence.request` has both now. (A finding from an older scan has `/` only.)
+- An exclusion written for the address did not hold by name, a query that could not be read switched the exclusion off, and one excluded path kept every finding of the check open.
+- An insecure cookie on the redirect was dropped, and so was a finding on a redirect to a dead site when another site was clean.
+
+**What the review of the third version found** (2026-12-28; two reviewers, each with a checker: 13 findings, all held, two of them the same). Five were new with the second round of fixes. The two worst: a site asked by its own name that went silent was judged by another site, which closed its findings and hid its gaps; and a prefix or an extra slash in the redirect (`https://www.example.org/$request_uri`) made a healthy host "somewhat vulnerable" and kept fixed findings open for good. The others led to the rules above for two sites, for 400 and 421, for the start page and for paths that a check leaves out itself.
+
+Random servers with a known truth were scanned twice and compared (2 ports, 4 names, 8 paths, redirects, refusals and lost answers). Of 969 findings that `diff` closed, 7 may still have been there, against 19 of 1063 before the second round of fixes: 6 on a port gone silent (the third limit above), and one whose path leads to the start page now. Every rule above has a test that fails without it: 74 were taken out one at a time.
+
+**Merged with `web-product` (2026-12-28).** `main` had meanwhile got its own way to ask by name: `web-product` (P1-P3) asks the address and every name in scope, always, and the checks of one web program use its pages. Where the two meet:
+
+- **One way to ask by name in the HTTP client**, `address=` of P2. `ask_as` is gone; the check of `Host` and SNI in the transport is kept. A context has the host's names (`hostnames`) and the name this round asks by (`site`).
+- **`web-product` and the checks of one program are not run again for a site.** They have asked there. `web-product` keeps one run, for the address, and `moved_to` in it. `diff` reads from the stored programs which names it asked by (`_by_key`).
+- **An excluded path is not requested by name there either**: not by `web-product` (its start page, icon or version page), and a program whose check needs such a path is "cannot tell".
+- **`Finding.sites` is one field with one meaning**, the names that showed the finding. The rules for a program's weakness (rule P in `report/diff.py`) hold only for those. A finding of any other check that both scans have is new at a name only where the older scan's check had got the site's own answer and not seen it: the older scan may not have asked there.
+- **A version** that a check read by a name is stored with it (`components.sites`), so `sussus watch` and a scan say the same of its CVEs, and `diff` closes them only when every such place told a version again.
+- **An address without an answer** is still a gap for `web-product` when no name shows a program, also when the site was asked: it may show one to somebody else. Every other check asks the site instead, and has no gap then.
+- **Store schema 10**: `site_runs` and `components.sites`. A store from before it that is opened read-only is read without them.
+
+**The review of that merge (2026-12-29).** Three reviewers, each with a verifier who ran every finding again: 24 findings (20 without the doubles), all real, all where the two ways to ask by name meet. Each has a test that fails without its fix, except two: a sentence in the report format, and `diff`, which had become 9 times slower on 10,000 findings. What was decided:
+
+- **What `web-product` meets at an icon is not where the site is.** Only its start page counts for the rounds by name (`Trail.only_the_start_page`). A web server's own 404 for `/favicon.ico` made a port that refuses everyone look as if it had shown its site, and closed findings; an icon on a CDN became "a site nobody asked" and kept a fixed one open.
+- **An exclusion is for the name it was written for**, also in `web-product` (`exclude_by_name`, the third argument of `path_refusal`). One list for all names lost the programs of the address and of the other names. A program that only an excluded icon could name is a gap, and a finding that rests on an icon has its path in `evidence.request`.
+- **A name whose `/` is excluded keeps nothing open elsewhere**: `web-product` then ends with just that text, which `diff` knows. A silent name or one that answers 503 still does.
+- **The address's redirect says nothing about a program that only a name showed**, so a version updated at www closes although the address leads to a name nobody asks.
+- **By address is a place like any name.** `sites` is empty there, which `TriageRecord.covers` and `new_names` took for "nowhere": a decision made for www hid the same weakness when it opened at the address, and `diff` called it unchanged. A decision about a finding that only `sussus watch` has gets its names too.
+- **New at a name is judged by the paths of the finding**, as closing is: another page of the site that is excluded or leads to a CDN no longer hides it.
+- **`sussus watch` keeps names apart.** Two versions of one product at two names are one finding with both names, as in the scan (`match_components`; only the copies of one check, since a list of names on a finding from `web-product` would make it a program's weakness). Another program at the address does not mean that the one at www is gone. A distribution's package decides only when every name shows its version.
+- **The table of programs** asks the older checks (Jenkins and four more) for their run at the program's own name. The last run on the port used to win.
+- **`--record-dir`** keeps only the status of answers by a name whose start page `web-product` did not get: nobody knows whether that program's pages hold keys.
+
+Two more reviewers read those fixes and found seven errors in them, run again by two verifiers and fixed. One more was refuted: `diff` still calls a program at www closed when www itself sends everyone to another port, since `web-product` does not store where a name led.
+
+- **An exclusion must not hide a failure.** `web-product` stored only the first gap when it named no program, so "/ is excluded" stood for a name that answered 500 as well, and `diff` closed what was there. It ends with the text of an exclusion only when nothing else went wrong at any name (`LeftOut`).
+- **An excluded icon keeps nothing open elsewhere** either. The run then names every path left out, and `diff` judges a finding by its own; "/" among them is a name that was not asked (`site_not_asked`).
+- **An icon after a redirect** is in `evidence.request` with both paths.
+- **`exclude_by_name` is filled for every check**: an operator's own that asks by `hostname=` got the exclusions of the address.
+- **`sussus watch`: another program** is judged by the program's name, not its product (Pi-hole's core is a part, and Jupyter has two products), and where the address sends everyone (`diff.answered_at`). A store from before schema 8 does not say which name it was: any of the port.
+- **`sussus watch`: a package and a container** that `web-product` read at two names share a finding, which tells one version. The package list decided for both, so an exploited vulnerability in the container was never told. `listed_versions` gives every version that the finding holds for.
+
+One last reviewer read these, and found four errors. Three are fixed:
+
+- **A hidden version is not another program.** With `expose_php=Off`, `sussus watch` took the WordPress on the same page, or behind the redirect, for what had replaced PHP, and an exploited vulnerability in PHP was only listed. What the older scan saw there as well replaces nothing.
+- **An icon that named the program at one name only** was not in `evidence.request` when the address showed the same version by other means, so excluding it later closed a finding that nobody had looked at. Every icon at any name is there now.
+- **A program that was updated where its address now leads** kept its matches open for good: `diff` wanted a version by address, where there is only a redirect. It follows the redirect, as `watch` does. The same version there is still reported, so it is not closed.
+
+The fourth is a limit: when the start page at one name leads to a page that the engagement excludes, what `web-product` found at other names stays "not re-tested". `evidence.request` does not say which page named a program, so closing it could be wrong.
+
+**The merge with the updates of Windows (2026-12-29).** Four reviewers read where the two meet (`diff`, the notices of scheduled scans, `sussus watch`, the store and the reports), and one ran their findings again: four, all in the notices, three of them real. A notice compares a finding with the last run that could tell of it, which may be older than the previous one, and that knew nothing of names:
+
+- **What is new at a name is taken from the run that judged the finding** (`Judged`). After a night without a database, a version that had come to www was told as new at the address, where it was old.
+- **What `sussus watch` told of a program at one name says nothing about another** (`told_before` gives the names). An exploited vulnerability that reached www after `watch` had told of the address was never in a notice. Without the merge this was so only when no night lacked its database.
+- **A check that was sent on to a silent site did not look** (`last_that_kept`). The address's own "ran" made a known, exploited finding "more urgent" once more.
+
+A limit: a version that comes to a name which was asked for the first time on a night without a database, and was clean then, is in the report but not in the notice. The run that judges it never asked by that name, so nothing there says that it is new. 150 random series of nights without names gave the same notices as `main` did; in 150 with names, nothing new was left out and nothing was told twice.
+
+### Windows hosts over SSH: a synthetic lab host and a weekly check (2026-12-26)
+
+**Why.** Phase W3 of `docs/ssh-windows.md`. Docker on Linux cannot run Windows, so the lab could not show the path from login to report, and nothing showed what a change in Microsoft's data, its update agent or GitHub's Windows does to Sussus.
+
+**Decided.**
+
+- **Lab host .188 is SYNTHETIC**: an asyncssh server that names itself `OpenSSH_for_Windows_9.5` and answers the eight commands from the recorded Server 2022 (`lab/sshauth/winssh`). It writes the same two logs as the other login targets, so the lab's tests of the SSH stage read them all in one way. What it cannot show is Windows itself: that is the weekly check's part.
+- **The state "behind" is typed in, the rest is recorded.** `make_answers.py` replaces the build and the update packages' names in the recording, refuses when one is not there, and a unit test keeps the committed file equal to its output.
+- **The weekly check is two jobs in `realworld.yml`**, on GitHub's Windows Server 2022 and 2025. The account is set up by the guide's own PowerShell blocks. Microsoft's update agent is asked the same question as Sussus: is a security update missing for Windows, or for .NET Framework?
+- **The job fails both ways**: on an update Sussus missed although the database has it, and on one that only Sussus sees. An update the data does not know is shown and passes, as in the Linux jobs.
+- **Old container images are the positive control.** GitHub's machines are updated every week, so without the images a rule that never finds anything would pass most weeks. They are read without a login, and Microsoft's agent answers from its offline catalogue.
+
+**Checked.** The lab tests of the SSH stage (seven) and of the Windows checks ran against a scratch lab in a cloud session. The comparison was tried on the agent's answers for the four images from the same day, against the whole of Microsoft's data: both said that Windows and .NET Framework lack an update, for all four.
+
+**Reviewed**, two reviewers and a verifier each; no fault in Sussus itself. Fixed in the weekly check:
+
+- It would have failed every week on Windows Server 2022. The account step adds the OpenSSH server at its first version, and Microsoft's agent then offers the month's update again. The agent is asked first now.
+- A step of the guide that failed through a program's exit status or through the guide's own warning passed. Both fail the job now, and `windows_account_check.ps1` reads what the guide says to look at: a key logs in just as well without the four rights of step 5.
+- A missed .NET Framework update passed when the installed one is not in Microsoft's data (a month without a security fix). The version is now read from the package's name.
+- A failed comparison of the machine skipped the older images.
+
+Fixed in the lab:
+
+- **.188 did not log everything it refuses.** asyncssh turns down SFTP, port forwards and a wrong signature before the server's own code sees them, and a terminal without a name looked like none. Sussus could have opened SFTP or tried two logins on a Windows host, and the lab test would have passed. All of them are logged now, as sshd does on the other targets.
+- The lab test counts the missing CVEs (62) instead of asking for more than none and uses CISA's own dates. The lab's start puts the host back to "behind", in case the last run was killed.
+
+**Run on GitHub** (2026-12-29), both jobs green at the first try. Neither machine lacked an update, and Microsoft's agent agreed. Both said that Windows and .NET Framework lack an update in all four images. So a missing update is shown for images only, not yet for a machine that Sussus logged in to (`docs/realworld-check.md`, "Windows").
+
+### Settings on Windows hosts: design note, nothing built (2026-12-29)
+
+**Why.** Phases W1 to W3 say which updates a Windows host lacks. A fully updated host can still be open because of a setting, and with `level: config` Sussus runs nothing more on Windows than at level `inventory`.
+
+**Status.** `docs/ssh-windows-config.md` is a proposal. Its questions 1 to 3 need the owner's explicit answer: a program other than `reg.exe`, settings beyond the four that the approved phase names, and two reads that set off a "high" alarm in a common rule set. Only documents changed; section 2 stands as written.
+
+**Measured before writing** (`docs/data-sources.md`, "Windows settings"): the commands were run over SSH as a standard account on GitHub's Windows Server 2022, Server 2025 and Windows 11 machines, with three shells. Default values of older releases came from Microsoft's container images.
+
+**What the checks changed.** The draft was reviewed adversarially. These parts were wrong:
+
+- `AlwaysInstallElevated` was High, because Microsoft writes that any user can set the user's half of it. An ordinary account was refused that on all three machines, so it is Medium.
+- "Absent" and "refused" were one answer. `reg.exe` ends with 1 for both, but what it prints tells them apart, so a policy that was removed closes its finding and a refused key does not.
+- The older firewall policy key `StandardProfile` was trusted as Microsoft describes it. A 0 written there turned nothing off on any of the three machines. No control was run, so this does not show that the description is wrong. Where the key differs from the local value, the profile is "not known".
+- `AllowUsers` was read like the other settings, where the first line wins. The SSH server adds up the names from every line, so a second line could have hidden that passwords are accepted.
+- The network checks counted a silent server as a refusal, which would have hidden the login's finding. Both were fixed on 2026-12-26, before this note.
+
+**Not verified.** Server 2016 and 2019, Windows 10, a domain member, and settings that come from a policy or from Intune (section 8 of the note).
+
+### Settings on Windows hosts: ten values, three findings (2026-12-29)
+
+**Why.** Phase W4 of `docs/ssh-windows.md`. The owner asked for the build and has not answered the note's questions 1 to 3. The note says what an unanswered question means: what 1 to 3 decide is left out, 4 and 5 are built as recommended (`docs/ssh-windows-config.md`, section 10).
+
+**Decided.**
+
+- **Ten commands more at level `config`, one named value each.** Never a whole key: some of these keys hold a logon notice, the names of servers or a password.
+- **`reg.exe`'s error text leaves `net/ssh.py` as a number only.** It ends with 1 for an absent value, an absent key and a refused one. What it prints on standard output and which of the login's error texts it used tell the three apart, in any language. The text itself is not kept: it is the host's.
+- **Three findings**: `windows-smb1-on` and `windows-nla-off` (Medium), `windows-lsa-protection-off` (Low, only when somebody switched it off). All `probable`: Sussus reads a setting, not what the host does.
+- **What a server answers counts more than a setting.** Where `smbv1-enabled` or `rdp-no-nla` found the weakness, its finding gets the setting as evidence. Where every port of it refused, there is no finding. Otherwise the login's finding stands. Nothing is combined when the network showed a build that cannot be the login's machine.
+- **They are made in the last step of a scan, with or without a database**, and carry `via` `ssh:settings`. The findings that begin with `ssh:win-` are made anew by every comparison with the database, `sussus watch` included, and these do not rest on it.
+- **Only the eight commands of level `inventory` decide whether the update list is complete.** A settings command that breaks off leaves its own value and the later ones unread.
+- **A schedule that logs in at level `config` must be confirmed again.** Until now that level did nothing on Windows. The file does not say which hosts are Windows, so a schedule for Linux hosts only is stopped too. `schedule add` now shows what each host will be asked.
+- **Diff rule SW1**: a finding closes when the newer login read that the setting is no longer weak, or that the value is gone, which has a reason of its own. The login's and the network's finding of one weakness count as one.
+
+**Checked.** Unit tests on recordings from three real machines, and a table of what an untouched host has, per release. A real `asyncssh` server for the error texts. The Windows part of the weekly check, 2026-12-29, on GitHub's Server 2022 and Server 2025: all ten values read, nothing weak at first, and `windows-nla-off` and `windows-lsa-protection-off` found after both were made weak.
+
+**Reviewed adversarially** before the merge: 39 reports, 38 of them held (several twice). What changed:
+
+- **A scan that ended before its last step closed every finding of a setting** as "the server refuses", LSA protection included, which has no network check. Such a finding is now "not re-tested".
+- **An unreadable vulnerability database cost the settings' findings**, which do not rest on it.
+- **Two empty lines from a shell made a refused key look like an absent value**, and for `SMB1` that means on. An absent value now counts only in a login where every value begins the way `reg.exe` begins it.
+- **The advice on LSA protection named a policy that Server 2019 and 2022 do not read.** It names the registry value first now, and says so.
+- **One setting stood for the network's finding on every port**: a second Remote Desktop server without NLA was new in the diff and missing from the notice.
+- **What is not known says why and where**: the host's row names each value that was not read, the change table no longer says that a check did not run when it did, and a setting that broke off no longer hides that the host's updates are open.
+- **The weekly check passed when only LSA protection was weak**, which both sides read from the same registry value.
+
+**The fixes were reviewed once more**: 12 further faults, three of them Medium.
+
+- **The login's finding was paired with the wrong server.** Beside two Remote Desktop servers, one repaired and one silent, it stood for the repaired one, so the repair was not shown and a return was not told. A port that answered in the login's own scan is left out now.
+- **`sussus scan` said "could not be computed" and listed nothing** when the database was unreadable, although the settings' findings had been made and stored. It lists them now, and it and the notice say what is missing.
+- **The advice on LSA protection offered the value 2 to every release.** Microsoft writes that only Windows 11 22H2 and later enforce it.
+- **Two machines at one address**: what the older scan alone knew of them was not used, and a scheduled scan told a weakness again after a night when the login had reached the other.
+- **A Windows host with another SSH server than Microsoft's** was called another machine.
+- The rest was about what the report says of a login that ended early.
+
+After these fixes every pair of 480 states of a host with two Remote Desktop ports was compared: no finding was lost or listed twice, and no repair or return on a port was missed where the network showed no version.
+
+One report was refuted: a triage decision on the login's finding also keeps the network's finding out of the next notice. That follows from counting the two as one weakness, and `windows-eol` works the same way. The report still lists the network's finding as open.
+
+**Not verified.** A real machine with the SMBv1 server: GitHub's do not have its files. Windows Server 2016 and 2019, Windows 10, a domain member, settings from Intune, and a shell with a profile that prints.
+
+### Installed programs on Windows: design note, nothing built (2026-12-29)
+
+**Why.** 368 of the 1870 flaws in CISA's catalogue are in programs from other vendors that normally stand in Windows' list of installed programs, against 288 in Windows itself. Sussus reads none of them.
+
+**Status.** `docs/ssh-windows-programs.md` is a proposal. The owner has said yes to reading names and versions, and to the build once the note is merged. One question needs an explicit answer: two more commands for Office and SQL Server, which read outside the list. Only documents changed; section 2 stands as written.
+
+**Measured before writing** (`docs/data-sources.md`, "Installed programs on Windows"): the four commands over SSH as a standard account, on thirteen GitHub machines, about 60 programs installed on ten of them. A trial version of the comparison on NVD's real data: 707 cases, and 56 flaws drawn at random whose 428 answers were written down first (410 as expected). The cases and the trial's known faults are in `tests/cases/windows_programs/`.
+
+**What the trial changed.** The first draft compared an installed program the way the network scan compares a service.
+
+- **That comparison is itself wrong for five programs.** Most of PostgreSQL's own records are marked `rpm` and are never compared, so 89 flaws are missed on some or all versions without a word. The newest MySQL, nginx and Jenkins get false hits, and part of Grafana's flaws are never looked up. They are repaired first, in a pull request of their own.
+- **Neither source is enough alone.** Taking NVD's and the vendor's rows together gives false hits on updated programs; NVD alone lacks half of Firefox's flaws from 2026. NVD decides, and the vendor fills in.
+- **The version in the list is not always the program's.** Jenkins 2.426.1 stands there as 2.255.4261. A row is built only when its name and version were seen in a real registry, so nine server programs wait, and Exchange.
+- **The list shows SQL Server's build after a cumulative update**, in an entry of its own, and Office's build right after installation. The first draft said that it shows neither. Office after an update was not tried.
+- **Not every rule for the installed programs fits the network scan.** Leaving out records for other systems and records without a version lost true hits when tried there.
+
+**What the review changed** (72 reports, 71 of them held in whole or in part):
+
+- **An updated host could be called "most likely vulnerable"** for a flaw that nobody has fixed. A program that is the newest release of its line is no longer "outdated"; such flaws are counted, as for Linux packages.
+- **The end-of-life data calls every browser version "ended" when the next one comes.** Four programs never get that finding.
+- **Chrome and Edge have a second channel for companies.** Its updated builds got over a thousand false hits.
+- **The command's last line is in the host's language.** Only the number in it is read. The draft would have called the list unread on every Windows that is not English.
+- **A triage decision would have hidden a flaw that is exploited later**, against what the owner chose for the Windows updates.
+- **A program whose name only resembles a known one vanished in a count.** It is named as not compared.
+- **The numbers for PostgreSQL were too high in one place**: 50 flaws are never found and 39 on some versions, not 89 and never.
+- **Two rules answered the same case differently** (found by a second check of the rewritten note, 30 reports). For old Firefox and Thunderbird lines the answer is "not settled", for other programs "possible".
+- **The rule for Extended Stable would have cleared old browsers**: Google gives Windows two builds of one release, and the records name the lower one. The rule now also asks how old the version is.
+
+**Not verified.** A complete run on a host, the CVE List itself (the trial read the vendors' rows from NVD's feeds), Windows 10, Server 2016 and 2019, a domain member, a Windows that is not English, any Exchange or SharePoint server, and what Microsoft Defender for Endpoint makes of the commands (section 10 of the note).

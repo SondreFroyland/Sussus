@@ -3,6 +3,7 @@ vulnerability (docs/new-cves.md section 2)."""
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -13,8 +14,10 @@ from sussus.findings.models import Finding
 from sussus.matching.distro import NO_UPDATE_PLUGIN_ID, finding_package
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
 from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV_PLUGIN_ID
+from sussus.matching.windows_missing import DOTNET_PLUGIN_ID, UPDATE_PLUGIN_ID
+from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
 from sussus.report.i18n import format_date, t
-from sussus.watch.compare import END, Comparison, Found, Told
+from sussus.watch.compare import Comparison, Found, Told
 from sussus.watch.steps import END_OF_LIFE, Doubt, Step
 
 RECENT = timedelta(days=7)  # an older reading gets its age beside the date
@@ -23,6 +26,19 @@ _NAMED = 3  # vulnerabilities by name in a row; JSON has all of them
 _NEW = "new: "  # before the new ones when more urgent, known ones are named
 _IS_NEW = " (new)"
 _PLACES = 5  # and hosts, in a notice
+# Those that are no product's name: their keys in ``report/i18n.py``.
+_IN_WORDS = {
+    UPDATE_PLUGIN_ID: "since_windows_updates",
+    DOTNET_PLUGIN_ID: "since_dotnet_updates",
+}
+_WINDOWS_NAMES = {
+    WINDOWS_KEV_PLUGIN_ID: "Windows",
+    **{plugin_id: t("en", words) for plugin_id, words in _IN_WORDS.items()},
+}
+# The update that a finding of matching/windows_missing.py asks for: "At least KB5143584 (...".
+_KB = re.compile(r"\bKB[0-9]{6,8}\b")
+# "OpenSSH server for Windows without updates (version 8.1)"
+_OPENSSH_VERSION = re.compile(r"\(version ([0-9.]+)\)$")
 
 type Lang = Literal["nb", "en"]
 
@@ -41,6 +57,8 @@ class Line:
     # What it is counted as: Windows once, and a program once for its end of life and its
     # vulnerabilities.
     program: tuple[object, ...] = ()
+    without_cve: str = "update"  # what an entry without a CVE is: also ``end_of_life``, ``openssh``
+    words: str = ""  # the name's key in ``report/i18n.py``, when it is one to translate
 
     @property
     def new(self) -> bool:
@@ -96,6 +114,8 @@ def lines(found: Iterable[Found]) -> list[Line]:
                 read=min(one.read for one in group),
                 ids=tuple(one.finding.id for one in group),
                 program=_program(first.finding),
+                without_cve=_without_cve(first.finding),
+                words=_IN_WORDS.get(first.finding.plugin_id, ""),
             )
         )
     return sorted(out, key=lambda line: (-line.step, not line.new, line.places, line.name))
@@ -115,13 +135,22 @@ def _program(f: Finding) -> tuple[object, ...]:
     return (f.host, f.proto, f.port, f.component or f.id)
 
 
+def _without_cve(f: Finding) -> str:
+    if f.plugin_id in END_OF_LIFE:
+        return "end_of_life"
+    return "openssh" if f.plugin_id == OPENSSH_PLUGIN_ID else "update"
+
+
 def _name(f: Finding) -> str:
+    if f.plugin_id == OPENSSH_PLUGIN_ID:
+        version = _OPENSSH_VERSION.search(f.title)
+        return "OpenSSH for Windows" + (f" {version[1]}" if version else "")
     if f.matched is not None:
         return f"{f.matched.name} {f.matched.version}"
     if (package := finding_package(f.title)) is not None:
         return package
-    if f.plugin_id == WINDOWS_KEV_PLUGIN_ID:
-        return "Windows"
+    if f.plugin_id in _WINDOWS_NAMES:
+        return _WINDOWS_NAMES[f.plugin_id]
     # "Grafana 9 is end-of-life since ...", "Grafana runs here": the subject says enough.
     return f.title.partition(" is ")[0].partition(" runs ")[0]
 
@@ -142,6 +171,16 @@ def _fix(f: Finding) -> tuple[str, str]:
     _, _, command = f.remediation.partition("for example: ")
     if command:
         return "command", command.partition(". If not,")[0].removesuffix(".")
+    if f.plugin_id in (UPDATE_PLUGIN_ID, DOTNET_PLUGIN_ID):
+        update = _KB.search(f.remediation)
+        if update is not None:
+            return "windows_update", update[0]
+        if "has ended" in f.remediation:
+            return "supported", ""
+        waits = "waits for a restart" in f.remediation
+        return "windows_restart" if waits else "windows_current", ""
+    if f.plugin_id == OPENSSH_PLUGIN_ID:
+        return "openssh_windows", ""
     if f.plugin_id in END_OF_LIFE:
         return "supported", ""
     if f.plugin_id == NO_UPDATE_PLUGIN_ID:
@@ -157,8 +196,7 @@ def _what(line: Line) -> str:
     """Of the line's vulnerabilities: the most urgent by name, the rest as a number."""
     cves = [one for one in line.told if one.item.cve]
     if not cves:
-        ended = any(one.why == END for one in line.told)
-        return "no longer gets security updates" if ended else "a security update without a CVE"
+        return _WITHOUT_CVE[line.without_cve]
     worst = [one for one in cves if one.item.step is cves[0].item.step]
     parts = []
     mixed = line.new and not all(one.new for one in worst[:_NAMED])
@@ -176,6 +214,13 @@ def _what(line: Line) -> str:
         more = f" and {len(fresh) - _NAMED} more" if len(fresh) > _NAMED else ""
         parts.append(f"{_NEW}{', '.join(fresh[:_NAMED])}{more}")
     return "; ".join(parts)
+
+
+_WITHOUT_CVE = {
+    "end_of_life": "no longer gets security updates",
+    "openssh": "no update since October 2024",
+    "update": "a security update without a CVE",
+}
 
 
 def _dated(since: date) -> bool:
@@ -357,7 +402,7 @@ def table(found: Iterable[Found], lang: Lang) -> list[dict[str, Any]]:
         for one in line.told[:_NAMED]:
             since = one.in_kev_since
             if not one.item.cve:
-                what.append(t(lang, "since_end_of_life" if one.why == END else "since_update"))
+                what.append(t(lang, f"since_{line.without_cve}"))
             elif since is not None and _dated(since):
                 kev = t(lang, "since_kev", date=format_date(lang, since))
                 what.append(f"{one.item.cve}, {kev}")
@@ -376,7 +421,7 @@ def table(found: Iterable[Found], lang: Lang) -> list[dict[str, Any]]:
             {
                 "step": line.step.name.lower(),
                 "step_text": t(lang, f"step_{line.step.name.lower()}"),
-                "name": sanitize_text(line.name, 100),
+                "name": t(lang, line.words) if line.words else sanitize_text(line.name, 100),
                 "places": list(line.places),
                 "what": what,
                 "fix": line.fix_text(lang),

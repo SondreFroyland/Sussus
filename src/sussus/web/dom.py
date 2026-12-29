@@ -15,6 +15,10 @@ noted. After the page settles, the DOM is searched for the element ``<M>``.
 Confirmed: the element exists, so the page built markup from the source.
 Probable: the marker reached an HTML sink with its ``<`` intact, or a code
 sink at all, but no element appeared (the markup was cleaned later, say).
+
+A page is ``visited`` only when each of its loads ended, was read, had the requests it
+asked for and got the application's answer (not a 429, 502, 503 or 504): ``sussus diff``
+closes a finding on it.
 """
 
 from __future__ import annotations
@@ -25,7 +29,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from sussus.findings.models import Confidence
-from sussus.plugins.api import PluginMeta, Severity
+from sussus.plugins.api import NOT_SERVED, PluginMeta, Severity
 from sussus.web.checks import Seen, web_meta
 from sussus.web.crawl import CrawlTarget
 from sussus.web.model import Page
@@ -105,7 +109,10 @@ INSPECT = """() => {
 
 
 class Visit(Protocol):
+    status: int | None
     fetched: int
+    refused: dict[str, int]
+    ran_on: list[int]  # the status of each document, script and script request; 0: none
     error: str
     inspected: Any
 
@@ -131,6 +138,7 @@ class DomResult:
     visits: int = 0
     requests: int = 0
     errors: int = 0
+    not_loaded: int = 0  # pages with script that were not loaded to the end
     stopped: str = ""  # "", "visits", "budget"
 
     def summary(self) -> dict[str, object]:
@@ -139,6 +147,7 @@ class DomResult:
             "visits": self.visits,
             "requests": self.requests,
             "errors": self.errors,
+            "not_loaded": self.not_loaded,
             "stopped": self.stopped,
         }
 
@@ -169,11 +178,17 @@ async def dom_xss(
     request_budget: int,
     max_visits: int = MAX_VISITS,
     settle: float = 1.0,
+    session: bool = False,
 ) -> DomResult:
+    """``session``: the requests carry a login, and a 401 means that it has ended."""
     result = DomResult()
+    unfinished: set[str] = set()  # masked URLs; two pages can share one (?id=<1>)
     found: set[str] = set()
+    complete = True
 
     async def load(url: str, sources: dict[str, str], page: Page, **kw: Any) -> bool:
+        """Whether to go on; ``complete`` turns False when this load says nothing."""
+        nonlocal complete
         if result.visits >= max_visits:
             result.stopped = "visits"
             return False
@@ -187,8 +202,13 @@ async def dom_xss(
         visit = await browser.visit(url, settle=settle, inspect=INSPECT, budget=left, **kw)
         result.requests += visit.fetched
         inspected = _parsed(visit.inspected)
+        if visit.refused.get("budget") or any(s in (0, *NOT_SERVED) for s in visit.ran_on):
+            complete = False
+        if session and visit.status == 401:
+            complete = False
         if visit.error or inspected is None:
             result.errors += 1
+            complete = False
             return True
         _judge(inspected, sources, page, found, result)
         return True
@@ -197,6 +217,7 @@ async def dom_xss(
         if not has_script(page):
             continue
         base = str(page.url)
+        complete = True
         fragment, referrer, name = new_marker(), new_marker(), new_marker()
         sources = {fragment: "fragment", referrer: "referrer", name: "window.name"}
         ok = await load(
@@ -215,7 +236,12 @@ async def dom_xss(
                 break
         if result.stopped:
             break
-        result.visited.append(page.url.masked)
+        if complete:
+            result.visited.append(page.url.masked)
+        else:
+            result.not_loaded += 1
+            unfinished.add(page.url.masked)
+    result.visited = [url for url in result.visited if url not in unfinished]
     return result
 
 

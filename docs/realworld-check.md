@@ -45,7 +45,8 @@ Two more jobs, `windows-2022` and `windows-2025`, run on GitHub's own Windows ma
 (`docs/ssh-windows.md`, section 8). There the machine itself is scanned, and Microsoft's update agent
 is the answer to compare with.
 
-1. **Sync.** `db sync` fetches `msrc`, `kev`, `epss` and `eol` from the real feeds.
+1. **Sync.** `db sync` fetches `msrc`, `kev`, `epss`, `eol` and `nvd` from the real feeds. Only step 6 needs
+   NVD. The CVE List is not fetched: the versions can be compared without it.
 2. **Ask the update agent.** `lab/realworld/windows_agent.ps1` asks Windows Update what is missing.
    It installs nothing. This comes before the account on purpose. Windows Server 2022 adds the OpenSSH
    server at its first version, and Windows Update then offers the month's update once more.
@@ -62,7 +63,16 @@ is the answer to compare with.
 5. **Compare the updates.** `lab/realworld/windows_compare.py` asks one question for Windows itself and
    one for .NET Framework: is a security update missing? The KB numbers are shown, not compared. The
    agent can name an earlier update that must come first, and names .NET Framework's by another number.
-6. **Compare the settings** (level `config`, `docs/ssh-windows-config.md`).
+6. **Compare the installed programs** (`docs/ssh-windows-programs.md`).
+   `lab/realworld/windows_programs.ps1` reads them as an administrator, without Sussus and without
+   `reg.exe`: how many entries with a name each of Windows' two lists has, and the version that nine
+   programs give themselves (7-Zip, Chrome, Firefox, Git, MongoDB, MySQL, Node.js, PostgreSQL and Python).
+   `windows_programs.py` compares. Sussus must have read both lists to the end, counted as many names,
+   judged the programs, and read a version that the program's own file gives. A program that is there and
+   that Sussus has no version of fails the job as well: then its name in the list has a new form. So does a
+   run where fewer than seven of the nine could be compared. What Sussus reports about the programs is
+   shown, and only Python must be among them (below).
+7. **Compare the settings** (level `config`, `docs/ssh-windows-config.md`).
    `lab/realworld/windows_settings.ps1` asks Windows' own tools, as an administrator, about SMBv1,
    Remote Desktop and LSA protection. Sussus must have the findings that this answer gives and no other,
    and must have read all ten settings. Then the script makes them weak: it stops asking for the login
@@ -70,9 +80,9 @@ is the answer to compare with.
    has its files. GitHub's machines do not, so the summary says that SMBv1 was not controlled. A second
    scan must find what is weak now, and the job fails unless the first two are. Which settings are weak is
    written out in the script that compares, without Sussus's own rule.
-7. **Positive control for the updates.** GitHub updates its machines every week, so most weeks nothing is missing there.
+8. **Positive control for the updates.** GitHub updates its machines every week, so most weeks nothing is missing there.
    Two older Windows Server Core images per job, pinned by digest, are therefore read in containers:
-   Sussus's eight registry commands of level `inventory` on one side, the update agent with Microsoft's offline catalogue
+   Sussus's registry commands of level `inventory` on one side, the update agent with Microsoft's offline catalogue
    (`wsusscn2.cab`, its signature checked) on the other. Both must say that both updates are missing.
    There is no login in this part: the answers go straight to Sussus's reader and rule.
 
@@ -89,10 +99,16 @@ fails, when Windows or .NET Framework was not
 judged, when Sussus read another build than the machine has, and when the agent gave no answer.
 The agent is asked up to three times. Previews and optional updates are not compared.
 
-Before the first run, the comparison was tried on what the agent and the four images said on
+Step 6 has not run on these machines yet. Its comparison was tried on the lists that ten such machines gave
+the scan account on 2026-12-29. What the programs print was written by hand for that, so the first run
+decides whether `windows_programs.ps1` finds them. The positive control is what GitHub installs itself:
+Python 3.11.9 and 3.12.10 have known flaws, and their lines get no more installers for Windows. Sussus must call
+Python outdated.
+
+Before the first run, the comparison of the updates was tried on what the agent and the four images said on
 2026-12-26: all four gave `both` for Windows and for .NET Framework.
 
-**First run** (2026-12-29, run 52433512883), both jobs green:
+**First run** (2026-12-29, run 52433512883), both jobs green, before step 6 was added:
 
 | Read | Build | Windows | .NET Framework |
 |---|---|---|---|
@@ -179,7 +195,7 @@ The "only Sussus" entries are listed by the package manager too, under another s
 
 ## Cost and limits
 
-- **Run time.** Each Linux job takes about 6 to 10 minutes, the eight jobs in parallel: about an hour of Actions minutes a week. The Windows jobs took 28 minutes (Server 2022) and 16 (Server 2025) in the first run. Almost all of it is the images: 3 to 4 minutes to fetch one, and 2 (Server 2025) to 9 (Server 2022) for the agent to go through the offline catalogue.
+- **Run time.** Each Linux job takes about 6 to 10 minutes, the eight jobs in parallel: about an hour of Actions minutes a week. The Windows jobs took 28 minutes (Server 2022) and 16 (Server 2025) in the first run. Almost all of it is the images: 3 to 4 minutes to fetch one, and 2 (Server 2025) to 9 (Server 2022) for the agent to go through the offline catalogue. Since then they also fetch NVD, which has not been timed there.
 - **Not covered:**
   - RHEL itself, which needs a subscription.
   - Alpine, which has no security-only list in apk.
@@ -284,6 +300,10 @@ PostgreSQL's own records, and gave the newest MySQL 46 flaws that it has the fix
 First run 2026-12-29: 455,219 records from NVD and 462,193 from the CVE List, 188 releases, nothing that was not
 known, and 5 minutes for the whole job. A first try had failed because one of NVD's files was away for a while. The
 script then looked at the other two sources alone and found nothing, so it now demands all three.
+
+The CVE List comes from GitHub, which limits anonymous requests per address, and its runners share theirs. When
+GitHub refuses for that reason, and for no other, `lab/realworld/db_sync.py` tries again after ten minutes, three times
+in all. The job's time limit leaves room for that.
 
 What was looked at and is known stands in the script with its reason: WordPress and Dovecot 2.3 (doubtful), Exchange and
 Keycloak (unread). Anything else fails the job.

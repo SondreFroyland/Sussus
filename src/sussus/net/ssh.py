@@ -109,8 +109,19 @@ def _windows(command_id: str, key: str, search: str = "", max_output: int = 64 *
     return Command(command_id, "inventory", text, max_output, platform="windows")
 
 
+def _setting(command_id: str, key: str, value: str) -> Command:
+    """One named value (docs/ssh-windows-config.md 3.1), never a whole key: the keys here
+    hold a logon notice, the names of servers, and in one case a password."""
+    text = rf"C:\Windows\System32\reg.exe query {key} /v {value} /reg:64"
+    return Command(command_id, "config", text, 64 * 1024, platform="windows")
+
+
 _NT = r'"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion"'
 _CBS = r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing"
+_SYSTEM = r"HKLM\SYSTEM\CurrentControlSet"
+_POLICY = r"HKLM\SOFTWARE\Policies\Microsoft"
+_RDP = rf"{_SYSTEM}\Control\Terminal Server"
+_RDP_POLICY = rf'"{_POLICY}\Windows NT\Terminal Services"'
 
 
 def _table(*commands: Command) -> Mapping[str, Command]:
@@ -186,6 +197,18 @@ COMMANDS: Final[Mapping[str, Command]] = _table(
     ),
     _windows("win-openssh", rf'"{_CBS}\Packages"', " /f OpenSSH-Server-Package /k", 1024 * 1024),
     _windows("win-restart", rf'"{_CBS}\RebootPending"', "", 64 * 1024),
+    # docs/ssh-windows-config.md 3.1: SMBv1, Remote Desktop's login first (NLA), and the
+    # protection of the process that checks logins (LSA).
+    _setting("win-smb1-driver", rf"{_SYSTEM}\Services\srv", "Start"),
+    _setting("win-smb1", rf"{_SYSTEM}\Services\LanmanServer\Parameters", "SMB1"),
+    _setting("win-smb-service", rf"{_SYSTEM}\Services\LanmanServer", "Start"),
+    _setting("win-rdp", f'"{_RDP}"', "fDenyTSConnections"),
+    _setting("win-rdp-policy", _RDP_POLICY, "fDenyTSConnections"),
+    _setting("win-rdp-service", rf"{_SYSTEM}\Services\TermService", "Start"),
+    _setting("win-nla", rf'"{_RDP}\WinStations\RDP-Tcp"', "UserAuthentication"),
+    _setting("win-nla-policy", _RDP_POLICY, "UserAuthentication"),
+    _setting("win-lsa-protection", rf"{_SYSTEM}\Control\Lsa", "RunAsPPL"),
+    _setting("win-lsa-policy", rf"{_POLICY}\Windows\System", "RunAsPPL"),
 )
 
 
@@ -234,9 +257,13 @@ class CommandOutput:
     stdout: bytes = field(repr=False)
     truncated: bool
     seconds: float
-    # A sudo command that sudo itself refused (stderr began with "sudo: "):
-    # the only thing kept of stderr, which never leaves this module.
+    # A sudo command that sudo itself refused (stderr began with "sudo: "). With
+    # ``error_text`` this is all that is kept of stderr, which never leaves this module.
     sudo_refused: bool = False
+    # Windows commands: which of the error texts seen in this login the command printed, as
+    # a number from 1 (0: none). The texts are in the host's language, so they are compared
+    # and not read (docs/ssh-windows-config.md 3.2). None: not kept, or not all of it came.
+    error_text: int | None = None
 
 
 class SshConnection(Protocol):
@@ -332,6 +359,7 @@ class _LiveConnection:
         self._conn = conn
         self.host_key = host_key
         self.platform = _platform(conn)
+        self._error_texts: dict[bytes, int] = {}  # digest: its number in this login
 
     async def run(self, command: Command, seconds: float, max_output: int) -> CommandOutput:
         # Identity, not equality: only an object from the table itself runs.
@@ -354,15 +382,20 @@ class _LiveConnection:
                 )
 
                 head = bytearray()
+                digest = hashlib.sha256()
+                printed = 0
+                whole = False
 
                 async def drain_stderr() -> None:
-                    total = 0
+                    nonlocal printed, whole
                     while chunk := await process.stderr.read(65536):
                         if len(head) < len(SUDO_PREFIX):
                             head.extend(chunk[: len(SUDO_PREFIX) - len(head)])
-                        total += len(chunk)
-                        if total > STDERR_CAP:
-                            break
+                        digest.update(chunk)
+                        printed += len(chunk)
+                        if printed > STDERR_CAP:
+                            return
+                    whole = True
 
                 stderr = asyncio.create_task(drain_stderr())
                 try:
@@ -375,12 +408,12 @@ class _LiveConnection:
                     if truncated:
                         process.close()
                     else:
-                        await process.wait()
-                        if command.sudo:
-                            # The channel has closed: what stderr holds is buffered;
-                            # let the drain read it before it is cancelled below.
+                        if command.sudo or command.platform == "windows":
+                            # Both streams end together. The drain reads stderr first:
+                            # ``wait`` takes what is left of it.
                             with contextlib.suppress(TimeoutError):
                                 await asyncio.wait_for(asyncio.shield(stderr), 2)
+                        await process.wait()
                 finally:
                     stderr.cancel()
                     with contextlib.suppress(asyncio.CancelledError, Exception):
@@ -391,7 +424,13 @@ class _LiveConnection:
             raise SshFailure("protocol_error", f"{command.id}: {type(exc).__name__}") from None
         status = None if truncated else process.exit_status
         refused = command.sudo and status not in (None, 0) and bytes(head) == SUDO_PREFIX
-        return CommandOutput(status, bytes(kept), truncated, loop.time() - started, refused)
+        error_text = None
+        if command.platform == "windows" and whole:
+            known = self._error_texts
+            error_text = known.setdefault(digest.digest(), len(known) + 1) if printed else 0
+        return CommandOutput(
+            status, bytes(kept), truncated, loop.time() - started, refused, error_text
+        )
 
     async def close(self) -> None:
         self._conn.close()

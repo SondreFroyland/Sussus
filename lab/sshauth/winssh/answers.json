@@ -1,5 +1,5 @@
 {
- "source": "SYNTHETIC, from tests/fixtures/ssh/windows/server2022.json by lab/sshauth/winssh/make_answers.py",
+ "source": "SYNTHETIC, from tests/fixtures/ssh/windows/server2022.json and tests/fixtures/ssh/windows/settings/server2022.json by lab/sshauth/winssh/make_answers.py",
  "states": {
   "behind": {
    "C:\\Windows\\System32\\reg.exe query \"HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\" /v CurrentBuildNumber /reg:64": {
@@ -33,6 +33,56 @@
    "C:\\Windows\\System32\\reg.exe query \"HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\RebootPending\" /reg:64": {
     "exit": 1,
     "stdout": ""
+   },
+   "C:\\Windows\\System32\\reg.exe query HKLM\\SYSTEM\\CurrentControlSet\\Services\\srv /v Start /reg:64": {
+    "exit": 0,
+    "stdout": "\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\srv\r\n    Start    REG_DWORD    0x2\r\n\r\n",
+    "stderr": ""
+   },
+   "C:\\Windows\\System32\\reg.exe query HKLM\\SYSTEM\\CurrentControlSet\\Services\\LanmanServer\\Parameters /v SMB1 /reg:64": {
+    "exit": 0,
+    "stdout": "\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\LanmanServer\\Parameters\r\n    SMB1    REG_DWORD    0x1\r\n\r\n",
+    "stderr": ""
+   },
+   "C:\\Windows\\System32\\reg.exe query HKLM\\SYSTEM\\CurrentControlSet\\Services\\LanmanServer /v Start /reg:64": {
+    "exit": 0,
+    "stdout": "\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\LanmanServer\r\n    Start    REG_DWORD    0x2\r\n\r\n",
+    "stderr": ""
+   },
+   "C:\\Windows\\System32\\reg.exe query \"HKLM\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server\" /v fDenyTSConnections /reg:64": {
+    "exit": 0,
+    "stdout": "\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server\r\n    fDenyTSConnections    REG_DWORD    0x0\r\n\r\n",
+    "stderr": ""
+   },
+   "C:\\Windows\\System32\\reg.exe query \"HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows NT\\Terminal Services\" /v fDenyTSConnections /reg:64": {
+    "exit": 1,
+    "stdout": "\r\n\r\n",
+    "stderr": "ERROR: The system was unable to find the specified registry key or value.\r\n"
+   },
+   "C:\\Windows\\System32\\reg.exe query HKLM\\SYSTEM\\CurrentControlSet\\Services\\TermService /v Start /reg:64": {
+    "exit": 0,
+    "stdout": "\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\TermService\r\n    Start    REG_DWORD    0x3\r\n\r\n",
+    "stderr": ""
+   },
+   "C:\\Windows\\System32\\reg.exe query \"HKLM\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server\\WinStations\\RDP-Tcp\" /v UserAuthentication /reg:64": {
+    "exit": 0,
+    "stdout": "\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server\\WinStations\\RDP-Tcp\r\n    UserAuthentication    REG_DWORD    0x0\r\n\r\n",
+    "stderr": ""
+   },
+   "C:\\Windows\\System32\\reg.exe query \"HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows NT\\Terminal Services\" /v UserAuthentication /reg:64": {
+    "exit": 0,
+    "stdout": "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows NT\\Terminal Services\r\n    UserAuthentication    REG_DWORD    0x0\r\n\r\n",
+    "stderr": ""
+   },
+   "C:\\Windows\\System32\\reg.exe query HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa /v RunAsPPL /reg:64": {
+    "exit": 0,
+    "stdout": "\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Lsa\r\n    RunAsPPL    REG_DWORD    0x0\r\n\r\n",
+    "stderr": ""
+   },
+   "C:\\Windows\\System32\\reg.exe query HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\System /v RunAsPPL /reg:64": {
+    "exit": 1,
+    "stdout": "\r\n\r\n",
+    "stderr": "ERROR: The system was unable to find the specified registry key or value.\r\n"
    }
   },
   "updated": {
@@ -67,6 +117,56 @@
    "C:\\Windows\\System32\\reg.exe query \"HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\RebootPending\" /reg:64": {
     "exit": 1,
     "stdout": ""
+   },
+   "C:\\Windows\\System32\\reg.exe query HKLM\\SYSTEM\\CurrentControlSet\\Services\\srv /v Start /reg:64": {
+    "exit": 1,
+    "stdout": "",
+    "stderr": "ERROR: The system was unable to find the specified registry key or value.\r\n"
+   },
+   "C:\\Windows\\System32\\reg.exe query HKLM\\SYSTEM\\CurrentControlSet\\Services\\LanmanServer\\Parameters /v SMB1 /reg:64": {
+    "exit": 1,
+    "stdout": "\r\n\r\n",
+    "stderr": "ERROR: The system was unable to find the specified registry key or value.\r\n"
+   },
+   "C:\\Windows\\System32\\reg.exe query HKLM\\SYSTEM\\CurrentControlSet\\Services\\LanmanServer /v Start /reg:64": {
+    "exit": 0,
+    "stdout": "\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\LanmanServer\r\n    Start    REG_DWORD    0x2\r\n\r\n",
+    "stderr": ""
+   },
+   "C:\\Windows\\System32\\reg.exe query \"HKLM\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server\" /v fDenyTSConnections /reg:64": {
+    "exit": 0,
+    "stdout": "\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server\r\n    fDenyTSConnections    REG_DWORD    0x0\r\n\r\n",
+    "stderr": ""
+   },
+   "C:\\Windows\\System32\\reg.exe query \"HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows NT\\Terminal Services\" /v fDenyTSConnections /reg:64": {
+    "exit": 1,
+    "stdout": "\r\n\r\n",
+    "stderr": "ERROR: The system was unable to find the specified registry key or value.\r\n"
+   },
+   "C:\\Windows\\System32\\reg.exe query HKLM\\SYSTEM\\CurrentControlSet\\Services\\TermService /v Start /reg:64": {
+    "exit": 0,
+    "stdout": "\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\TermService\r\n    Start    REG_DWORD    0x3\r\n\r\n",
+    "stderr": ""
+   },
+   "C:\\Windows\\System32\\reg.exe query \"HKLM\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server\\WinStations\\RDP-Tcp\" /v UserAuthentication /reg:64": {
+    "exit": 0,
+    "stdout": "\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server\\WinStations\\RDP-Tcp\r\n    UserAuthentication    REG_DWORD    0x1\r\n\r\n",
+    "stderr": ""
+   },
+   "C:\\Windows\\System32\\reg.exe query \"HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows NT\\Terminal Services\" /v UserAuthentication /reg:64": {
+    "exit": 1,
+    "stdout": "\r\n\r\n",
+    "stderr": "ERROR: The system was unable to find the specified registry key or value.\r\n"
+   },
+   "C:\\Windows\\System32\\reg.exe query HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa /v RunAsPPL /reg:64": {
+    "exit": 1,
+    "stdout": "\r\n\r\n",
+    "stderr": "ERROR: The system was unable to find the specified registry key or value.\r\n"
+   },
+   "C:\\Windows\\System32\\reg.exe query HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\System /v RunAsPPL /reg:64": {
+    "exit": 1,
+    "stdout": "\r\n\r\n",
+    "stderr": "ERROR: The system was unable to find the specified registry key or value.\r\n"
    }
   }
  }

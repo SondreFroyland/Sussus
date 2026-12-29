@@ -110,7 +110,7 @@ def _since(report: ReportData) -> dict[str, Any] | None:
         "compared_at": since.compared_at.isoformat(),
         "newer_scan": list(since.newer),
         "older_scans": [
-            {"scan_id": one.scan_id, "programs": len(watch_text.lines(one.found))}
+            {"scan_id": one.scan_id, "programs": watch_text.tally(one.found)[0]}
             for one in since.older
         ],
         "programs": [_program(line) for line in watch_text.lines(since.found)],

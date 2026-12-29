@@ -1187,7 +1187,7 @@ def since_elsewhere(since: SinceScan, lang: Lang) -> list[str]:
         t(
             lang,
             "since_older",
-            n=len(watch_text.lines(one.found)),
+            n=watch_text.tally(one.found)[0],
             date=format_date(lang, one.started.date()),
         )
         for one in since.older

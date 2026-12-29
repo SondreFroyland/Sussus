@@ -242,7 +242,8 @@ there, and stay out of it (`tests/cases/windows_programs/README.md` lists them).
 
 - **NVD decides only where it names a fix that the version has**, or names another edition alone. As written above, the
   rule lost real flaws where NVD names one tested version only (Cacti), or starts later than the version (old Redis,
-  Squid and Jira). MySQL and Jenkins are the exception: their vendors name every line that is affected.
+  Squid and Jira). MySQL and Jenkins are the exception: their vendors name every line that is affected. A vendor's row
+  still counts when it says from where to where, or when it ends in the version's own line.
 - **"12.1.0 to 12.1.12" is a range for every vendor.** Atlassian writes so, and eight of thirteen recent flaws of Bamboo
   matched no version at all.
 - **A range that an old record splits in two rows** ("from 2.320 to unspecified", "to 2.355") no longer covers what is
@@ -332,9 +333,11 @@ settled".
 - **When Sussus itself compares in a new way**, findings come and go although nothing on the host changed. The repairs
   in 5.1 do that. Each scan already stores a fingerprint of the comparison, and `diff` begins to read it. When it
   differs, or the older scan has none, and the version is the same, `diff` says "Sussus compares in a new way" of
-  findings that are gone, and of new ones whose flaws were all published before the older scan. For that, each finding
-  stores the day its newest flaw was published. A scheduled scan gives such new ones as a number, except those with an
-  exploited flaw: they are told as new, and so is a flaw published later.
+  findings that are gone, and of new ones on flaws that no source has changed since the older scan's data was fetched
+  (rule V in `report/diff.py`, built with 1a for the network scan). For that, each finding stores the day a source last
+  changed one of its flaws. The day of publication will not do: NVD often gives a flaw its versions weeks later. A
+  scheduled scan gives such new ones as a number, except those with an exploited flaw: they are told as new, and so is a
+  flaw that a source has changed since.
 - **`sussus watch`** judges the stored programs against new data, as it does for packages today. Browsers update
   themselves within days, so a new flaw in one is only listed, unless it is exploited. The table says which programs
   that holds for. The notice of a scheduled scan follows the same rule. What was told is remembered per program and

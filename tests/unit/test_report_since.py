@@ -27,10 +27,11 @@ from sussus.store.db import EngagementStore
 from sussus.ui.app import UiApp, UiConfig
 from sussus.ui.http import UiRequest
 from sussus.ui.security import COOKIE, Gate
+from sussus.watch import compare as compare_module
 from sussus.watch.compare import Found, Told, as_data, from_data
 from sussus.watch.steps import Doubt, Item, Step
 from tests.helpers import engagement_dict
-from tests.unit.test_watch import BEFORE_954, HOST, World, grafana, grafana_scan, ran, web
+from tests.unit.test_watch import BEFORE_954, HOST, World, day, grafana, grafana_scan, ran, web
 
 NOW = datetime(2026, 12, 27, 7, 0, tzinfo=UTC)
 
@@ -161,6 +162,28 @@ def test_a_quick_scan_points_to_the_older_one_that_has_the_news(world: World) ->
     data = report_to_dict(report(world, quick))["since_scan"]
     assert data is not None and data["programs"] == []
     assert data["older_scans"] == [{"scan_id": full, "programs": 1}]
+
+
+def test_a_program_with_old_and_new_flaws_counts_once(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    full = grafana_scan(world)
+    world.cve("CVE-2020-1002", BEFORE_954, score=9.8)
+    monkeypatch.setattr(compare_module, "fingerprint", lambda: "newer")
+    world.look(1)
+    quick = world.scan(1, web(Service(port=22, name="ssh")), info={"ports": "22"})
+    world.now = day(2)
+    world.cve("CVE-2026-1001", BEFORE_954, score=9.8)
+    world.look(2)
+    known = since(world, quick)
+    assert known is not None
+    assert {told.why for one in known.older for found in one.found for told in found.told} == {
+        "reads_more",
+        "new",
+    }
+    data = report_to_dict(report(world, quick))["since_scan"]
+    assert data is not None and data["older_scans"] == [{"scan_id": full, "programs": 1}]
+    assert "about 1 more program(s)" in text_of(render_html(report(world, quick)))
 
 
 def test_a_scan_that_is_too_old_was_compared_all_the_same(world: World) -> None:

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import dataclasses
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Set
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -21,6 +21,7 @@ from typing import Any
 from sussus.audit.log import AuditError, AuditLog
 from sussus.engagement.models import EngagementError, LoadedEngagement, load_engagement
 from sussus.findings.models import Finding, Severity
+from sussus.matching.windows_gaps import read_another
 from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
 from sussus.report.diff import (
     Change,
@@ -56,7 +57,7 @@ from sussus.service.scan import (
     web_plan,
 )
 from sussus.ssh.credentials import CredentialsFileError, load_credentials, read_credentials_file
-from sussus.ssh.inventory import LOGGED_IN
+from sussus.ssh.inventory import LOGGED_IN, SshGap
 from sussus.ssh.windows import NEEDED
 from sussus.store.db import EngagementStore
 from sussus.vulndb.db import VulnDb
@@ -288,16 +289,27 @@ _GAP_REASONS = {
 }
 
 
+def _no_list_to_read(gap: SshGap, scan: ScanSnapshot) -> bool:
+    """The host answered, and Sussus knows no package database for its system."""
+    record = scan.ssh_hosts.get(gap.host) or {}
+    return (
+        gap.reason == "package_list"
+        and record.get("package_format") is None
+        and bool(record.get("os") or record.get("kernel"))
+    )
+
+
 def _login_problems(store: EngagementStore, scan: ScanSnapshot) -> dict[str, str]:
     """Hosts the scan was to log in to and did not read to the end, with the reason: those the
     report names under Coverage gaps, and on Windows also what gave no answer. Not a host that
-    was read, and whose packages no source of advisories covers: that is the same every night."""
+    was read, and whose packages no source of advisories covers, or whose system has no package
+    database that Sussus knows: that is the same every night."""
     records = list(scan.ssh_hosts.values())
     gaps = scan_ssh_gaps(records, store.tasks(scan.scan.id), scan.hosts, scan.info)
     problems = {
         gap.host: _GAP_REASONS.get(gap.reason, gap.reason)
         for gap in gaps
-        if gap.key != "ssh_not_matched"
+        if gap.key != "ssh_not_matched" and not _no_list_to_read(gap, scan)
     }
     for host, record in scan.ssh_hosts.items():
         if record.get("status") != LOGGED_IN or record.get("platform") != "windows":
@@ -395,7 +407,24 @@ def _news(
                 if judged_by is not None:
                     judged_by[f.id] = scan_id
     told = [f for f in asked if standing.get(f.id, "news") == "news"]
-    return told, [f.id for f in asked if standing.get(f.id) == "held"]
+    other = {f.id for f in told}
+    servers = [f for f in new.findings if f.plugin_id == OPENSSH_PLUGIN_ID and f.host in due]
+    for f in servers:
+        if f.id not in other and _answered_by_login(store, engagement_id, name, new, f):
+            standing[f.id] = "held"
+    return told, [f.id for f in new.findings if standing.get(f.id) == "held"]
+
+
+def _answered_by_login(
+    store: EngagementStore, engagement_id: str, name: str, new: ScanSnapshot, f: Finding
+) -> bool:
+    """Whether the last login that read the host's OpenSSH packages answered what this scan
+    says of the server from the network: it is a build from GitHub."""
+    for scan_id in _earlier_runs(store, engagement_id, name, new.scan.id):
+        windows = _login_of(store, scan_id, f.host).get("windows") or {}
+        if windows.get("openssh_packages") is not None:
+            return held_back(f, ScanSnapshot.from_store(store, scan_id), new)
+    return False
 
 
 def _known(diff: DiffResult, news: list[Finding], held: list[str]) -> list[DiffEntry]:
@@ -418,51 +447,108 @@ def _urgency(
     judged_by: Mapping[str, str],
 ) -> notice.Urgency:
     """What was told of the new scan's findings until now (docs/new-cves.md section 5)."""
-    scans = [scan.id for scan in store.scans(engagement_id)]
-    infos = {scan_id: store.scan_info(scan_id) for scan_id in scans}
-    # A run that died before its notice told nobody anything, and no run told what it held back.
-    untold = {i: info[HELD_BACK] for i, info in infos.items() if HELD_BACK in info}
-    last = diff.old.id
-    told = {last: told_before(store, engagement_id, last, new, untold)}
+    history = _History(store, engagement_id, new)
+    first, last = history.scans[0], diff.old.id
     now = told_by(store, new.scan.id)
-    before, compared = dict(told[last][0]), set(told[last][1])
-    absent = set()
-    for entry in known:
-        if entry.previous is None:
-            absent.add(entry.finding.id)
-        elif (was := thing(entry.previous)) != (what := thing(entry.finding)):
-            before[what] = before.get(was, {}) | before.get(what, {})  # it got another id
-    # The last run could not tell of these, because its login failed for example: what was
-    # told since the run that could counts.
-    less = [e.finding for e in known if e.previous is None or _named_less(e, before, now)]
-    for finding in [*news, *less]:
-        run = judged_by.get(finding.id, scans[0])
-        if run == last:
-            continue
-        if run not in told:
-            told[run] = told_before(store, engagement_id, run, new, untold)
-        what, (steps, by_watch) = thing(finding), told[run]
-        # A run that kept no steps cannot say that a finding it had is more urgent now. One
-        # that did has none for a finding that was worth no mention, a Low one.
-        silent = finding.id in absent and "matching" not in infos[run]
-        before[what] = steps.get(what) or (now.get(what, {}) if silent else {})
+    steps, by_watch = history.told_since(last)
+    before, compared, kept = dict(steps), set(by_watch), {thing(f) for f in news}
+
+    def count_from(run: str, what: str, *names: str) -> dict[str, Step]:
+        """What was told of ``what`` since ``run``, also under other ``names``."""
+        steps, by_watch = history.told_since(run)
         if what in by_watch:
             compared.add(what)
-    kept = "matching" in infos[last]
+        told: dict[str, Step] = {}
+        for name in (*names, what):
+            told |= steps.get(name, {})
+        return told
+
+    for finding in news:
+        if (run := judged_by.get(finding.id, first)) != last:
+            before[thing(finding)] = count_from(run, thing(finding))
+    for entry in known:
+        finding, previous, what = entry.finding, entry.previous, thing(entry.finding)
+        names = () if previous is None else (thing(previous),)  # it may have got another id
+        # The last run cannot tell when its login failed, for example.
+        run = last if previous is not None else judged_by.get(finding.id, first)
+        told = count_from(run, what, *names)
+        if not history.kept_steps(run):
+            # Made without a database, or before the steps were kept (store schema 9).
+            earlier, had = history.last_that_kept(run, {what, *names})
+            if earlier is None:
+                told = now.get(what, {}) | told  # told, unless something says at which step
+            elif had:
+                told = count_from(earlier, what, *names)
+            else:  # it was new in a run that could not know whether it is exploited
+                told = {c: min(s, Step.SERIOUS) for c, s in now.get(what, {}).items()} | told
+        before[what] = told
+        kept.add(what)
+        # One login names fewer flaws of the same Windows than another, and older data does.
+        if what != finding.id and (told.keys() == {""} or notice.Urgency(before, now).worse(what)):
+            before[what] = count_from(history.same_since(finding), what)
     return notice.Urgency(before, now, compared, decided_by(store, new.scan.id), kept)
 
 
-type _Steps = Mapping[str, Mapping[str, Step]]
+class _History:
+    """The engagement's scans before ``new``, asked for what they told and what they saw."""
+
+    def __init__(self, store: EngagementStore, engagement_id: str, new: ScanSnapshot) -> None:
+        self._store, self._engagement_id, self._new = store, engagement_id, new
+        scans = [scan.id for scan in store.scans(engagement_id)]
+        self.scans = scans[: scans.index(new.scan.id)]
+        self._infos = {scan_id: store.scan_info(scan_id) for scan_id in self.scans}
+        # A run that died before its notice told nobody anything, and no run told what it
+        # held back.
+        self._untold = {i: one[HELD_BACK] for i, one in self._infos.items() if HELD_BACK in one}
+        self._told: dict[str, tuple[dict[str, dict[str, Step]], set[str]]] = {}
+        self._had: dict[str, dict[str, set[str]]] = {}
+
+    def told_since(self, run: str) -> tuple[dict[str, dict[str, Step]], set[str]]:
+        if run not in self._told:
+            self._told[run] = told_before(
+                self._store, self._engagement_id, run, self._new, self._untold
+            )
+        return self._told[run]
+
+    def kept_steps(self, run: str) -> bool:
+        return "matching" in self._infos[run]
+
+    def last_that_kept(self, run: str, names: Set[str]) -> tuple[str | None, bool]:
+        """The last scan before ``run`` that kept its steps and could tell of a finding, and
+        whether it had it. Not one that held it back, or that died before its notice."""
+        for scan_id in reversed(self.scans[: self.scans.index(run)]):
+            held = self._untold.get(scan_id, ())
+            if held is None or not self.kept_steps(scan_id):
+                continue
+            if scan_id not in self._had:
+                had = self._had[scan_id] = {}
+                for f in self._store.findings(scan_id):
+                    had.setdefault(thing(f), set()).add(f.id)
+            ids = {one for name in names for one in self._had[scan_id].get(name, ())}
+            if not ids or not ids <= set(held):
+                return scan_id, bool(ids)
+        return None, False
+
+    def same_since(self, finding: Finding) -> str:
+        """The first scan after the last one that showed another build of the Windows host,
+        another .NET Framework or another OpenSSH server. What was told before that is of
+        something else: a flaw that comes back is news."""
+        record = self._new.ssh_hosts.get(finding.host) or {}
+        first = self._new.scan.id
+        for scan_id in reversed(self.scans):
+            if finding.plugin_id == OPENSSH_PLUGIN_ID:
+                then = ScanSnapshot.from_store(self._store, scan_id)
+                other = shown_gone(finding, self._new, then)
+            else:
+                other = read_another(finding, record, _login_of(self._store, scan_id, finding.host))
+            if other:
+                break
+            first = scan_id
+        return first
 
 
-def _named_less(entry: DiffEntry, before: _Steps, now: _Steps) -> bool:
-    """Whether the last run may have named fewer flaws of a Windows host than were told, for the
-    same version: one login reads less than another, and one database has less."""
-    finding, previous = entry.finding, entry.previous
-    what = thing(finding)
-    if previous is None or what == finding.id or finding.title != previous.title:
-        return False
-    return before.get(what, {}).keys() == {""} or bool(notice.Urgency(before, now).worse(what))
+def _login_of(store: EngagementStore, scan_id: str, host: str) -> dict[str, Any]:
+    return next((one for one in store.ssh_hosts(scan_id) if one.get("host") == host), {})
 
 
 def _logins_due(store: EngagementStore, new: ScanSnapshot) -> frozenset[str]:

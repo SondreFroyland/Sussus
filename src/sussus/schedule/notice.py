@@ -41,7 +41,7 @@ class Urgency:
     now: Mapping[str, Mapping[str, Step]] = field(default_factory=dict)
     compared: Set[str] = frozenset()  # findings that ``sussus watch`` told about
     decided: Set[str] = frozenset()  # findings that the host's package list decides
-    kept: bool = False  # the previous scan kept its steps (store schema 9)
+    kept: Set[str] = frozenset()  # findings of which it is known what was told
 
     def worse(self, what: str) -> dict[str, Step]:
         """The vulnerabilities that nobody told about, or only at a lower step."""
@@ -182,7 +182,7 @@ def changes(
             urgent = Step.EXPLOITED in worse.values() or at_least(finding.severity, floor)
             if urgent and not told:
                 notice.new_findings.append(row)
-        elif worse and urgency.kept:
+        elif worse and what in urgency.kept:
             exploited = [cve for cve, step in worse.items() if step is Step.EXPLOITED]
             if exploited or at_least(finding.severity, floor):
                 cves = exploited or [cve for cve in worse if cve]

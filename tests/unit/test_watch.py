@@ -254,8 +254,9 @@ def test_a_high_chance_of_exploitation_is_serious(world: World) -> None:
     assert news(world.look(1)) == [("CVE-2026-1001", Step.SERIOUS, "rated", None)]
 
 
-def test_a_check_finding_whose_vulnerability_becomes_exploited(world: World) -> None:
-    found = Finding(
+def of_check(*cves: str) -> Finding:
+    """What a check found itself, without the database."""
+    return Finding(
         id=Finding.new_id(HOST, "tcp", 445, "smb-ms17-010"),
         host=HOST,
         port=445,
@@ -263,13 +264,20 @@ def test_a_check_finding_whose_vulnerability_becomes_exploited(world: World) -> 
         title="MS17-010",
         severity=Severity.HIGH,
         severity_source="plugin",
-        cve=("CVE-2017-0143", "CVE-2017-0144"),
+        cve=cves,
         confidence=Confidence.CONFIRMED,
         evidence=Evidence(summary="seen"),
         first_seen=START,
         last_seen=START,
     )
-    world.scan(0, web(Service(port=445)), findings=(found,), runs=(ran(445, "smb-ms17-010"),))
+
+
+SMB, SMB_CHECK = web(Service(port=445)), (ran(445, "smb-ms17-010"),)
+
+
+def test_a_check_finding_whose_vulnerability_becomes_exploited(world: World) -> None:
+    found = of_check("CVE-2017-0143", "CVE-2017-0144")
+    world.scan(0, SMB, findings=(found,), runs=SMB_CHECK)
     assert news(world.look(1)) == []
     world.exploited("CVE-2017-0144")
     assert news(world.look(2)) == [("CVE-2017-0144", Step.EXPLOITED, "exploited", None)]
@@ -1078,6 +1086,64 @@ def test_a_schedule_does_not_repeat_what_watch_told(world: World) -> None:
     assert len(fresh) == 1 and found.finding.id not in fresh and worse == []
     third = grafana_scan(world, 3)
     assert noticed(world, new, third) == ([], [])
+
+
+@pytest.mark.parametrize("kind", ["package", "check"])
+def test_a_night_without_a_database_keeps_what_was_told(world: World, kind: str) -> None:
+    """The flaw enters KEV around it: told once by the first run that can know. A check's own
+    finding is there on that night too, and a package's is not."""
+    flaw = "CVE-2026-1001"
+    world.cve(flaw, score=5.0)
+    advisories(world.db, dsa("openssl", flaw, 1, "3.0.16-1"))
+    package = kind == "package"
+
+    def run(when: float, with_data: bool = True) -> str:
+        return world.scan(
+            when,
+            SMB,
+            findings=() if package else (of_check(flaw),),
+            runs=SMB_CHECK,
+            ssh=(inventory([OPENSSL]),) if package else (),
+            with_data=with_data,
+            info={"schedule": "nightly"},
+        )
+
+    scans = [run(0)]
+    said = []
+    for when, with_data in enumerate((True, False, False, True, True, False, True), 1):
+        if when == 4:
+            world.exploited(flaw, day(3.5))
+        scans.append(run(when, with_data))
+        said.append(noticed(world, scans[-2], scans[-1]))
+    assert said == [*[([], [])] * 3, ([], [([flaw], True)]), *[([], [])] * 3]
+
+
+@pytest.mark.parametrize("before", [True, False])
+def test_a_finding_that_was_new_without_a_database(world: World, before: bool) -> None:
+    """That run told it and could not know that it is exploited: the next one tells that. When
+    no run before kept what it told, nobody knows what was told."""
+    flaw = "CVE-2026-1001"
+    world.exploited(flaw)
+    mine, info = of_check(flaw), {"schedule": "nightly"}
+    first = world.scan(0, SMB, runs=SMB_CHECK, with_data=before, info=info)
+    second = world.scan(1, SMB, findings=(mine,), runs=SMB_CHECK, with_data=False, info=info)
+    assert noticed(world, first, second) == ([mine.id], [])
+    third = world.scan(2, SMB, findings=(mine,), runs=SMB_CHECK, info=info)
+    assert noticed(world, second, third) == ([], [([flaw], True)] if before else [])
+    fourth = world.scan(3, SMB, findings=(mine,), runs=SMB_CHECK, info=info)
+    assert noticed(world, third, fourth) == ([], [])
+
+
+def test_an_accepted_risk_that_comes_back_exploited_is_told(world: World) -> None:
+    """Also when the run before had no database."""
+    flaw = "CVE-2026-1001"
+    mine, info = of_check(flaw), {"schedule": "nightly"}
+    world.scan(0, SMB, findings=(mine,), runs=SMB_CHECK, info=info)
+    world.triage(mine.id, "accepted_risk")
+    gone = world.scan(1, SMB, runs=SMB_CHECK, with_data=False, info=info)
+    world.exploited(flaw)
+    back = world.scan(2, SMB, findings=(mine,), runs=SMB_CHECK, info=info)
+    assert noticed(world, gone, back) == ([], [([flaw], True)])
 
 
 def test_a_schedule_tells_what_watch_told_when_it_is_worse_now(world: World) -> None:

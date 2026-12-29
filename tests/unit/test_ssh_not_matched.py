@@ -17,11 +17,13 @@ from sussus.discovery.models import Host
 from sussus.engagement.ssh import SshPlatform
 from sussus.findings.models import CheckRun
 from sussus.plugins.engine import HostResult
+from sussus.report.diff import ScanSnapshot
 from sussus.report.exports import report_to_dict
 from sussus.report.html import render_html
 from sussus.report.i18n import t
 from sussus.report.model import LANGUAGES, Lang, build_report
 from sussus.service.scan import finalize_findings
+from sussus.service.schedule import _login_problems
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.models import DistroFix
 from sussus.watch.compare import compare, keep
@@ -157,6 +159,25 @@ async def test_packages_compared_with_nothing(
         assert f'<td class="mono">{ADDRESS}</td><td>{line}</td>' in gaps
         assert t(lang, "level_somewhat_vulnerable") in level and line in level
         assert text in updates
+
+
+ARCH = b'ID=arch\nPRETTY_NAME="Arch Linux"\n'
+NO_LIST = {
+    "Arch": (True, {"os-release": ARCH, "uname": b"Linux 6.12.4-arch1-1 x86_64\n"}),
+    "no os-release": (True, {"uname": b"Linux 4.4.302+ x86_64\n"}),
+    "no command allowed": (False, {}),
+}
+
+
+@pytest.mark.parametrize(("quiet", "answers"), NO_LIST.values(), ids=NO_LIST.keys())
+async def test_a_host_without_a_package_database_is_named_in_the_report_only(
+    tmp_path: Path, quiet: bool, answers: dict[str, object]
+) -> None:
+    """It is the same every night. An account that may run nothing is a fault to be told."""
+    h = await scanned(tmp_path, debian, answers)
+    assert h.gaps() == [(ADDRESS, "ssh_incomplete", "package_list")]
+    problems = _login_problems(h.store, ScanSnapshot.from_store(h.store, h.scan_id))
+    assert problems == ({} if quiet else {ADDRESS: "package list not read to its end"})
 
 
 @pytest.mark.parametrize("checks", [True, False], ids=["checks on", "checks off"])

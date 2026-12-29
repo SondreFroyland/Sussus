@@ -1769,22 +1769,30 @@ async def test_an_ordinary_finding_is_new_at_a_name_only_if_it_was_clean_there()
     assert entry(await one(both, silent), after, 80).change is Change.UNCHANGED
 
 
-async def with_match(server: Server, **more: Any) -> ScanSnapshot:
-    """What web-product saw on port 80, and a CVE match on each version of Gitea it read."""
-    result, snap = await scan(server, services=(HTTP,), checks=(PRODUCT_CHECK,), **more)
-    matches = [
-        finding(
-            "cve",
+async def with_match(
+    server: Server, services: tuple[Service, ...] = (HTTP,), **more: Any
+) -> ScanSnapshot:
+    """What web-product saw, and on each port a CVE match on a version of Gitea it read."""
+    result, snap = await scan(server, services=services, checks=(PRODUCT_CHECK,), **more)
+    matches = {
+        part.port: finding(
+            f"cve-{part.port}",
+            port=part.port,
             plugin_id=MATCH_PLUGIN_ID,
             via=PRODUCT_CHECK,
             component=part.product,
         )
         for part in result.components
         if "" < part.version < "1.23"
+    }
+    matched = [
+        CheckRun(host=A, port=service.port, plugin_id=MATCH_PLUGIN_ID, status="ran")
+        for service in services
     ]
-    matched = CheckRun(host=A, port=80, plugin_id=MATCH_PLUGIN_ID, status="ran")
     return replace(
-        snap, findings=[*result.findings, *matches[:1]], check_runs=[*result.checks, matched]
+        snap,
+        findings=[*result.findings, *matches.values()],
+        check_runs=[*result.checks, *matched],
     )
 
 
@@ -1955,6 +1963,82 @@ async def test_what_a_name_excludes_keeps_no_program_of_another_name_open(
     assert entry(old, updated, 80, MATCH_PLUGIN_ID).change is Change.CLOSED
 
 
+def prometheus_icon() -> bytes:
+    recording = json.loads((RECORDINGS / "web-product" / "alertmanager.json").read_text("utf-8"))
+    (icon,) = [
+        base64.b64decode(e["response"]["body"])
+        for e in recording["events"]
+        if e["path"] == "/favicon.ico" and e["response"]["status"] == 200
+    ]
+    return icon
+
+
+@pytest.mark.parametrize("others", [{}, {(80, APEX): grafana}])
+async def test_an_icon_that_named_a_program_at_one_name_only_is_remembered(
+    others: dict[tuple[int, str], Site],
+) -> None:
+    """The address shows the program by another icon, so both are what its finding rests on."""
+
+    def shows(path: str) -> Site:
+        page = httpx.Response(200, html=f'<link rel="icon" href="{path}">Welcome')
+        return paths(
+            {"/": lambda _: page, path: lambda _: httpx.Response(200, content=prometheus_icon())},
+            gone,
+        )
+
+    async def one(address: Site, web: dict[str, Any] | None = None) -> ScanSnapshot:
+        server = Server({(80, ""): address, (80, WWW): shows("/static/i.png")} | others)
+        names = (WWW, APEX) if others else (WWW,)
+        checks = (PRODUCT_CHECK,)
+        return (await scan(server, services=(HTTP,), names=names, checks=checks, web=web))[1]
+
+    old = await one(shows("/favicon.ico"))
+    where = {f.title: f.evidence.request for f in old.findings}
+    assert where["Prometheus recognised"] == "GET /, GET /favicon.ico, GET /static/i.png"
+    target = {"url": f"https://{WWW}:8443/", "environment": "test", "exclude": ["/static"]}
+    new = await one(gone, {"targets": [target]})
+    changes = {e.finding.title: e.change for e in diff_scans(old, new).entries}
+    assert changes["Prometheus recognised"] is Change.NOT_RETESTED
+
+
+@pytest.mark.parametrize("port", [80, 443])
+@pytest.mark.parametrize(
+    ("now", "change"),
+    [("1.24.0", Change.CLOSED), ("", Change.NOT_RETESTED), ("1.22.0", Change.UNCHANGED)],
+)
+async def test_a_program_updated_where_its_address_now_leads_is_updated(
+    port: int, now: str, change: Change
+) -> None:
+    url = f"http{'s' if port == 443 else ''}://{WWW}$uri"
+
+    async def one(address: Site, www: Site) -> ScanSnapshot:
+        sites = {(80, ""): address, (port, WWW): www}
+        return await with_match(
+            Server({(80, WWW): to(url)} | sites), names=(WWW,), services=(HTTP, HTTPS)
+        )
+
+    old = await one(gitea("1.22.0"), gone)
+    new = await one(to(url), gitea(now))
+    if port == 443 and change is Change.UNCHANGED:
+        change = Change.NOT_RETESTED  # the same weakness on the other port is a finding there
+    assert entry(old, new, 80, MATCH_PLUGIN_ID).change is change
+
+
+@pytest.mark.parametrize("sent_on", [False, True])
+async def test_another_check_does_not_tell_the_version_a_site_hides(sent_on: bool) -> None:
+    """``web-app-versions`` read one of the two sites, and does not ask about the other."""
+    www = to(f"http://{WWW}$uri") if sent_on else gitea()
+    old = await with_match(Server({(80, ""): gitea("1.22.0"), (80, WWW): gone}), names=(WWW,))
+    new = await with_match(Server({(80, ""): www, (80, WWW): gitea()}), names=(WWW,))
+    (part,) = new.components
+    read = part.model_copy(update={"plugin_id": "web-app-versions", "version": "1.24.0"})
+    seen = entry(old, replace(new, components=[part, read]), 80, MATCH_PLUGIN_ID)
+    assert (seen.change, seen.detail) == (
+        Change.NOT_RETESTED,
+        "web-product: no version of gitea:gitea read (by address)",
+    )
+
+
 async def test_an_exclusion_is_for_the_name_it_was_written_for() -> None:
     """``/login`` of the application at www, and the Gitea at the address leads there."""
     page = gitea("1.22.0")
@@ -1980,16 +2064,10 @@ async def test_an_exclusion_is_for_the_name_it_was_written_for() -> None:
 async def test_an_icon_that_the_engagement_excludes_is_a_gap(
     path: str, name: str, sent_on: bool
 ) -> None:
-    recording = json.loads((RECORDINGS / "web-product" / "alertmanager.json").read_text("utf-8"))
-    (icon,) = [
-        base64.b64decode(e["response"]["body"])
-        for e in recording["events"]
-        if e["path"] == "/favicon.ico" and e["response"]["status"] == 200
-    ]
     start = f'<link rel="icon" href="{path}">Welcome'
     shown = {
         "/": lambda _: httpx.Response(200, html=start),
-        path: lambda _: httpx.Response(200, content=icon),
+        path: lambda _: httpx.Response(200, content=prometheus_icon()),
     }
     asked = f"GET {path}"
     if sent_on:  # the icon itself is at the excluded path

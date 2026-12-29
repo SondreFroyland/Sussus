@@ -397,7 +397,11 @@ class WebProduct(Plugin):
                     raise NoResult(f"not looked at: {why}")
                 shown, silent = await look(ctx, name)
                 for found in shown:
-                    programs.setdefault(found.product.name, {}).setdefault(found.version, found)
+                    versions = programs.setdefault(found.product.name, {})
+                    known = versions.setdefault(found.version, found)
+                    # ``sussus diff`` must know every icon that named it, at any name.
+                    icons = tuple(dict.fromkeys((*known.icons, *found.icons)))
+                    versions[found.version] = replace(known, icons=icons)
                 if silent:
                     raise NoResult(silent)
             except (ConnectionError, TimeoutError, NoResult) as error:

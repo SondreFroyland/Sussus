@@ -4329,3 +4329,11 @@ Two more reviewers read those fixes and found seven errors in them, run again by
 - **`exclude_by_name` is filled for every check**: an operator's own that asks by `hostname=` got the exclusions of the address.
 - **`sussus watch`: another program** is judged by the program's name, not its product (Pi-hole's core is a part, and Jupyter has two products), and where the address sends everyone (`diff.answered_at`). A store from before schema 8 does not say which name it was: any of the port.
 - **`sussus watch`: a package and a container** that `web-product` read at two names share a finding, which tells one version. The package list decided for both, so an exploited vulnerability in the container was never told. `listed_versions` gives every version that the finding holds for.
+
+One last reviewer read these, and found four errors. Three are fixed:
+
+- **A hidden version is not another program.** With `expose_php=Off`, `sussus watch` took the WordPress on the same page, or behind the redirect, for what had replaced PHP, and an exploited vulnerability in PHP was only listed. What the older scan saw there as well replaces nothing.
+- **An icon that named the program at one name only** was not in `evidence.request` when the address showed the same version by other means, so excluding it later closed a finding that nobody had looked at. Every icon at any name is there now.
+- **A program that was updated where its address now leads** kept its matches open for good: `diff` wanted a version by address, where there is only a redirect. It follows the redirect, as `watch` does. The same version there is still reported, so it is not closed.
+
+The fourth is a limit: when the start page at one name leads to a page that the engagement excludes, what `web-product` found at other names stays "not re-tested". `evidence.request` does not say which page named a program, so closing it could be wrong.

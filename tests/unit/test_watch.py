@@ -975,6 +975,37 @@ def test_a_program_whose_address_now_leads_to_another_one_is_not_seen(
     assert later(1, by_name="no_result") == [None]
     assert later(2, at_site("www.test", port, "Grafana", "grafana:grafana", "")) == [None]
     assert later(3, at_site("www.test", port, "Gitea", "gitea:gitea", "1.24.0")) == [Doubt.NOT_SEEN]
+    # Updated: the version was read where the address leads.
+    if check == "web-product":
+        assert later(4, at_site("www.test", port, "Grafana", "grafana:grafana", "9.5.4")) == []
+
+
+@pytest.mark.parametrize("sent_on", [False, True])
+@pytest.mark.parametrize("still", ["wordpress:wordpress", "drupal:drupal"])
+def test_a_hidden_version_is_not_another_program(world: World, sent_on: bool, still: str) -> None:
+    """``expose_php=Off``. What the same page or the site behind the redirect also showed
+    before has not replaced PHP; another program there has."""
+    check, port = "web-app-versions", 443 if sent_on else 3000
+    here = web(GRAFANA, Service(port=443, name="https", tls=True))
+    site = "www.test" if sent_on else ""
+    old, new = (
+        grafana("6.5").model_copy(
+            update={"plugin_id": check, "product": product, "port": port, "sites": (site,)}
+        )
+        for product in ("wordpress:wordpress", still)
+    )
+    hidden = php("8.1.2").model_copy(update={"plugin_id": check})
+    led = {"*": f"https://www.test:{port}"} if sent_on else {}
+    runs = [ran(plugin_id=check).model_copy(update={"moved_to": led}), ran(443, check)]
+    runs += [
+        CheckRun(host=HOST, port=p, plugin_id=check, status="ran", site="www.test")
+        for p in (3000, 443)
+    ]
+    world.scan(0, here, components=(hidden, old), runs=tuple(runs))
+    world.scan(1, here, components=(new,), runs=tuple(runs))
+    world.cve("CVE-2026-1001", nvd("php", "php", end_excl="8.2.20"), score=9.8)
+    replaced = still != "wordpress:wordpress"
+    assert [doubt for *_, doubt in news(world.look(2))] == [Doubt.NOT_SEEN if replaced else None]
 
 
 def at_site(

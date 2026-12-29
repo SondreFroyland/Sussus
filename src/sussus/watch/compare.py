@@ -541,15 +541,32 @@ def _taken_over(entry: DiffEntry, newer: ScanSnapshot) -> bool:
     return moved or entry.reason == "found_directly"
 
 
+type _Shown = dict[tuple[int | None, str], set[str]]
+
+
+def _shown(f: Finding, scan: ScanSnapshot) -> _Shown:
+    """The programs that the check behind ``f`` saw at each port and name of the host."""
+    out: _Shown = {}
+    if f.via == PRODUCT_PLUGIN_ID and scan.programs:  # it asks by every name in one run
+        for p in scan.programs:
+            if p.proto == f.proto and p.program:
+                out.setdefault((p.port, p.site), set()).update((p.program, p.product))
+    else:
+        for c in scan.components:
+            if (c.proto, c.plugin_id) == (f.proto, f.via):
+                for site in c.sites or ("",):
+                    out.setdefault((c.port, site), set()).add(shown_by(c.product))
+    return out
+
+
 def _another_program(f: Finding, old: ScanSnapshot, new: ScanSnapshot) -> bool:
     """Whether each name that showed the program of ``f`` (its address counts as one) showed
-    another one to the newer scan. A name that gave no answer did not."""
-    there: dict[tuple[int | None, str], set[str]] = {}
+    another one to the newer scan. A name that gave no answer did not, and neither did one
+    that shows only what was there before too: a WordPress whose PHP is hidden now."""
+    before, after = _shown(f, old), _shown(f, new)
     ours = {shown_by(f.component)}  # Pi-hole's core is in no row of its own
-    if f.via == PRODUCT_PLUGIN_ID and new.programs:  # it asks by every name in one run
-        for p in new.programs:
-            if p.proto == f.proto and p.program:
-                there.setdefault((p.port, p.site), set()).update((p.program, p.product))
+    at = set(f.sites) or {""}
+    if f.via == PRODUCT_PLUGIN_ID and new.programs:
         was = [
             p
             for p in old.programs
@@ -559,17 +576,13 @@ def _another_program(f: Finding, old: ScanSnapshot, new: ScanSnapshot) -> bool:
         ours |= {p.program for p in was}
         at = {p.site for p in was}
         if not at:  # from before the store kept them: at any name of the port
-            shown = {one for (port, _), seen in there.items() if port == f.port for one in seen}
+            shown = {one for (port, _), seen in after.items() if port == f.port for one in seen}
             return bool(shown) and ours.isdisjoint(shown)
-    else:
-        for c in new.components:
-            if (c.proto, c.plugin_id) == (f.proto, f.via):
-                for site in c.sites or ("",):
-                    there.setdefault((c.port, site), set()).add(shown_by(c.product))
-        at = set(f.sites) or {""}
-    for places in answered_at(f, at, new).values():
-        shown = {one for place in places for one in there.get(place, ())}
-        if not shown or not ours.isdisjoint(shown):
+    earlier, later = answered_at(f, at, old), answered_at(f, at, new)
+    for site in at:
+        had = {one for place in earlier[site] for one in before.get(place, ())}
+        shown = {one for place in later[site] for one in after.get(place, ())}
+        if not shown - had or not ours.isdisjoint(shown):
             return False
     return True
 

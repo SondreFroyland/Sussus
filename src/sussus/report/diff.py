@@ -182,7 +182,10 @@ P. A weakness of a recognised web program (docs/web-weaknesses.md, section 7) at
      its name was taken out of the scope, say -> not re-tested [``site_not_asked``]:
      another server of the program can be the one it did ask. Where the address was sent
      says nothing about a program that only a name showed. What the engagement excludes
-     at one name keeps nothing open that rests on other paths or was seen elsewhere;
+     at one name keeps nothing open that rests on other paths or was seen elsewhere, except
+     a page that the start page there leads to: ``web-product`` does not tell which page
+     named a program. A site that now sends everyone to a site where a version of the
+     program was read told its version;
    - ``couchdb-no-auth`` about an open database, when the newer scan found the
      list of databases closed: the check asks for no name it was not given, so
      the database may still be open -> [``check_not_run``];
@@ -817,11 +820,11 @@ def _follow(
 
 
 def answered_at(
-    f: Finding, sites: Iterable[str], new: ScanSnapshot
+    f: Finding, sites: Iterable[str], scan: ScanSnapshot
 ) -> dict[str, set[tuple[int | None, str]]]:
-    """For each of ``sites``, the ports and names whose answers the newer scan's check behind
-    ``f`` got for it: its own, and where the server sends every path of it."""
-    runs = _by_key(new.check_runs, new.programs)
+    """For each of ``sites``, the ports and names whose answers the check behind ``f`` got for
+    it in ``scan``: its own, and where the server sends every path of it."""
+    runs = _by_key((r for r in scan.check_runs if r.plugin_id == f.via), scan.programs)
     out: dict[str, set[tuple[int | None, str]]] = {}
     for site in sites:
         out[site] = {(f.port, site)}
@@ -859,10 +862,17 @@ def _version_not_read(
         return any(all(versions) for versions in by_check.values())
 
     if f.via in _BY_EVERY_NAME:
-        if not read(lambda c: c.port == f.port):
-            return missing
-        # Read at one site, while another that showed the product does not any more.
-        hidden = _sites_seen(f, old) - _sites_seen(f, new, versioned=True)
+        ports, hidden = set[int | None](), set[str]()
+        for site, places in answered_at(f, _sites_seen(f, old), new).items():
+            shown = {(p, name) for p, name in places if name in _sites_seen(f, new, p)}
+            told = {(p, name) for p, name in shown if name in _sites_seen(f, new, p, True)}
+            if told and told == shown:
+                ports |= {port for port, _ in told}
+            else:  # read at one site, while another that showed the product does not any more
+                hidden.add(site)
+        for port in ports or {f.port}:
+            if not read(lambda c, port=port: c.port == port):  # type: ignore[misc]
+                return missing
         return f"{missing} ({_sites_text(hidden)})" if hidden and new.programs else ""
     for plugin_id, site, run in asked_again:
         if plugin_id != f.via or run is None:
@@ -895,7 +905,7 @@ def _still_shown(f: Finding, there: list[CheckRun], new: ScanSnapshot) -> str:
 
     for g in new.findings if there else ():
         if what(g) == what(f):
-            by_us = g.plugin_id == PRODUCT_CHECK
+            by_us = PRODUCT_CHECK in (g.plugin_id, g.via)
             at = {(g.port, site) for site in _sites_seen(g, new)} if by_us else _places(g)
             for run in there:
                 if (run.port, run.site) in at:
@@ -978,13 +988,16 @@ def _sites_asked(f: Finding, scan: ScanSnapshot) -> set[str]:
     return {"", *(name for one in names for name in one if resolved is None or name in resolved)}
 
 
-def _sites_seen(f: Finding, scan: ScanSnapshot, *, versioned: bool = False) -> set[str]:
+def _sites_seen(
+    f: Finding, scan: ScanSnapshot, port: int | None = None, versioned: bool = False
+) -> set[str]:
     """The sites where the scan saw the program that ``f`` is about, or about a part of, or
-    read its version. None for a scan from before schema 8, which did not keep them."""
+    read its version, on ``port`` (that of ``f`` by default). None for a scan from before
+    schema 8, which did not keep them."""
     return {
         p.site
         for p in scan.programs
-        if (p.host, p.proto, p.port) == (f.host, f.proto, f.port)
+        if (p.host, p.proto, p.port) == (f.host, f.proto, port or f.port)
         and p.program
         and (p.product == shown_by(f.component) != "" or f.title.startswith(f"{p.program} "))
         and (p.version or not versioned)

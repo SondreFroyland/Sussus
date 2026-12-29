@@ -22,14 +22,17 @@ from sussus.vulndb.models import (
     EolRelease,
     KevEntry,
     Metric,
+    ProgramCve,
+    ProgramFix,
     SyncState,
     WindowsFix,
 )
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 # Schema 1 lacks the distro tables, schema 2 the advisory CVE table, schema 3 the
-# Windows updates, schema 4 ``affected.platforms``; opening read-write adds them.
-_UPGRADABLE = frozenset({1, 2, 3, 4})
+# Windows updates, schema 4 ``affected.platforms``, schema 5 the updates of Microsoft's own
+# programs; opening read-write adds them.
+_UPGRADABLE = frozenset({1, 2, 3, 4, 5})
 # How these sources' records are read. Raise a number when that changes: the source is then
 # read again in full at the next sync, also when it has published nothing new. Its cursor
 # says which reader its rows come from (READER_KEY). A new schema version does not do this:
@@ -194,6 +197,30 @@ CREATE TABLE IF NOT EXISTS windows_fix (
     PRIMARY KEY (release, arch, document, cve_id, kind, revision, kb)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS windows_fix_by_document ON windows_fix (document);
+
+-- Microsoft's own programs (schema 6): the same documents, for the msrc adapter.
+-- ``state`` is 'fixed', 'preview' or 'named' (models.ProgramFix); ``build`` is '' when the
+-- row has none that can be read.
+CREATE TABLE IF NOT EXISTS program_fix (
+    program TEXT NOT NULL,
+    line TEXT NOT NULL,
+    document TEXT NOT NULL,
+    month TEXT NOT NULL,
+    cve_id TEXT NOT NULL,
+    state TEXT NOT NULL,
+    build TEXT NOT NULL,
+    kb TEXT NOT NULL,
+    PRIMARY KEY (program, line, document, cve_id, state, build, kb)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS program_fix_by_document ON program_fix (document);
+CREATE TABLE IF NOT EXISTS program_cve (
+    cve_id TEXT NOT NULL,
+    document TEXT NOT NULL,
+    published TEXT NOT NULL,
+    changed TEXT NOT NULL,
+    title TEXT NOT NULL,
+    PRIMARY KEY (cve_id, document)
+) WITHOUT ROWID;
 """
 
 # Which rows of a CVE a source family owns, and therefore replaces on update.
@@ -252,11 +279,13 @@ class VulnDb:
             raise ValueError(f"{path}: unsupported vulnerability database schema")
         # A schema-1 file opened read-only has no distribution data yet, a schema-2
         # file no advisory CVE table (and so no '*' rows), a schema-3 file no Windows
-        # updates, a schema-4 file no systems beside the affected products.
+        # updates, a schema-4 file no systems beside the affected products, a schema-5
+        # file no updates of Microsoft's own programs.
         self.has_distro = number >= 2
         self.has_advisory_cves = number >= 3
         self.has_windows = number >= 4
         self._platforms = "platforms" if number >= 5 else "''"
+        self.has_programs = number >= 6
 
     def close(self) -> None:
         self._db.close()
@@ -583,6 +612,43 @@ class VulnDb:
         query = f"SELECT COUNT(*) FROM windows_fix {where}"  # noqa: S608
         return int(self._db.execute(query, values).fetchone()[0])
 
+    def replace_program_fixes(
+        self, document: str, fixes: Iterable[ProgramFix], cves: Iterable[ProgramCve] = ()
+    ) -> None:
+        """Replace the rows of one of Microsoft's monthly documents about its own programs."""
+        self._db.execute("DELETE FROM program_cve WHERE document = ?", (document,))
+        self._db.executemany(
+            "INSERT OR REPLACE INTO program_cve VALUES (?, ?, ?, ?, ?)",
+            ((c.cve_id, document, c.published, c.changed, c.title) for c in cves),
+        )
+        self._db.execute("DELETE FROM program_fix WHERE document = ?", (document,))
+        self._db.executemany(
+            "INSERT OR REPLACE INTO program_fix VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                (f.program, f.line, document, f.month, f.cve_id, f.state, f.build, f.kb)
+                for f in fixes
+            ),
+        )
+
+    def count_program_fixes(self, document: str = "") -> int:
+        """The rows about Microsoft's own programs, of one document or of them all."""
+        where, values = ("WHERE document = ?", (document,)) if document else ("", ())
+        query = f"SELECT COUNT(*) FROM program_fix {where}"  # noqa: S608
+        return int(self._db.execute(query, values).fetchone()[0])
+
+    def program_fixes_in(self, document: str) -> tuple[list[ProgramFix], list[ProgramCve]]:
+        """What one of Microsoft's documents says of its own programs."""
+        fixes = self._db.execute(
+            "SELECT document, month, program, line, cve_id, state, build, kb FROM program_fix "
+            "WHERE document = ?",
+            (document,),
+        )
+        cves = self._db.execute(
+            "SELECT cve_id, published, changed, title FROM program_cve WHERE document = ?",
+            (document,),
+        )
+        return [ProgramFix(*r) for r in fixes], [ProgramCve(*r) for r in cves]
+
     # -- reads (used by the matcher) ----------------------------------------
 
     def windows_fixes(self, release: str, arch: str) -> list[WindowsFix]:
@@ -596,11 +662,56 @@ class VulnDb:
         )
         return [WindowsFix(*r) for r in rows]
 
+    def framework_flaws(self) -> frozenset[str]:
+        """The CVEs that Microsoft also gives .NET Framework updates for."""
+        if not self.has_windows:
+            return frozenset()
+        rows = self._db.execute("SELECT DISTINCT cve_id FROM windows_fix WHERE kind LIKE 'dotnet%'")
+        return frozenset(row[0] for row in rows)
+
     def newest_windows_month(self) -> str:
         """The newest month with a Windows row ("2026-12"), "" without any."""
         if not self.has_windows:
             return ""
         row = self._db.execute("SELECT MAX(month) FROM windows_fix").fetchone()
+        return str(row[0] or "")
+
+    def program_fixes(self, *programs: str) -> list[ProgramFix]:
+        """Every row about these programs of Microsoft's ("edge", "sql-server-2022"; with "%"
+        for the rest of a name, as in "dotnet-package:%").
+
+        Without a row, ask ``newest_program_month`` first: a database that was not synced
+        since these rows exist has none either.
+        """
+        if not self.has_programs:
+            return []
+        rows = self._db.execute(
+            "SELECT document, month, program, line, cve_id, state, build, kb FROM program_fix "  # noqa: S608
+            f"WHERE {' OR '.join(['program LIKE ?'] * len(programs)) or 'FALSE'} "
+            "ORDER BY program, line, month, document, cve_id, state, build, kb",
+            programs,
+        )
+        return [ProgramFix(*r) for r in rows]
+
+    def program_cves(self) -> dict[str, ProgramCve]:
+        """What Microsoft says of each flaw in its own programs: the title, and the first day.
+        A few stand in two documents."""
+        if not self.has_programs:
+            return {}
+        rows = self._db.execute(
+            "SELECT cve_id, MIN(published), MAX(changed), MAX(title) FROM program_cve "
+            "GROUP BY cve_id"
+        )
+        return {row[0]: ProgramCve(*row) for row in rows}
+
+    def newest_program_month(self, program: str = "") -> str:
+        """The newest month with a row about one of Microsoft's programs, or about any
+        ("2026-12"); "" without any: then nothing is known, not "no known flaw"."""
+        if not self.has_programs:
+            return ""
+        row = self._db.execute(
+            "SELECT MAX(month) FROM program_fix WHERE program = ? OR ? = ''", (program, program)
+        ).fetchone()
         return str(row[0] or "")
 
     def distro_releases(self, prefix: str = "") -> set[str]:
@@ -860,6 +971,8 @@ class VulnDb:
             tables += ("distro_advisory_cve",)
         if self.has_windows:
             tables += ("windows_fix",)
+        if self.has_programs:
+            tables += ("program_fix", "program_cve")
         return {
             table: self._db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]  # noqa: S608
             for table in tables

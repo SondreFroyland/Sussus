@@ -2773,6 +2773,29 @@ def test_a_security_build_that_was_not_read_before(
     assert (said[Change.CLOSED], said[Change.NEW]) == reasons
 
 
+@pytest.mark.parametrize(("began", "reason"), [(None, "compared_anew"), ("one", "check_ran")])
+def test_a_resumed_scan_read_its_version_as_the_sussus_that_began_it(
+    began: str | None, reason: str
+) -> None:
+    """The one of before 2026-12-29 kept no readers, and none are kept for it on the resume."""
+    check, grafana = "web-product", "grafana:grafana"
+    runs = [run(MATCH_PLUGIN_ID, port=3000), run(check, port=3000)]
+    readers = {} if began is None else {"nvd": "1", "cvelist": "1"}
+    resumed = compared("two") | {"component_matching": "", "component_readers": readers}
+    gone_one = of_version("11.6.1", grafana, 3000, check)
+    old, new = (
+        dataclasses.replace(
+            snapshot(name, findings=found, hosts=[host(3000)], runs=runs, info=info),
+            components=[component(grafana, version, 3000, check)],
+        )
+        for name, version, found, info in (
+            ("old", "11.6.1", [gone_one], resumed),
+            ("new", BUILD, [], compared("two")),
+        )
+    )
+    assert only(diff_scans(old, new).entries).reason == reason
+
+
 @pytest.mark.parametrize(
     ("then", "reason"),
     [
@@ -2799,12 +2822,14 @@ def test_a_check_compared_its_component_in_the_way_of_then(
 
 
 def test_a_component_that_was_compared_before_the_sources_were_read_again() -> None:
-    """The newer scan's checks ran first: the data of then did not say when it changed."""
+    """The newer scan's checks ran first. Its end gave the finding the day of the data that was
+    read again (``exploit_data``), so what an older Sussus read does not matter."""
     check, jquery = "web-js-libraries", "npm:jquery"
     f, part = of_version("3.4.1", jquery, 80, check), component(jquery, "3.4.1", 80, check)
     old = snapshot("old", hosts=[host(80)], info=compared("one"))
     late = NEWER | {"component_readers": {"nvd": "", "cvelist": ""}}
-    for info, reason in ((NEWER, "compared_anew"), (late, "")):
+    unread = late | {"vulndb_outdated": ["nvd"]}
+    for info, reason in ((NEWER, "compared_anew"), (late, "compared_anew"), (unread, "")):
         new = snapshot("new", findings=[f], hosts=[host(80)], info=info)
         before, after = (dataclasses.replace(scan, components=[part]) for scan in (old, new))
         assert only(diff_scans(before, after).entries).reason == reason

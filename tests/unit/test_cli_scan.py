@@ -14,7 +14,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from typing import cast
+from typing import Any, cast
 
 import pytest
 import yaml
@@ -28,6 +28,7 @@ from sussus.engagement.web import WebLevel
 from sussus.report.exports import report_to_dict
 from sussus.report.html import render_html
 from sussus.report.model import WebReduced, build_report
+from sussus.service import scan as scan_service
 from sussus.service.scan import ScanSession
 from sussus.store.db import EngagementStore
 from sussus.vulndb.db import VulnDb
@@ -365,6 +366,35 @@ def test_the_oldest_database_of_a_resumed_scan_stands(tmp_path: Path) -> None:
     assert recorded("none.sqlite", first, resume=True) == {}
     # The first part ran before this was recorded: the diff uses ``vulndb`` as before.
     assert recorded("vulndb.sqlite", None, resume=True) is None
+    store.close()
+
+
+@pytest.mark.parametrize(
+    ("first", "after"),
+    [
+        ({"component_matching": "now", "component_readers": {"nvd": "1"}}, ("now", {"nvd": "1"})),
+        # An older Sussus began it, or one that kept neither: no other scan was compared so.
+        ({"component_matching": "then", "component_readers": {"nvd": ""}}, ("", {"nvd": ""})),
+        ({"component_matching": "then", "component_readers": {}}, ("", {"nvd": "1"})),
+        ({}, ("", {})),
+    ],
+)
+def test_a_resumed_scan_says_who_compared_what_its_checks_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first: dict[str, Any], after: tuple[str, Any]
+) -> None:
+    monkeypatch.setattr(scan_service, "fingerprint", lambda: "now")
+    with VulnDb(tmp_path / "v.sqlite") as db, db.transaction():
+        db.set_sync_state("nvd", cursor={"reader": "1"}, records=1)
+    store = EngagementStore(tmp_path / "engagement.sqlite")
+    scan_id = store.create_scan(
+        engagement_id="ACME-1", engagement_sha256="0" * 64, operator="T", engine="connect"
+    )
+    store.update_scan_info(scan_id, component_sources={"nvd": "2026-01-01"}, **first)
+    request = SimpleNamespace(resume=scan_id)
+    session = SimpleNamespace(request=request, scan_id=scan_id, _store=store)
+    ScanSession._record_component_sources(cast(ScanSession, session), tmp_path / "v.sqlite")
+    info = store.scan_info(scan_id)
+    assert (info["component_matching"], info["component_readers"]) == after
     store.close()
 
 

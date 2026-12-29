@@ -2612,6 +2612,35 @@ def test_watch_after_the_sources_were_read_again(
     assert news(world.look(4)) == [("CVE-2020-1007", Step.SERIOUS, "new", None)]
 
 
+ONLY_ON_WINDOWS = replace(BEFORE_954, conditional=True)
+
+
+@pytest.mark.parametrize("told_by", ["scan", "watch"])
+def test_an_old_flaw_that_lost_its_condition_is_no_news(
+    world: World, newer_sussus: Any, told_by: str
+) -> None:
+    """Tomcat's CVE-2017-12615 held "only on Windows", and does not say so since NVD was read
+    again. Nothing happened to it."""
+    flaws = ("CVE-2020-1001", "CVE-2020-1002")
+    if told_by == "scan":
+        for flaw in flaws:
+            world.cve(flaw, ONLY_ON_WINDOWS, score=9.8, changed=OLD_FLAW)
+    first = of_yesterday(world, older=False, watched=False)
+    if told_by == "watch":
+        for flaw in flaws:
+            world.cve(flaw, ONLY_ON_WINDOWS, score=9.8, changed=OLD_FLAW)
+        world.read_by_an_older_sussus()
+        assert {step for _, step, _, _ in news(world.look(1))} == {Step.LISTED}
+    world.now = day(3)
+    newer_sussus((flaws[0], 9.8))
+    # NVD itself took it away from this one, yesterday: that is news.
+    world.cve(flaws[1], BEFORE_954, score=9.8, changed=day(2).isoformat())
+    result = world.look(3)
+    assert why(result) == {flaws[0]: "reads_more", flaws[1]: "rated"}
+    assert "1 program(s) with new vulnerabilities" in headline([result])
+    assert first and news(world.look(4)) == []
+
+
 @pytest.mark.parametrize("watched", [True, False])
 def test_what_was_told_and_is_more_urgent_that_night_is_no_matter_of_reading_more(
     world: World, newer_sussus: Any, watched: bool
@@ -2746,6 +2775,33 @@ def test_the_sources_were_read_again_while_the_checks_ran(world: World, newer_su
     grafana_scan(world, info=before)
     newer_sussus(("CVE-2020-1001", 9.8))
     assert why(world.look(1)) == {"CVE-2020-1001": "reads_more"}
+
+
+def test_a_sync_that_ended_while_the_checks_ran_read_the_sources_again(
+    world: World, newer_sussus: Any
+) -> None:
+    """What the checks read was compared with the data of an older Sussus, which did not say
+    when a flaw was last changed. The end of the scan gives it the day from the new data."""
+    first = grafana_scan(world, **NIGHTLY)
+    newer_sussus()
+    before = {"nvd": day(0.5).isoformat()}
+    said = {"component_sources": before, "component_readers": {"nvd": ""}}
+    world.cve("CVE-2020-1001", BEFORE_954, score=9.8)  # no day
+    world.cve("CVE-2026-1002", BEFORE_954, score=9.8)
+    world.now = day(1)
+    finalize = scan_service.finalize_findings
+
+    def synced_first(*args: Any) -> Any:
+        world.cve("CVE-2020-1001", BEFORE_954, score=9.8, changed=OLD_FLAW)
+        world.cve("CVE-2026-1002", BEFORE_954, score=9.8, changed=day(0.4).isoformat())
+        return finalize(*args)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(scan_service, "finalize_findings", synced_first)
+        second = grafana_scan(world, 1, info=NIGHTLY["info"] | said)
+    item = notice_of(world, first, second)
+    assert [f["id"] for f in item.new_findings] == [ids_of(world, second)["CVE-2026-1002"]]
+    assert item.compared_anew == 1
 
 
 def test_watch_says_which_sources_are_to_be_read_again(world: World) -> None:

@@ -237,6 +237,7 @@ class _Known:
     matched: bool  # it had a database itself ...
     with_data: bool  # ... or its data was compared before now
     stored: dict[str, Stored]  # as the scan left them
+    conditional: set[str] = field(default_factory=set)  # what only held on a condition
     rows: dict[str, list[StepsRecord]] = field(default_factory=dict)
     # With what it was last compared, services and (True) what the checks read. None: nothing.
     compared: dict[bool, _Before | None] = field(default_factory=dict)
@@ -548,7 +549,9 @@ def _known(
         # Four fields of each: a store can hold ninety scans.
         stored={thing(f): Stored(f.cve, f.kev, f.severity, f.epss) for f in snapshot.findings},
     )
-    things = _things(store, snapshot.scan.id, snapshot.findings)
+    every = _seen(store, snapshot.scan.id, snapshot.findings).values()
+    known.conditional = {thing(f) for f in every if f.condition}
+    things = _things(every)
     for row in store.steps(snapshot.scan.id):
         known.rows.setdefault(things.get(row.finding_id, row.finding_id), []).append(row)
     return known
@@ -560,10 +563,9 @@ def _seen(store: EngagementStore, scan_id: str, findings: Iterable[Finding]) -> 
     return {f.id: f for f in (*(Finding.model_validate(one) for one in later), *findings)}
 
 
-def _things(store: EngagementStore, scan_id: str, findings: Iterable[Finding]) -> dict[str, str]:
-    """``thing`` by finding id, for the findings of a scan and of its comparisons whose id
-    can change with the data."""
-    every = _seen(store, scan_id, findings).values()
+def _things(every: Iterable[Finding]) -> dict[str, str]:
+    """``thing`` by finding id, for the findings of a scan and of its comparisons (``_seen``)
+    whose id can change with the data."""
     return {f.id: what for f in every if (what := thing(f)) != f.id}
 
 
@@ -779,8 +781,9 @@ class _Before:
         which compares in a new way or reads more of a record.
 
         When the data is newer too, only a version match can be told apart, one that nobody has
-        told: no source has changed what it says of the CVE since. Otherwise a host with an old
-        server would get years of vulnerabilities as today's news.
+        told, or that was told with a condition which is gone: no source has changed what it
+        says of the CVE since. Otherwise a host with an old server would get years of
+        vulnerabilities as today's news.
         """
         if self.sources == out.sources:
             return self.code != fingerprint()
@@ -877,6 +880,11 @@ def _tell(
     held_back: list[Told] = []
     any_after = False
     later_updates = set()
+    # It was told as one that holds on a condition ("only on Windows"), and the data does not
+    # say so any more. That can be news, or a source that was read again.
+    lifted = not finding.condition and any(
+        name in known[scan].conditional for scan, name in held.seen_in
+    )
     for item in items:
         heard = history.get(item.cve) or _Heard()
         if is_openssh_server(what):
@@ -902,7 +910,7 @@ def _tell(
             # Unless a scan with a database saw the program, and could not know this yet.
             number = unheard and not any(known[one].with_data for one, _ in held.seen_in)
             same_data = before.sources == out.sources
-            had = (unheard or same_data) and before.had(out, finding, item, judge)
+            had = (unheard or same_data or lifted) and before.had(out, finding, item, judge)
             why = FIRST if number else _why(finding, item, heard, had)
         else:
             why = heard.why
@@ -1083,7 +1091,7 @@ def _package_list(login: Mapping[str, Any]) -> bool:
 
 def told_by(store: EngagementStore, scan_id: str) -> dict[str, dict[str, Step]]:
     """What a scan itself told, by ``thing``. Not what the host's package list decides."""
-    things = _things(store, scan_id, store.findings(scan_id))
+    things = _things(_seen(store, scan_id, store.findings(scan_id)).values())
     return {
         things.get(row.finding_id, row.finding_id): from_steps(row.steps)
         for row in store.steps(scan_id)

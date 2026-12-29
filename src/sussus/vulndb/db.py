@@ -423,6 +423,21 @@ class VulnDb:
         for table in _ROW_TABLES:
             self._db.execute(f"DELETE FROM {table} WHERE source LIKE ? || '%'", (prefix,))  # noqa: S608
 
+    def last_changed(self, days: Iterable[tuple[str, str]]) -> None:
+        """``modified`` of the CVEs that these sources have rows of, from the day on which each
+        source changed its record: (day, source). Also of rows that are not read again now."""
+        self._db.execute("CREATE TEMP TABLE changed (source TEXT PRIMARY KEY, day TEXT NOT NULL)")
+        self._db.executemany(
+            "INSERT OR IGNORE INTO changed (day, source) VALUES (?, ?)",  # the newest comes first
+            days,
+        )
+        self._db.execute(
+            "UPDATE cve SET modified = max(cve.modified, own.day) FROM ("
+            "SELECT cve_id, max(day) AS day FROM affected JOIN changed USING (source) "
+            "GROUP BY cve_id) AS own WHERE own.cve_id = cve.cve_id"
+        )
+        self._db.execute("DROP TABLE changed")
+
     def count_source_prefix(self, prefix: str) -> int:
         """Distinct sources with rows, e.g. the number of stored OSV advisories."""
         row = self._db.execute(

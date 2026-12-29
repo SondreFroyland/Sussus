@@ -806,7 +806,7 @@ def _versions_as(old: ScanSnapshot, f: Finding, new: ScanSnapshot) -> dict[tuple
     Until 2026-12-29, when it did not keep ``vulndb_readers``, that read Grafana's
     "11.6.1+security-01" as "11.6.1"."""
     versions = _versions_read(f, new)
-    if "vulndb_readers" in old.info:
+    if _way(old.info, f)[1]:
         return versions
     return {
         tuple(_SECURITY_BUILD.sub("", part) for part in what): _SECURITY_BUILD.sub("", version)
@@ -836,12 +836,7 @@ def compared_anew(f: Finding, old: ScanSnapshot, new: ScanSnapshot) -> bool:
     moved = {
         s: had[s] for s in CVE_SOURCES & has.keys() if not had[s] == has[s] == ended.get(s, has[s])
     }
-    read, at_end = _way(new.info, f)[1], new.info.get("vulndb_readers") or {}
-    unread = {
-        *(new.info.get("vulndb_outdated") or ()),
-        *(s for s in read if read[s] != at_end.get(s)),
-    }
-    if not moved.keys().isdisjoint(unread):
+    if not moved.keys().isdisjoint(new.info.get("vulndb_outdated") or ()):
         return False  # one that had not said yet when it changed the record
     now, before = _versions_as(old, f, new), _versions_read(f, old)
     if not now or not now.keys() <= before.keys():

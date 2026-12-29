@@ -1155,8 +1155,10 @@ class ScanSession:
             if not isinstance(before, dict):
                 return  # the first part ran before this was recorded
             now = {s: min(at, before[s]) for s, at in now.items() if s in before}
-            readers |= info.get("component_readers") or {}
-            code = info.get("component_matching") or ""
+            first = info.get("component_readers")
+            readers = {} if first is None else readers | first
+            if info.get("component_matching") != code:
+                code = ""  # by two versions of Sussus: not the way that any scan was
         self._store.update_scan_info(
             self.scan_id,
             component_sources=now,

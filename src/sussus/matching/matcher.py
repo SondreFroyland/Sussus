@@ -872,7 +872,9 @@ def unknown_versions(
 
 
 def exploit_data(db: VulnDb, findings: list[Finding]) -> list[Finding]:
-    """Findings that name CVEs, with CISA KEV and EPSS from the local database.
+    """Findings that name CVEs, with CISA KEV and EPSS from the local database. A match on
+    what a check read also gets the day its CVE was last changed: the check compared it while
+    the scan ran, and a sync can have ended since that read the sources anew.
 
     A check that tests a flaw directly (``smb-ms17-010``) names its CVEs but
     cannot know whether they are exploited in the wild; without this its
@@ -891,6 +893,10 @@ def exploit_data(db: VulnDb, findings: list[Finding]) -> list[Finding]:
         epss = finding.epss
         if scores and (epss is None or max(scores) > epss):
             epss = max(scores)
-        if kev != finding.kev or epss != finding.epss:
-            changed.append(finding.model_copy(update={"kev": kev, "epss": epss}))
+        day = finding.changed
+        if finding.plugin_id == PLUGIN_ID and (record := db.cve(finding.cve[0])):
+            day = record.modified[:10]
+        if (kev, epss, day) != (finding.kev, finding.epss, finding.changed):
+            update = {"kev": kev, "epss": epss, "changed": day}
+            changed.append(finding.model_copy(update=update))
     return changed

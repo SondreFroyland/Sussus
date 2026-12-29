@@ -198,12 +198,18 @@ SC. A level-config finding (``sshd-*``, ``world-writable-system-path``):
     run, file not readable, ``find`` missing, a command that did not finish).
     Rules S2-S5 are for the inventory findings.
 SW1. A finding about a Windows setting (``ssh/windows_settings.py``) goes by what the newer
-    login read of the values it rests on. One of them was not read, or they contradict
-    each other -> not re-tested [``config_not_checked``]; not weak -> closed
-    [``check_ran``]; the value is gone -> closed [``setting_not_set``], which is the usual
-    repair of a policy and no proof that the host is safe; still weak, but the server
-    refused the network check -> closed [``server_refuses``]; still weak, and the network
-    check found it at what must be another machine -> closed [``replaced``].
+    login read of the values it rests on. Level ``config`` did not run -> not re-tested
+    [``config_not_checked``]; the login read a host that is not Windows, or a build that
+    neither the older login nor the network has at the address -> not re-tested
+    [``setting_other_machine``]; one of the values was not read -> not re-tested
+    [``setting_not_read``]; they contradict each other -> not re-tested
+    [``setting_unclear``]; not weak -> closed [``check_ran``]; the value is gone -> closed
+    [``setting_not_set``], which is the usual repair of a policy and no proof that the host is
+    safe; still weak, but the network check was answered with a no -> closed
+    [``server_refuses``]; still weak, and the network check found it at the newer login's
+    machine, which cannot be the older one's -> closed [``replaced``]; still weak otherwise:
+    the newer scan ended before its findings were made -> not re-tested
+    [``setting_not_judged``].
 S2. The command the finding rests on (``f.via`` minus ``ssh:``: ``dpkg``,
     ``apk``, ``os-release``) did not run to the end with exit 0, or the
     package list is incomplete -> not re-tested [``command_failed``].
@@ -278,7 +284,9 @@ a login in another, with different ids. When the two builds can be one machine
 
 ``windows-smb1-on`` and ``smbv1-enabled`` are one weakness, read by a login in one scan and
 seen by a network check in another, and so are ``windows-nla-off`` and ``rdp-no-nla``: one
-finding, unchanged, unless the network showed a build that cannot be the login's machine.
+finding, unchanged, unless the network showed a build that cannot be the login's machine, in
+either scan. Of several ports with the network's finding one is the login's
+(``matching/windows_settings.py::told_by_login``); the others are findings of their own.
 When the newer scan has neither, the older one follows the rules for its own kind.
 
 Findings present in both scans are unchanged (``previous`` holds the older
@@ -340,14 +348,19 @@ from sussus.matching.windows_host import another_machine, can_be_build, same_win
 from sussus.matching.windows_missing import DOTNET_PLUGIN_ID, UPDATE_PLUGIN_ID
 from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
 from sussus.matching.windows_openssh import exploited_in
-from sussus.matching.windows_settings import network_answer, same_setting, subject
+from sussus.matching.windows_settings import (
+    network_answer,
+    same_setting,
+    subject,
+    told_by_login,
+)
 from sussus.plugins.api import NOT_SERVED
 from sussus.plugins.programs import PRODUCT_CHECK, Outcome
 from sussus.recognition.products import shown_by
 from sussus.scan.plan import PlanError, parse_ports
 from sussus.ssh.checks import CONFIG_PLUGIN_IDS, check_state
 from sussus.ssh.inventory import LOGGED_IN
-from sussus.ssh.windows_settings import SETTINGS_PLUGIN_IDS, judge, settings_of
+from sussus.ssh.windows_settings import SETTINGS_PLUGIN_IDS, judge, settings_of, value_name
 from sussus.store.db import EngagementStore, ScanRecord, TriageRecord, decision_on
 from sussus.watch.steps import thing
 from sussus.web.intrusive import COMMAND, REMOTE_INCLUDE, SQLI, SSRF, SSTI
@@ -619,8 +632,15 @@ def says_again(f: Finding, scan: ScanSnapshot, known: Finding, earlier: ScanSnap
     if same_setting(f, known):
         by_login = f.plugin_id in SETTINGS_PLUGIN_IDS
         login, network = (scan, earlier) if by_login else (earlier, scan)
-        seen = (g for g in network.findings if g.host == f.host)
-        return not another_machine(seen, login.ssh_hosts.get(f.host) or {})
+        if not told_by_login(known if by_login else f, network.findings):
+            return False
+        # One of the scans can know alone that there are two machines.
+        return not any(
+            another_machine(
+                (g for g in seen.findings if g.host == f.host), read.ssh_hosts.get(f.host) or {}
+            )
+            for seen, read in ((network, login), (scan, scan), (earlier, earlier))
+        )
     if f.host != known.host or f.plugin_id != known.plugin_id:
         return False
     if f.plugin_id == WINDOWS_EOL_PLUGIN_ID:
@@ -1220,7 +1240,7 @@ def _ssh_gone(
             return not_retested("config_not_checked", why)
         return DiffEntry(Change.CLOSED, f, reason="check_ran")
     if f.plugin_id in SETTINGS_PLUGIN_IDS:
-        return _setting_gone(f, new, record, not_retested)
+        return _setting_gone(f, old, new, record, not_retested)
     command = f.via.removeprefix("ssh:")
     windows = f.plugin_id == WINDOWS_EOL_PLUGIN_ID
     runs = [c for c in record.get("commands") or [] if isinstance(c, dict)]
@@ -1265,26 +1285,39 @@ def _ssh_gone(
     return DiffEntry(Change.CLOSED, f, reason="check_ran")
 
 
+def _one_build(old: Mapping[str, Any], new: Mapping[str, Any]) -> bool:
+    """Whether two logins at an address read builds that can be one Windows."""
+    a, b = ((r.get("windows") or {}).get("build") for r in (old, new))
+    return isinstance(a, int) and isinstance(b, int) and same_files(a, b)
+
+
 def _setting_gone(
     f: Finding,
+    old: ScanSnapshot,
     new: ScanSnapshot,
     record: Mapping[str, Any],
     not_retested: Callable[[str, str], DiffEntry],
 ) -> DiffEntry:
     """Rule SW1 of the module docstring."""
+    if record.get("platform") != "windows":
+        return not_retested("setting_other_machine", "")
     settings = settings_of(record)
     if settings is None:
         return not_retested("config_not_checked", "level config not run")
+    seen = [g for g in new.findings if g.host == f.host]
+    if not _one_build(old.ssh_hosts.get(f.host) or {}, record) and another_machine(seen, record):
+        return not_retested("setting_other_machine", "")
     judged = judge(settings)[f.plugin_id]
     if judged.verdict == "not_read":
-        return not_retested("config_not_checked", f"not read: {', '.join(judged.not_read)}")
+        return not_retested("setting_not_read", ", ".join(map(value_name, judged.not_read)))
     if judged.verdict == "unclear":
-        return not_retested("config_not_checked", "the values contradict each other")
+        return not_retested("setting_unclear", "")
     if judged.verdict == "weak":
-        answer = network_answer(f.plugin_id, record, new.findings, new.check_runs)
-        return DiffEntry(
-            Change.CLOSED, f, reason="replaced" if answer == "found" else "server_refuses"
-        )
+        answer = network_answer(f.plugin_id, record, seen, new.check_runs)
+        if not answer:
+            return not_retested("setting_not_judged", "")
+        reason = "replaced" if answer == "found" else "server_refuses"
+        return DiffEntry(Change.CLOSED, f, reason=reason)
     reason = "setting_not_set" if judged.verdict == "not_set" else "check_ran"
     return DiffEntry(Change.CLOSED, f, reason=reason)
 
@@ -1310,7 +1343,7 @@ def shown_gone(f: Finding, scan: ScanSnapshot, earlier: ScanSnapshot) -> bool:
     if read_another(f, record, before):
         return True
     if f.plugin_id in SETTINGS_PLUGIN_IDS:
-        # Not one that was weak then too, when the server refused the network check.
+        # Not one that was weak then too, and had no finding because the server refused.
         settings = settings_of(before) if before.get("status") == LOGGED_IN else None
         verdict = "" if settings is None else judge(settings)[f.plugin_id].verdict
         return verdict in ("not_weak", "not_set")
@@ -1339,9 +1372,7 @@ def _windows_updates_gone(
     judged = matching.get("updates" if f.plugin_id == UPDATE_PLUGIN_ID else "dotnet") or {}
     if not judged.get("checked"):
         return not_retested("updates_not_judged", str(judged.get("reason") or "not_judged"))
-    old_build, build = ((r.get("windows") or {}).get("build") for r in (before, now))
-    same = isinstance(old_build, int) and isinstance(build, int) and same_files(old_build, build)
-    if matching.get("other_build") and not same:
+    if matching.get("other_build") and not _one_build(before, now):
         return not_retested("updates_not_judged", "another_machine")
     if older_data(was, matching):
         return not_retested("updates_not_judged", "older_data")
@@ -1474,7 +1505,11 @@ _REASONS = {
     "updates_not_judged": "the newer scan could not judge the host's updates",
     "found_directly": "a guess; the newer scan confirmed it with a direct test",
     "setting_not_set": "the setting is no longer there; Windows' own default applies",
-    "server_refuses": "the setting is still weak, but the server refused the network check",
+    "server_refuses": "the setting is still weak; the server does not accept such a connection",
+    "setting_not_read": "the newer scan did not read every value the finding rests on",
+    "setting_unclear": "the newer scan read the values, and they contradict each other",
+    "setting_not_judged": "still weak; the newer scan ended before its findings were made",
+    "setting_other_machine": "the newer scan's login reached another machine",
     "name_not_checked": "another name, or none, was checked",
     "no_database": "the newer scan's database lacked the data",
     "callback_not_proof": "no callback is not proof",

@@ -374,7 +374,8 @@ def _gather(
         check_runs=runs,
         tasks=tasks,
         diff=diff,
-        check_names={key: _texts_name(meta, lang) for key, meta in plugins.items()},
+        check_names={k: texts[lang].name for k, texts in SETTINGS_TEXTS.items() if lang in texts}
+        | {key: _texts_name(meta, lang) for key, meta in plugins.items()},
         web_targets=store.web_targets(scan_id),
         ssh_hosts=ssh_hosts,
         ssh_gaps=gaps,

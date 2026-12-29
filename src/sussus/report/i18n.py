@@ -564,6 +564,7 @@ _EN: dict[str, str] = {
     ),
     "wset_smb1": "SMBv1",
     "wset_smb1_weak": "SMBv1: installed and not switched off",
+    "wset_smb1_refused": "(but over the network the server refused SMBv1)",
     "wset_smb1_not_installed": "SMBv1: not installed",
     "wset_smb1_switched_off": "SMBv1: switched off",
     "wset_smb1_no_file_sharing": "SMBv1: Windows' file sharing is off",
@@ -571,14 +572,18 @@ _EN: dict[str, str] = {
     "wset_nla_weak": "Remote Desktop: on, without NLA (login before the session)",
     "wset_nla_rdp_off": "Remote Desktop: off",
     "wset_nla_nla_on": "Remote Desktop: asks for the login first (NLA)",
-    "wset_nla_not_set": "Remote Desktop: a value is not set, so NLA is not known",
+    "wset_nla_not_set": (
+        "Remote Desktop: a value is not set, so it is not known whether it can be reached "
+        "without NLA"
+    ),
+    "wset_nla_refused": "(but over the network the server asked for the login first)",
     "wset_lsa": "LSA protection",
     "wset_lsa_weak": "LSA protection: switched off",
     "wset_lsa_lsa_set": "LSA protection: set",
     "wset_lsa_not_set": "LSA protection: not set",
     "wset_lsa_contradictory": "LSA protection: not known, its two values contradict each other",
-    "wset_refused": "(but the server refused it over the network)",
-    "wset_not_read": "{what}: not read ({reason})",
+    "wset_not_read": "{what}: not known; not read: {values}",
+    "wset_not_run": "{what}: not known, the login ended before it was read",
     "wset_reason_refused": "the account may not read it",
     "wset_reason_unclear": "the answer could not be told",
     "wset_reason_cut": "the answer was cut",
@@ -881,7 +886,17 @@ _EN: dict[str, str] = {
         "that the host is safe"
     ),
     "reason_server_refuses": (
-        "The setting is still weak, but the server refused the check over the network"
+        "The setting is still weak, but the network check found that the server does not accept "
+        "such a connection"
+    ),
+    "reason_setting_not_read": ("The new scan did not read every value that the finding rests on"),
+    "reason_setting_unclear": ("The new scan read the values, and they contradict each other"),
+    "reason_setting_not_judged": (
+        "The setting is still weak, but the new scan ended before its findings were made"
+    ),
+    "reason_setting_other_machine": (
+        "The new scan's login reached another machine at the address: what it read says nothing "
+        "of this one"
     ),
     # appendix
     "app_notes": "Scan notes",
@@ -1456,6 +1471,7 @@ _NB: dict[str, str] = {
     ),
     "wset_smb1": "SMBv1",
     "wset_smb1_weak": "SMBv1: installert og ikke slått av",
+    "wset_smb1_refused": "(men over nettverket avviste serveren SMBv1)",
     "wset_smb1_not_installed": "SMBv1: ikke installert",
     "wset_smb1_switched_off": "SMBv1: slått av",
     "wset_smb1_no_file_sharing": "SMBv1: fildelingen i Windows er av",
@@ -1463,14 +1479,17 @@ _NB: dict[str, str] = {
     "wset_nla_weak": "Eksternt skrivebord: på, uten NLA (innlogging før sesjonen)",
     "wset_nla_rdp_off": "Eksternt skrivebord: av",
     "wset_nla_nla_on": "Eksternt skrivebord: ber om innlogging først (NLA)",
-    "wset_nla_not_set": "Eksternt skrivebord: en verdi er ikke satt, så NLA er ikke kjent",
+    "wset_nla_not_set": (
+        "Eksternt skrivebord: en verdi er ikke satt, så det er ikke kjent om det kan nås uten NLA"
+    ),
+    "wset_nla_refused": "(men over nettverket ba serveren om innlogging først)",
     "wset_lsa": "LSA-beskyttelse",
     "wset_lsa_weak": "LSA-beskyttelse: slått av",
     "wset_lsa_lsa_set": "LSA-beskyttelse: satt",
     "wset_lsa_not_set": "LSA-beskyttelse: ikke satt",
     "wset_lsa_contradictory": "LSA-beskyttelse: ikke kjent, de to verdiene motsier hverandre",
-    "wset_refused": "(men serveren avviste det over nettverket)",
-    "wset_not_read": "{what}: ikke lest ({reason})",
+    "wset_not_read": "{what}: ikke kjent; ikke lest: {values}",
+    "wset_not_run": "{what}: ikke kjent, innloggingen sluttet før det ble lest",
     "wset_reason_refused": "kontoen har ikke lov til å lese det",
     "wset_reason_unclear": "svaret lot seg ikke tolke",
     "wset_reason_cut": "svaret ble kuttet",
@@ -1779,7 +1798,17 @@ _NB: dict[str, str] = {
         "verten er trygg"
     ),
     "reason_server_refuses": (
-        "Innstillingen er fortsatt svak, men serveren avviste sjekken over nettverket"
+        "Innstillingen er fortsatt svak, men nettverkssjekken viste at serveren ikke godtar en "
+        "slik tilkobling"
+    ),
+    "reason_setting_not_read": "Den nye skanningen leste ikke alle verdiene funnet bygger på",
+    "reason_setting_unclear": "Den nye skanningen leste verdiene, og de motsier hverandre",
+    "reason_setting_not_judged": (
+        "Innstillingen er fortsatt svak, men den nye skanningen sluttet før funnene ble laget"
+    ),
+    "reason_setting_other_machine": (
+        "Innloggingen i den nye skanningen nådde en annen maskin på adressen: det den leste, sier "
+        "ikke noe om denne"
     ),
     "app_notes": "Merknader fra skanningen",
     "app_notes_none": "Det er ikke registrert merknader.",

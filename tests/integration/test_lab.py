@@ -2453,7 +2453,7 @@ def test_ssh_level_config_finds_every_planted_case() -> None:
         "windows-lsa-protection-off": "low",
     }  # fmt: skip
     settings = hosts[SSH_WINDOWS]["config"]["settings"]
-    assert tuple(settings) == WINDOWS_SETTINGS
+    assert settings.keys() == set(WINDOWS_SETTINGS)
     assert settings["win-nla"] == {"state": "set", "value": 0}
     assert settings["win-lsa-policy"] == {"state": "absent", "missing": "value"}
     assert "matching" not in hosts["172.28.0.185"] and hosts["172.28.0.185"]["config"] is None

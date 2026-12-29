@@ -51,9 +51,12 @@ SETTINGS: dict[str, tuple[str, str]] = {
     "win-lsa-policy": (rf"{_POLICY}\Windows\System", "RunAsPPL"),
 }
 _DISABLED = 4  # a service's Start: never started
-# An absent value: reg.exe names no key, only ends its empty heading. A shell that prints
-# text of its own first gives something else, and then an absent key cannot be told either.
+# An absent value: reg.exe names no key, only ends its empty heading.
 _NO_VALUE = "\r\n\r\n"
+# What it begins a value with. A shell that prints something of its own first, empty lines
+# included, gives something else: then no absent value or key can be told.
+_A_KEY = "\r\nHKEY_LOCAL_MACHINE\\"
+_ROOTS = (_SERVICES, _CONTROL, _POLICY)
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,12 +71,22 @@ class Answer:
 def settings_record(answers: Mapping[str, Answer]) -> dict[str, dict[str, Any]]:
     """The record of one login, once its last command has run: an absent key is known from
     the error text of an absent value, which can come later."""
+    values = [a for a in answers.values() if a.run.exit_status == 0 and a.run.error is None]
+    only_reg = bool(values) and all(a.text.upper().startswith(_A_KEY) for a in values)
     absent = {
         a.error_text
         for a in answers.values()
-        if a.run.exit_status == 1 and a.text == _NO_VALUE and a.error_text
+        if only_reg and a.run.exit_status == 1 and a.text == _NO_VALUE and a.error_text
     }
     return {command: _setting(command, answers.get(command), absent) for command in SETTINGS}
+
+
+def value_name(command: str) -> str:
+    """The value a command asks for, as an administrator finds it in the registry."""
+    key, value = SETTINGS[command]
+    for root in _ROOTS:
+        key = key.removeprefix(root + "\\")
+    return f"{key}\\{value}"
 
 
 def not_run() -> dict[str, dict[str, Any]]:
@@ -98,10 +111,10 @@ def _setting(command: str, answer: Answer | None, absent: set[int]) -> dict[str,
         return {"state": "set", "value": int(found[-1], 16)} if found else _not_read("unclear")
     if run.exit_status != 1 or not answer.error_text:
         return _not_read("unclear")
-    if answer.text == _NO_VALUE:
-        return {"state": "absent", "missing": "value"}
-    if answer.text or not absent:
+    if not absent or answer.text not in ("", _NO_VALUE):
         return _not_read("unclear")
+    if answer.text:
+        return {"state": "absent", "missing": "value"}
     if answer.error_text in absent:
         return {"state": "absent", "missing": "key"}
     return _not_read("refused")

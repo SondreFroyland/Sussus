@@ -17,11 +17,13 @@ from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
+import asyncssh
 import pytest
 import yaml
 
 from sussus.audit.log import verify_audit_log
 from sussus.discovery.models import Host, Service
+from sussus.engagement.models import load_engagement
 from sussus.findings.models import CheckRun, Confidence, Evidence, Finding, Severity
 from sussus.matching.windows_host import same_windows
 from sussus.report.diff import ScanSnapshot, diff_scans
@@ -29,6 +31,7 @@ from sussus.report.verdict import scan_ssh_gaps
 from sussus.schedule import model, notice
 from sussus.schedule.model import Every, Hours, ScheduleError
 from sussus.service import schedule as schedule_service
+from sussus.service.scan import ssh_confirmation_lines, ssh_plan
 from sussus.service.schedule import (
     HELD_BACK,
     ScheduleSetup,
@@ -232,6 +235,41 @@ def test_every_must_start_inside_the_hours(tmp_path: Path) -> None:
     setup = setup_for(tmp_path, file, "80", every="daily 07:00", hours="01:00-06:00")
     with pytest.raises(ScheduleError, match="outside"):
         add_schedule(setup, "n", identity=IDENTITY, prompt=answers())
+
+
+def test_a_schedule_with_a_login_is_confirmed_with_what_the_login_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    file = write_engagement(tmp_path)
+    data = yaml.safe_load(file.read_text(encoding="utf-8"))
+    target = {"hosts": ["127.0.0.1"], "user": "scan", "credential": "k", "host_keys": [HOST_KEY]}
+    data["ssh"] = {"level": "config", "targets": [target]}
+    file.write_text(yaml.safe_dump(data), encoding="utf-8")
+    key, credentials = tmp_path / "k.pem", tmp_path / "credentials.yaml"
+    key.write_bytes(asyncssh.generate_private_key("ssh-ed25519").export_private_key())
+    credentials.write_text("k:\n  key_file: k.pem\n", encoding="utf-8")
+    for path in (key, credentials):
+        path.chmod(0o600)
+    setup = setup_for(tmp_path, file, "22", ssh_credentials=credentials, profile_id="basic")
+    prompt = answers(ENGAGEMENT_ID, "schedule")
+    path, schedule = add_schedule(setup, "nightly", identity=IDENTITY, prompt=prompt)
+    plan = ssh_plan(load_engagement(file), schedule_service._profile(setup.profiles_dir, "basic"))
+    lines = ssh_confirmation_lines(plan)
+    assert any("ten" in line or "10 more" in line for line in lines)
+    assert all(line in prompt.asked[0] for line in lines)
+    assert schedule.confirmed.login_list == model.LOGIN_LIST
+
+    scans: list[object] = []
+    monkeypatch.setattr(schedule_service, "_scan", lambda *a, **k: scans.append(a))
+    result = run_schedule(path, identity=IDENTITY, notify=lambda *_: True)
+    assert result.refused is None and len(scans) == 1
+    # Confirmed before Sussus read settings on Windows: nobody was shown those commands.
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    del data["confirmed"]["login_list"]
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    result = run_schedule(path, identity=IDENTITY, notify=lambda *_: True)
+    assert result.refused is not None and "reads settings on Windows hosts" in result.refused
+    assert len(scans) == 1
 
 
 def test_password_credentials_are_not_schedulable(tmp_path: Path) -> None:

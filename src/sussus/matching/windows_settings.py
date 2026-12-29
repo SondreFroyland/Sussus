@@ -39,6 +39,7 @@ NETWORK_CHECKS = {SMB1_PLUGIN_ID: SMBV1_CHECK, NLA_PLUGIN_ID: RDP_CHECK}
 # it makes them anew (``matching.stored.derive``, ``sussus watch``).
 VIA = "ssh:settings"
 _ABOUT_IT = {check: plugin_id for plugin_id, check in NETWORK_CHECKS.items()}
+_USUAL_PORT = {SMBV1_CHECK: 445, RDP_CHECK: 3389}
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,7 +80,7 @@ _TEXTS: dict[str, _Text] = {
             " in for flaws that spread by themselves, such as MS17-010. Newer versions of Windows"
             " do not install it, and Microsoft advises against using it. Sussus read the setting"
             " with a login: the SMBv1 server is installed and nothing switches it off. No network"
-            " check answered whether the host takes SMBv1 connections."
+            " check settled whether that machine takes SMBv1 connections."
         ),
         remediation=(
             "Switch SMBv1 off with Set-SmbServerConfiguration -EnableSMB1Protocol $false, or remove"
@@ -95,8 +96,8 @@ _TEXTS: dict[str, _Text] = {
                 " og har vært inngangsporten for sårbarheter som sprer seg selv, for eksempel"
                 " MS17-010. Nyere Windows-versjoner installerer den ikke, og Microsoft fraråder å"
                 " bruke den. Sussus leste innstillingen med en innlogging: SMBv1-serveren er"
-                " installert, og ingenting slår den av. Ingen nettverkssjekk ga svar på om verten"
-                " tar imot SMBv1-tilkoblinger."
+                " installert, og ingenting slår den av. Ingen nettverkssjekk avgjorde om den"
+                " maskinen tar imot SMBv1-tilkoblinger."
             ),
             remediation=(
                 "Slå av SMBv1 med Set-SmbServerConfiguration -EnableSMB1Protocol $false, eller"
@@ -115,7 +116,7 @@ _TEXTS: dict[str, _Text] = {
             " opens a session. Without it, anyone who can reach the port gets a logon screen and"
             " uses the server's resources before logging in, and flaws that need no login, such as"
             " BlueKeep on old versions, are open to them. Sussus read the settings with a login:"
-            " Remote Desktop is on, and NLA is off. No network check answered whether the host"
+            " Remote Desktop is on, and NLA is off. No network check settled whether that machine"
             " asks for the login first."
         ),
         remediation=(
@@ -132,7 +133,7 @@ _TEXTS: dict[str, _Text] = {
                 " bruker av serverens ressurser før de har logget inn, og sårbarheter som ikke"
                 " krever innlogging, som BlueKeep på gamle versjoner, er åpne for dem. Sussus leste"
                 " innstillingene med en innlogging: Eksternt skrivebord er på, og NLA er av. Ingen"
-                " nettverkssjekk ga svar på om verten ber om innlogging først."
+                " nettverkssjekk avgjorde om den maskinen ber om innlogging først."
             ),
             remediation=(
                 "Slå på Network Level Authentication i vertens innstillinger for Eksternt"
@@ -155,11 +156,13 @@ _TEXTS: dict[str, _Text] = {
             " can keep the protection on, and a change takes effect after a restart."
         ),
         remediation=(
-            "Turn the protection on with the policy 'Configures LSASS to run as a protected"
-            " process' or the value RunAsPPL, and restart. With the value 1 Windows also keeps it"
-            " in the machine's firmware, and then only a tool from Microsoft takes it away. Try it"
-            " on a few machines first: smart card drivers and password filters that Microsoft has"
-            " not signed no longer load."
+            "Set the value RunAsPPL under HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa to 1 or"
+            " 2, and restart. The policy 'Configures LSASS to run as a protected process' does the"
+            " same on newer versions, but Windows Server 2019 and 2022 do not read it. Where a"
+            " policy sets the value to 0, change that too. With the value 1 Windows also keeps the"
+            " protection in the machine's firmware, and then only a tool from Microsoft takes it"
+            " away. Try it on a few machines first: smart card drivers and password filters that"
+            " Microsoft has not signed no longer load."
         ),
         references=(_LSA_PAGE,),
         nb=LocalizedText(
@@ -174,11 +177,13 @@ _TEXTS: dict[str, _Text] = {
                 " etter omstart."
             ),
             remediation=(
-                "Slå på beskyttelsen med policyen 'Configures LSASS to run as a protected process'"
-                " eller verdien RunAsPPL, og start på nytt. Med verdien 1 lagrer Windows den også i"
-                " maskinens fastvare, og da kan bare et verktøy fra Microsoft fjerne den. Prøv det"
-                " på noen få maskiner først: smartkortdrivere og passordfiltre som Microsoft ikke"
-                " har signert, lastes ikke lenger."
+                "Sett verdien RunAsPPL under HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa til 1"
+                " eller 2, og start på nytt. Policyen 'Configures LSASS to run as a protected"
+                " process' gjør det samme på nyere versjoner, men Windows Server 2019 og 2022"
+                " leser den ikke. Setter en policy verdien til 0, må den også endres. Med verdien 1"
+                " lagrer Windows beskyttelsen også i maskinens fastvare, og da kan bare et verktøy"
+                " fra Microsoft fjerne den. Prøv det på noen få maskiner først: smartkortdrivere og"
+                " passordfiltre som Microsoft ikke har signert, lastes ikke lenger."
             ),
         ),
     ),
@@ -266,6 +271,15 @@ def same_setting(f: Finding, other: Finding) -> bool:
     network check saw of it, on one address."""
     pair = {f.plugin_id, other.plugin_id}
     return f.host == other.host and pair in ({p, c} for p, c in NETWORK_CHECKS.items())
+
+
+def told_by_login(f: Finding, findings: Iterable[Finding]) -> bool:
+    """Whether ``f`` of a network check is the one that a login's finding is the same as: a
+    setting is the host's, and the check can have a finding on each of several ports. The one
+    on the port that Windows uses itself, else on the lowest. ``findings``: all of its scan."""
+    ports = [g.port or 0 for g in findings if (g.host, g.plugin_id) == (f.host, f.plugin_id)]
+    usual = _USUAL_PORT.get(f.plugin_id)
+    return f.port == (usual if usual in ports else min(ports, default=f.port))
 
 
 def subject(plugin_id: str) -> str:

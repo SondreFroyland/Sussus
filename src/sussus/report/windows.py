@@ -4,6 +4,7 @@ does not read the vulnerability database."""
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 from sussus.findings.models import Finding
@@ -13,12 +14,14 @@ from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
 from sussus.matching.windows_settings import network_answer
 from sussus.report.i18n import format_count, label, month_label, t
 from sussus.report.model import Lang, ReportData
+from sussus.ssh.inventory import LOGGED_IN
 from sussus.ssh.windows_settings import (
     LSA_PLUGIN_ID,
     NLA_PLUGIN_ID,
     SMB1_PLUGIN_ID,
     judge,
     settings_of,
+    value_name,
 )
 
 MAX_UNDECIDED = 10  # CVEs named in the host's row; the JSON report has them all
@@ -150,6 +153,26 @@ def _unread(lang: Lang, why: str) -> str:
     return label(lang, "ssh_status", why) if text == why else text
 
 
+def _not_told(lang: Lang, name: str, settings: dict[str, Any], commands: Iterable[str]) -> str:
+    """Which values of a setting were not read, by the reason: an administrator who gives the
+    account more access has to know where."""
+    why: dict[str, list[str]] = {}
+    for command in commands:
+        reason = str(_dict(settings.get(command)).get("reason") or "not_run")
+        why.setdefault(reason, []).append(value_name(command))
+    what = t(lang, f"wset_{name}")
+    if why.keys() == {"not_run"}:
+        return t(lang, "wset_not_run", what=what)
+    values = "; ".join(f"{', '.join(names)} ({_unread(lang, r)})" for r, names in why.items())
+    return t(lang, "wset_not_read", what=what, values=values)
+
+
+def settings_read(record: dict[str, Any]) -> bool:
+    """Whether the login got an answer on at least one of a Windows host's settings."""
+    entries = (settings_of(record) or {}).values()
+    return any(_dict(entry).get("state") in ("set", "absent") for entry in entries)
+
+
 def settings_lines(lang: Lang, record: dict[str, Any], report: ReportData) -> list[dict[str, Any]]:
     """The configuration cell of a Windows host: one line per setting, weak ones and those that
     could not be told flagged. Empty when the scan was not to read them."""
@@ -161,22 +184,27 @@ def settings_lines(lang: Lang, record: dict[str, Any], report: ReportData) -> li
     for plugin_id, judged in judge(settings).items():
         name, weak = _SETTINGS[plugin_id], judged.verdict == "weak"
         if judged.verdict == "not_read":
-            entry = _dict(settings.get(judged.not_read[0]))
-            what, why = t(lang, f"wset_{name}"), str(entry.get("reason") or "not_run")
-            text = t(lang, "wset_not_read", what=what, reason=_unread(lang, why))
+            text = _not_told(lang, name, settings, judged.not_read)
         else:
             text = t(lang, f"wset_{name}_{judged.why or judged.verdict}")
         if weak and network_answer(plugin_id, record, findings, report.check_runs) == "refused":
-            text = f"{text} {t(lang, 'wset_refused')}"
+            text = f"{text} {t(lang, f'wset_{name}_refused')}"
         lines.append({"text": text, "flag": judged.gap or weak})
     return lines
 
 
 def unread_settings_hosts(report: ReportData) -> list[str]:
-    """Hosts with a whole login whose settings could not all be judged."""
-    named = {gap.host for gap in report.ssh_gaps}
-    hosts = {host.address for host in report.hosts} - named
-    return [str(r["host"]) for r in report.ssh_hosts if r.get("host") in hosts and settings_gaps(r)]
+    """Hosts where a login read the settings to the end and could not judge them all. Where a
+    command broke off, the gap of the login names it."""
+    hosts = {host.address for host in report.hosts}
+    return [
+        str(record["host"])
+        for record in report.ssh_hosts
+        if record.get("host") in hosts
+        and record.get("status") == LOGGED_IN
+        and not any(_dict(run).get("error") for run in record.get("commands") or [])
+        and settings_gaps(record)
+    ]
 
 
 def shown_cves(lang: Lang, f: Finding, report: ReportData) -> str:
@@ -195,9 +223,14 @@ def shown_cves(lang: Lang, f: Finding, report: ReportData) -> str:
 
 
 def open_windows_hosts(report: ReportData) -> list[str]:
-    """Hosts with a whole Windows login that still left the updates open, wholly or in part."""
-    named = {gap.host for gap in report.ssh_gaps}
+    """Hosts with a whole Windows inventory that still left the updates open, wholly or in
+    part. A setting that broke off after the inventory says nothing of the updates."""
     records = {str(r.get("host")): r for r in report.ssh_hosts}
+    named = {
+        gap.host
+        for gap in report.ssh_gaps
+        if not records.get(gap.host, {}).get("inventory_complete")
+    }
     findings = [item.finding for item in report.all_findings()]
     return [
         host.address

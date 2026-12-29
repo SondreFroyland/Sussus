@@ -45,6 +45,7 @@ from sussus.schedule.model import Schedule, ScheduleError
 from sussus.scope.targets import normalize_hostname
 from sussus.service.report import ReportError, write_reports
 from sussus.service.scan import (
+    NOT_COMPARED,
     ScanAborted,
     ScanRefused,
     ScanRequest,
@@ -795,7 +796,8 @@ def _scan(
     result.notice.audit_head = outcome.audit_head
     findings = finalize_findings(summary, scan_id, store_path, db)
     if findings.error is not None:
-        result.notice.problems.append(f"findings could not be computed: {findings.error}")
+        what = NOT_COMPARED if findings.findings else "findings could not be computed"
+        result.notice.problems.append(f"{what}: {findings.error}")
     _compare(schedule, loaded, request, scan_id, summary.status, result, started)
 
 

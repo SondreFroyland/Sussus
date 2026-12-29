@@ -31,7 +31,7 @@ from sussus.report.verdict import scan_ssh_gaps
 from sussus.schedule import model, notice
 from sussus.schedule.model import Every, Hours, ScheduleError
 from sussus.service import schedule as schedule_service
-from sussus.service.scan import ssh_confirmation_lines, ssh_plan
+from sussus.service.scan import NOT_COMPARED, FindingsResult, ssh_confirmation_lines, ssh_plan
 from sussus.service.schedule import (
     HELD_BACK,
     ScheduleSetup,
@@ -500,6 +500,30 @@ def test_the_notice_counts_the_runs_that_did_not_finish(nightly: Any, tmp_path: 
         last = night()
     assert unfinished(last) == ["2 earlier run(s) did not finish"]
     assert last["previous_scan"] == third["scan_id"]
+
+
+@pytest.mark.parametrize("made", [True, False])
+def test_the_notice_says_what_a_failed_comparison_left_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, made: bool
+) -> None:
+    """The findings of a login's settings are made without the database."""
+    file = write_engagement(tmp_path)
+    path, _ = add_schedule(
+        setup_for(tmp_path, file, "1"),
+        "nightly",
+        identity=IDENTITY,
+        prompt=answers(ENGAGEMENT_ID, "schedule"),
+    )
+
+    def failed(summary: Any, scan_id: str, *paths: Path) -> FindingsResult:
+        findings: list[Any] = ["one"] if made else []
+        return FindingsResult(findings=findings, error="file is not a database")
+
+    monkeypatch.setattr("sussus.service.schedule.finalize_findings", failed)
+    problems = run_schedule(path, identity=IDENTITY, notify=Desktop()).notice.problems
+    said = f"{NOT_COMPARED}: file is not a database"
+    assert (said in problems) is made
+    assert ("findings could not be computed: file is not a database" in problems) is not made
 
 
 def test_a_changed_engagement_file_refuses_the_run(

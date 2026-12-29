@@ -74,6 +74,7 @@ from sussus.service.scan import (
     EXIT_INVALID as EXIT_INVALID,
 )
 from sussus.service.scan import (
+    NOT_COMPARED,
     ScanAborted,
     ScanRefused,
     ScanRequest,
@@ -597,9 +598,11 @@ def _report_findings(
 ) -> None:
     """Add version-based findings from the local database (no network) and list them all."""
     result = finalize_findings(summary, scan_id, store_path, vulndb_path)
-    if result.error is not None:
+    if result.error is not None and not result.findings:
         typer.echo(f"Findings   : could not be computed: {result.error}")
         return
+    if result.error is not None:
+        typer.echo(f"WARNING    : {NOT_COMPARED}: {result.error}")
     if result.vulndb_missing:
         typer.echo(f"Note       : no vulnerability database at {vulndb_path}; CVE and")
         typer.echo("             end-of-life findings skipped. Run: sussus db sync")

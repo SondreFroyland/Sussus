@@ -92,6 +92,11 @@ from sussus.web.stage import WebStage
 
 EXIT_INVALID = 2
 EXIT_INCOMPLETE = 5  # the scan was stopped or paused; it can be resumed
+# Beside findings that do not rest on the database (``FindingsResult.error``).
+NOT_COMPARED = (
+    "the comparison with the vulnerability database failed, so known vulnerabilities, missing"
+    " updates and end of life are not among the findings"
+)
 
 
 class ScanRefused(Exception):

@@ -83,6 +83,24 @@ The agent is asked up to three times. Previews and optional updates are not comp
 Before the first run, the comparison was tried on what the agent and the four images said on
 2026-12-26: all four gave `both` for Windows and for .NET Framework.
 
+**First run** (2026-12-29, run 52433512883), both jobs green:
+
+| Read | Build | Windows | .NET Framework |
+|---|---|---|---|
+| Windows Server 2022, the machine | 20348.6019 | `neither` | `neither` |
+| Image from June 2026 | 20348.5256 | `both` | `both` |
+| Image from February 2025 | 20348.3207 | `both` | `both` |
+| Windows Server 2025, the machine | 26100.34034 | `neither` | `neither` |
+| Image from June 2026 | 26100.32995 | `both` | `both` |
+| Image from December 2025 | 26100.7462 | `both` | `both` |
+
+- The guide's steps 0 to 9 ran without an error on both, and every value it says to look at was there.
+- The scan reported `windows-openssh-outdated` on Windows Server 2022, as step 3 above explains, and
+  not on Windows Server 2025.
+- Both machines had every security update, so a missing update on a machine that Sussus logs in to
+  has still not been seen. The images are read without a login.
+- The classes `matcher`, `only-sussus`, `data` and `restart` did not occur. Unit tests cover them.
+
 ## When a Linux job fails
 
 A source package the package manager would update for security, and that Sussus did not report, is classified without using Sussus's matcher. The classes are as follows:
@@ -152,7 +170,7 @@ The "only Sussus" entries are listed by the package manager too, under another s
 
 ## Cost and limits
 
-- **Run time.** Each Linux job takes about 6 to 10 minutes, the eight jobs in parallel: about an hour of Actions minutes a week.
+- **Run time.** Each Linux job takes about 6 to 10 minutes, the eight jobs in parallel: about an hour of Actions minutes a week. The Windows jobs took 28 minutes (Server 2022) and 16 (Server 2025) in the first run. Almost all of it is the images: 3 to 4 minutes to fetch one, and 2 (Server 2025) to 9 (Server 2022) for the agent to go through the offline catalogue.
 - **Not covered:**
   - RHEL itself, which needs a subscription.
   - Alpine, which has no security-only list in apk.

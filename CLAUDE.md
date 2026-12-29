@@ -389,7 +389,8 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   (`lab/sshauth/winssh/`, states `behind` and `updated`; its answers are keyed by the exact command
   texts, so rerun `make_answers.py` after changing one), and the job `windows` in `realworld.yml`
   (`lab/realworld/windows_*`): the guide's own blocks, a scan, Microsoft's update agent, and older
-  container images as the positive control.
+  container images as the positive control. First run 2026-12-29, both jobs green: nothing missing on the
+  machines, everything found in the four images (which are read without a login).
   Next: W4 (level `config` for Windows), which needs its own note first. Facts:
   `docs/data-sources.md`, "MSRC (Windows updates)", "Windows over SSH" and "Windows editions and
   channel releases".

@@ -4396,3 +4396,5 @@ Fixed in the lab:
 
 - **.188 did not log everything it refuses.** asyncssh turns down SFTP, port forwards and a wrong signature before the server's own code sees them, and a terminal without a name looked like none. Sussus could have opened SFTP or tried two logins on a Windows host, and the lab test would have passed. All of them are logged now, as sshd does on the other targets.
 - The lab test counts the missing CVEs (62) instead of asking for more than none and uses CISA's own dates. The lab's start puts the host back to "behind", in case the last run was killed.
+
+**Run on GitHub** (2026-12-29), both jobs green at the first try. Neither machine lacked an update, and Microsoft's agent agreed. Both said that Windows and .NET Framework lack an update in all four images. So a missing update is shown for images only, not yet for a machine that Sussus logged in to (`docs/realworld-check.md`, "Windows").

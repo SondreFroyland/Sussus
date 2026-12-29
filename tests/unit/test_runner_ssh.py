@@ -318,9 +318,10 @@ async def test_windows_hosts_are_results(tmp_path: Path) -> None:
     # Level config judged nothing: no sshd_config finding, and none to close.
     assert h.store.findings(h.scan_id) == []
     assert len(h.backend.ssh_logins) == 2
-    # Nothing judged the missing updates, which the assessment says.
+    # No database was there to judge the updates, which the assessment says.
+    unjudged = ("windows-update-missing", "windows-dotnet-missing")
     assert h.assessment() == {
-        "10.20.0.2": ("somewhat_vulnerable", [("ssh_incomplete", ("windows_updates",))]),
+        "10.20.0.2": ("somewhat_vulnerable", [("check_gaps", unjudged)]),
         "10.20.0.3": ("somewhat_vulnerable", [("ssh_no_login", ("account_refused",))]),
     }
 

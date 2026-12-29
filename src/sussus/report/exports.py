@@ -199,6 +199,7 @@ def to_json(report: ReportData) -> str:
     return json.dumps(report_to_dict(report), indent=2, ensure_ascii=False, sort_keys=False)
 
 
+MAX_CSV_CVES = 1000
 CSV_HEADER = (
     "priority",
     "severity",
@@ -261,6 +262,12 @@ def guard_cell(value: str | float | None) -> str | float | None:
     return value
 
 
+def _cves(cves: tuple[str, ...]) -> str:
+    """Excel cuts a cell at 32,767 characters: at most 1,000, and how many more there are."""
+    more = len(cves) - MAX_CSV_CVES
+    return " ".join(cves[:MAX_CSV_CVES]) + (f" (+{more} more)" if more > 0 else "")
+
+
 def _row(rf: ReportFinding) -> list[str | float | None]:
     f = rf.finding
     top = max(f.cvss, key=lambda metric: metric.base_score, default=None)
@@ -278,7 +285,7 @@ def _row(rf: ReportFinding) -> list[str | float | None]:
         f.id,
         rf.name,
         f.title,
-        " ".join(f.cve),
+        _cves(f.cve),
         " ".join(f.cwe),
         None if top is None else top.base_score,
         "" if top is None else top.vector,

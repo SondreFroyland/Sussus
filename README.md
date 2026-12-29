@@ -195,13 +195,14 @@ Exit codes: 0 done, 2 refused (invalid input, scope, window, confirmation),
 ## Vulnerability data
 
 ```sh
-sussus db sync     # first run downloads about 1 GB and builds a 1.5 GB database
+sussus db sync     # first run downloads about 1.8 GB and builds a 1.9 GB database
 sussus db status   # what is loaded, how old it is, and the source notices
 sussus db sync --watch   # the same, and then compare every stored scan with the new data
 ```
 
 The database holds public data only (CVE List, NVD, CISA KEV, EPSS,
-endoflife.date, OSV for JavaScript libraries) and is synced as whole datasets.
+endoflife.date, OSV for JavaScript libraries, the Linux distributions' advisories
+and Microsoft's update data) and is synced as whole datasets.
 A scan looks products up locally, so nothing about a target is ever sent to a
 third party. A finding based only on a version number is `possible`:
 distributions back-port fixes without changing the version. Sources:

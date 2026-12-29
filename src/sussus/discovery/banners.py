@@ -246,11 +246,15 @@ def _ssh(raw: bytes) -> Identified | None:
 
     openssh = _OPENSSH.match(software)
     if openssh is not None:
+        product = "OpenSSH"
         if openssh.group(1):
-            os_hint = "Windows"
+            # Windows' own server has its own fixes under one version number (9.5 since
+            # October 2024), so it is not matched against the OpenSSH project's versions:
+            # no CPE belongs to this product name (matching/windows_openssh.py).
+            os_hint, product = "Windows", "OpenSSH for Windows"
         return _banner(
             "ssh",
-            product="OpenSSH",
+            product=product,
             version=_clean_version(openssh.group(2)),
             os_hint=os_hint,
             extra_info=extra,

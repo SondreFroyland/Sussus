@@ -234,10 +234,10 @@ class SshGap:
     ``ssh_incomplete``, what is missing: ``"<command>: <error>"`` for the command
     the run stopped at, ``package_list`` or ``module_streams`` when that list was not
     read or not to its end, ``windows_inventory`` when a Windows host did not say which
-    Windows it is or which updates it has, ``windows_updates`` when it did, because
-    nothing judges yet which ones are missing, or ``no_result`` when the host has no
-    record at all; for ``ssh_not_matched``, why the packages of a Linux host that was
-    read to the end were compared with nothing (``not_matched``)."""
+    Windows it is or which updates it has, or ``no_result`` when the host has no record
+    at all; for ``ssh_not_matched``, why the packages of a Linux host that was read to the
+    end were compared with nothing (``not_matched``). What a whole login on Windows left
+    open is in ``matching/windows_gaps.py``."""
 
     host: str  # the address; for ``not_in_scan`` also a name, with or without an address
     key: Literal["ssh_no_login", "ssh_incomplete", "ssh_not_matched"]
@@ -314,10 +314,8 @@ def _gap(host: str, record: dict[str, Any], no_database: bool) -> SshGap | None:
         if run.get("id") == "rpm-modules" and (run.get("exit_status") != 0 or run.get("truncated")):
             # Without the streams no module package is matched (``modules_known`` above).
             return SshGap(host, "ssh_incomplete", "module_streams")
-    whole = bool(record.get("inventory_complete"))
-    if record.get("platform") == "windows":
-        return SshGap(host, "ssh_incomplete", "windows_updates" if whole else "windows_inventory")
-    if not whole:
-        return SshGap(host, "ssh_incomplete", "package_list")
-    reason = not_matched(record, no_database=no_database)
+    windows = record.get("platform") == "windows"
+    if not record.get("inventory_complete"):
+        return SshGap(host, "ssh_incomplete", "windows_inventory" if windows else "package_list")
+    reason = None if windows else not_matched(record, no_database=no_database)
     return None if reason is None else SshGap(host, "ssh_not_matched", reason)

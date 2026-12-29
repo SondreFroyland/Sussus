@@ -74,6 +74,31 @@ Commands:
   is still going when `hours` end stops as at the window's end: state saved, host marked
   incomplete. The next run starts a new scan; it does not resume. An incomplete host is
   "not re-tested" in the diff, never "closed".
+- **SSH logins that fail or do not read everything** are a problem in the notice ("no complete SSH
+  login on N host(s)"), with the host and the reason. These are the hosts that the report names under
+  Coverage gaps, also one that did not answer or was not found. Two kinds are in the report only,
+  because nothing went wrong that night and it would be the same every night: a host whose system or
+  distribution Sussus cannot judge (no package database it knows, or no source of advisories), and a
+  host that was read whole when the database had nothing to compare its packages or updates with. What
+  a login that failed or read less brings back
+  or hides is not news. A Windows finding that the login of the run before had answered (a guess, or
+  an end of support) is held back: the notice does not name it, and its id is stored with the run
+  (`held_back`). When the login works again, each of the host's SSH findings is compared with the
+  last run whose login could judge that kind of finding, by the rules a diff uses to call one closed.
+  A finding that a run held back does not count as known, so support that ends on a night without a
+  login is told by the next run that can log in, once. This holds for Linux hosts too. The same
+  holds for a host that was away, and for `windows-openssh-outdated`, whose flaws a login tells. Its
+  other findings are new when it comes back, as for every check without a login. Nothing is held
+  back for a host where no login was due, such as an address that its name no longer leads to
+  (wherever it leads now): what the network says of it is news, told once. What is held back is in the notice in no form,
+  also not as a known finding that is more urgent, and whatever `--min-severity` says. When a login can judge the
+  finding again, what [`sussus watch`](new-cves.md) has told of it in the meantime is not told again, unless it is
+  worse now. A run that died before its notice told nobody anything, so its findings do not count as told.
+  A run without a database cannot know what is exploited: the next run with one tells it. For a server that the
+  last login showed to be a build from GitHub, new flaws that the network names are held back as well.
+  One thing the schedule does not know: a flaw that enters CISA's catalogue on a night without a login is
+  told as a guess from the network, although the build of the last login can have the fix. `sussus watch`
+  asks that login, and the next run that logs in answers the guess.
 - **What a schedule cannot do** (refused at `schedule add`):
   - web level `full` or `intrusive` on a target marked `production` (that needs
     `--confirm-production`, a human decision per run);
@@ -103,7 +128,8 @@ schtasks /Create /TN "Sussus\nightly" /SC DAILY /ST 02:30 ^
 - "Wake the computer to run this task" and "Run task as soon as possible after a
   scheduled start is missed" are set by `--apply` (via an XML task definition, since
   `schtasks` flags do not cover both). A laptop asleep on battery may still skip a run:
-  the notice for the next run says how long ago the last one was.
+  the next notice says when the run it was compared with started. A skipped run alone makes no
+  notice.
 - Nmap: the owner's WSL scans run as root with `-sT` (decision log "First real-network
   scan"). The task runs as the user; `schedule run` uses Nmap unprivileged
   (`--unprivileged`, connect scan) unless the schedule was added as root. The diff then
@@ -119,11 +145,15 @@ Linux hosts other than WSL get a systemd timer unit from `schedule install --sys
 
 After each run `schedule run` diffs the new scan against the **previous run of the same
 schedule** (same profile and ports, so coverage noise stays out), writes the HTML report,
-and decides whether to notify:
+and decides whether to notify. The previous run is the last one that got as far as its notice:
+what a run found that died before that (the machine restarted, the disk was full) is still new
+to the next one, whose notice says how many runs did not finish. When no run before it got that
+far, there is nothing to compare with: nothing is told as new, and the notice says so.
 
 - **notify** on: a new finding at or above `min_severity` (triaged findings excepted);
   a finding that came back after being closed; a new host or a new open port; a run that
-  failed, was refused, or left hosts incomplete; a schedule that expires within 7 days;
+  failed, was refused, or left hosts incomplete (the port scan, the checks or the tests of a web
+  application did not finish); a schedule that expires within 7 days;
   a database older than 7 days.
 - **no notice** when nothing changed: the run is in the scan list and the audit log only.
 

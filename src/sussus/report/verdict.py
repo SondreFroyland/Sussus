@@ -6,6 +6,7 @@ show the same thing.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
@@ -15,6 +16,7 @@ from sussus.engagement.ssh import single_address
 from sussus.engagement.web import WebLimits, WebPlan
 from sussus.findings.models import CheckRun, Finding
 from sussus.findings.verdict import Assessment, Level, Reason, StageGap, assess, weighed
+from sussus.matching.windows_gaps import windows_gaps
 from sussus.report.since import SinceScan, counted, since_scan
 from sussus.scope.addresses import normalize_ip
 from sussus.scope.targets import HostnameTarget, parse_target
@@ -199,15 +201,21 @@ def assess_hosts(
     ssh: list[SshGap],
     triage: dict[str, TriageRecord],
     overrides: dict[str, VerdictRecord],
+    ssh_hosts: Iterable[dict[str, Any]] = (),
     since: SinceScan | None = None,
 ) -> list[HostVerdict]:
-    """``since``: what became known after the scan. It counts, and its number and date stand
+    """``ssh_hosts``: the scan's records of its logins, for what one of Windows left open.
+    ``since``: what became known after the scan. It counts, and its number and date stand
     beside the other reasons (docs/new-cves.md section 6)."""
     later = [] if since is None else since.later()
     now = counted(open_findings(findings, triage), later)
+    logins = {str(record.get("host")): record for record in ssh_hosts}
     rows = []
     for host in hosts:
-        assessment = assess(host, now, runs, stages, ssh)
+        # Of all findings, also those set aside: a decision answers what a check could not.
+        dismissed = () if since is None else since.dismissed
+        untold = windows_gaps(host, logins.get(host.address), [*findings, *later], dismissed)
+        assessment = assess(host, now, runs, stages, ssh, untold)
         after = sum(any(f is one for one in later) for f in weighed(host, now))
         if since is not None and after:
             day = since.compared_at.date().isoformat()
@@ -232,5 +240,6 @@ def host_verdicts(store: EngagementStore, scan_id: str, today: date) -> list[Hos
         scan_ssh_gaps(ssh_hosts, tasks, hosts, info),
         decisions,
         store.verdicts(scan_id),
+        ssh_hosts,
         since_scan(store, scan_id, decisions),
     )

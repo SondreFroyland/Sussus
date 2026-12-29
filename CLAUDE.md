@@ -373,7 +373,19 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   GitHub's Server 2022, Server 2025 and Windows 11 25H2 machines with the guide's own blocks (2026-12-26;
   recordings in `tests/fixtures/ssh/windows`); not on Windows 10, Server 2016/2019, a domain member, or
   in the lab. sshd never unloads the account's profile: removing the account needs a restart.
-  Next: W2 (source `msrc`, missing updates). Facts: `docs/data-sources.md`, "MSRC (Windows updates)",
+  Phase W2 (decision log "Windows hosts over SSH: missing updates"): source `msrc` (vulndb schema 4),
+  rule `matching/windows_update.py` (ordinary, hotpatched), findings `windows-update-missing`,
+  `windows-dotnet-missing` (`matching/windows_missing.py`) and `windows-openssh-outdated` (no login
+  needed), guesses answered by the login (`matching.answered`), diff rule WU.
+  A scheduled scan holds a finding back only where a login was due (`_login_due`). Run on the same three
+  machines 2026-12-27 with a real `db sync`: no update of Windows or .NET Framework was missing, and
+  Microsoft's update agent agreed on Server 2025 and Windows 11. On Server 2022 it offered the month's update
+  again, because OpenSSH had been added after it, and Sussus reported `windows-openssh-outdated`: an update
+  installed while that server runs needs a restart of the host. Not on a host that lacks updates, nor a
+  hotpatched one.
+  `sussus watch` judges the updates too (`matching/stored.py`): one that came out after the login is only listed
+  (`Doubt.LATER_UPDATE`), and what was told goes by `thing` in `watch/steps.py`, because the ids change with KEV.
+  Next: W3 (lab host .188, weekly check). Facts: `docs/data-sources.md`, "MSRC (Windows updates)",
   "Windows over SSH" and "Windows editions and channel releases".
 - Web products, P1 (2026-12-26, branch `claude/blissful-sagan-gnr6uj`, PR #42; design
   `docs/web-products.md`, approved): `web-product` (57 checks) names the program behind a web

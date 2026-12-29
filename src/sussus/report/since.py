@@ -11,10 +11,10 @@ from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import datetime
 
-from sussus.findings.models import Confidence, Finding
+from sussus.findings.models import Confidence, Finding, Severity
 from sussus.store.db import EngagementStore, TriageRecord, decision_on
 from sussus.watch.compare import Found, from_data, when
-from sussus.watch.steps import Doubt, Step
+from sussus.watch.steps import Doubt, Step, thing
 
 # The host is probably not what the scan saw any more.
 _PASSED = frozenset({Doubt.SELF_UPDATING, Doubt.NOT_SEEN})
@@ -40,6 +40,9 @@ class SinceScan:
     newer: tuple[str, ...] = ()
     # What stands with an older scan, because this one did not ask there.
     older: tuple[OlderScan, ...] = ()
+    # Those the operator has called false positives: not weaknesses, but the checks they come
+    # from did answer (``matching/windows_gaps.py``).
+    dismissed: tuple[Finding, ...] = ()
 
     def later(self) -> list[Finding]:
         """What was found after the scan, as it counts in a host's assessment."""
@@ -49,12 +52,14 @@ class SinceScan:
 
 def counted(scanned: Iterable[Finding], later: Iterable[Finding]) -> list[Finding]:
     """The scan's findings with what is known now. A package has one finding, which can be a
-    confirmed one of the scan and a possible one afterwards: then both count."""
-    now = {f.id: f for f in later}
+    confirmed one of the scan and a possible one afterwards: then both count. The updates a
+    Windows host lacks are one finding too, which can have got another id since."""
+    now = {thing(f): f for f in later}
     kept = [
         f
         for f in scanned
-        if f.id not in now or _FIRMNESS[now[f.id].confidence] < _FIRMNESS[f.confidence]
+        if (newer := now.get(thing(f))) is None
+        or _FIRMNESS[newer.confidence] < _FIRMNESS[f.confidence]
     ]
     return [*kept, *now.values()]
 
@@ -63,11 +68,19 @@ def as_counted(one: Found) -> Finding | None:
     """How a finding made after the scan counts; None: it does not.
 
     A machine that installs its updates itself has probably done so by now: its finding
-    counts only when it is exploited, and then as possible. What a newer scan did not see
-    is never more than listed, and does not count."""
-    if not all(told.item.doubt in _PASSED for told in one.told):
+    counts only when it is exploited, and then as possible. A Windows host says nothing of
+    that, so an update that came out after the login always counts as possible. All the
+    updates a host lacks are one finding, though: when it is serious or exploited without
+    those, it counts as what it is then. What a newer scan did not see is never more than
+    listed, and does not count."""
+    doubts = {told.item.doubt for told in one.told}
+    if Doubt.LATER_UPDATE in doubts and one.step is not Step.EXPLOITED:
+        severity, kev = one.sure or (Severity.UNRATED, False)
+        if kev or severity in (Severity.CRITICAL, Severity.HIGH):
+            return one.finding.model_copy(update={"severity": severity, "kev": kev})
+    elif not doubts <= _PASSED | {Doubt.LATER_UPDATE}:
         return one.finding
-    if one.step is not Step.EXPLOITED:
+    elif one.step is not Step.EXPLOITED:
         return None
     return one.finding.model_copy(update={"confidence": Confidence.POSSIBLE})
 
@@ -81,7 +94,7 @@ def since_scan(
     dates = [moment for text in texts if (moment := when(text)) is not None]
     if not dates:
         return None
-    found, accepted = [], []
+    found, accepted, dismissed = [], [], []
     for row in rows:
         one = from_data(scan_id, row.data)
         decision = decision_on(one.finding, decisions)
@@ -89,12 +102,15 @@ def since_scan(
             found.append(still)
         elif decision is not None and decision.state == "accepted_risk":
             accepted.append((one, decision))
+        else:
+            dismissed.append(one.finding)
     return SinceScan(
         max(dates),
         tuple(found),
         tuple(accepted),
         _read_again(store, scan_id),
         _with_older(store, scan_id, decisions),
+        tuple(dismissed),
     )
 
 

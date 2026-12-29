@@ -17,11 +17,13 @@ from sussus.discovery.models import Host
 from sussus.engagement.ssh import SshPlatform
 from sussus.findings.models import CheckRun
 from sussus.plugins.engine import HostResult
+from sussus.report.diff import ScanSnapshot
 from sussus.report.exports import report_to_dict
 from sussus.report.html import render_html
 from sussus.report.i18n import t
 from sussus.report.model import LANGUAGES, Lang, build_report
 from sussus.service.scan import finalize_findings
+from sussus.service.schedule import _login_problems
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.models import DistroFix
 from sussus.watch.compare import compare, keep
@@ -90,7 +92,9 @@ def report_parts(h: Harness, lang: Lang) -> tuple[str, str, str]:
     """Of the HTML report: Coverage gaps, the host's level and its update cell."""
     page = render_html(build_report(h.store, h.scan_id, lang=lang, plugins={}, now=NOW))
     # The text on how packages are matched is there only when some were.
-    assert (escape(t(lang, "ssh_matching")) in page) is (h.gaps() == [])
+    (record,) = h.store.ssh_hosts(h.scan_id)
+    compared = record["platform"] != "windows" and h.gaps() == []
+    assert (escape(t(lang, "ssh_matching")) in page) is compared
     gaps = page.index(f"<h3>{t(lang, 'gaps_heading')}</h3>")
     level = page.index(ADDRESS, page.index('id="verdicts"'))
     row = page.index(f'<td class="mono">{ADDRESS}</td>', page.index('id="ssh"'))
@@ -157,6 +161,25 @@ async def test_packages_compared_with_nothing(
         assert text in updates
 
 
+ARCH = b'ID=arch\nPRETTY_NAME="Arch Linux"\n'
+NO_LIST = {
+    "Arch": (True, {"os-release": ARCH, "uname": b"Linux 6.12.4-arch1-1 x86_64\n"}),
+    "no os-release": (True, {"uname": b"Linux 4.4.302+ x86_64\n"}),
+    "no command allowed": (False, {}),
+}
+
+
+@pytest.mark.parametrize(("quiet", "answers"), NO_LIST.values(), ids=NO_LIST.keys())
+async def test_a_host_without_a_package_database_is_named_in_the_report_only(
+    tmp_path: Path, quiet: bool, answers: dict[str, object]
+) -> None:
+    """It is the same every night. An account that may run nothing is a fault to be told."""
+    h = await scanned(tmp_path, debian, answers)
+    assert h.gaps() == [(ADDRESS, "ssh_incomplete", "package_list")]
+    problems = _login_problems(h.store, ScanSnapshot.from_store(h.store, h.scan_id))
+    assert problems == ({} if quiet else {ADDRESS: "package list not read to its end"})
+
+
 @pytest.mark.parametrize("checks", [True, False], ids=["checks on", "checks off"])
 async def test_packages_compared_with_the_advisories_are_no_gap(
     tmp_path: Path, checks: bool
@@ -192,16 +215,17 @@ async def test_a_package_list_cut_short_stays_an_unfinished_run(
 async def test_a_windows_host_keeps_its_own_reason(
     tmp_path: Path, database: Callable[[Path], None]
 ) -> None:
-    """Nothing judges yet which updates it misses, with or without a database."""
+    """Microsoft's data judges its updates, not a distribution's: ``matching/windows_gaps.py``."""
     h = await scanned(tmp_path, database, recorded("server2025"), platform="windows")
     assert h.assessment() == {
-        ADDRESS: ("somewhat_vulnerable", [("ssh_incomplete", ("windows_updates",))])
+        ADDRESS: (
+            "somewhat_vulnerable",
+            [("check_gaps", ("windows-update-missing", "windows-dotnet-missing"))],
+        )
     }
     for lang in LANGUAGES:
         gaps, level, updates = report_parts(h, lang)
-        reason = t(lang, "ssh_gap_windows_updates")
-        assert reason in gaps and reason in level
-        assert t(lang, "ssh_windows_updates") in updates
+        assert escape(t(lang, "gaps_windows")) in gaps and "windows-update-missing" in level
         for code in ("no_database", "matching_not_run", "no_advisory_source", "no_advisory_data"):
             assert t(lang, f"ssh_gap_{code}") not in gaps + level + updates
 

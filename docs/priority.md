@@ -19,8 +19,12 @@ otherwise:                   priority = 90 * (0.5 * E + 0.5 * C)
 "Confirmed" is the finding's confidence: a check saw the flaw (`smb-ms17-010`
 found EternalBlue), or the authenticated SSH stage compared the distribution's own
 fixed version with the installed package (`ssh-package-update`,
-`kernel-reboot-pending`). Network version matches (`cve-version-match`, the Windows
-KEV guesses) are `possible` (or `probable`) and use the lower band. Until 2026-12-07
+`kernel-reboot-pending`), or Microsoft's with the build and the .NET Framework update of a
+Windows host (`windows-update-missing`, `windows-dotnet-missing`). A Windows host that takes
+hotpatches, or whose package list does not show what it takes, gets a `probable`
+`windows-update-missing`; `windows-dotnet-missing` is `probable` when the registry did not say
+which version of .NET Framework runs. Network version matches (`cve-version-match`, the Windows
+KEV guesses) are `possible` (or `probable`). Both use the lower band. Until 2026-12-07
 every KEV finding scored `90 + 10 * C`; see "What was tuned".
 
 The result is rounded to one decimal. Severity band midpoints, used when a

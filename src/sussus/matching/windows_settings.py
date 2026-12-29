@@ -156,13 +156,14 @@ _TEXTS: dict[str, _Text] = {
             " can keep the protection on, and a change takes effect after a restart."
         ),
         remediation=(
-            "Set the value RunAsPPL under HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa to 1 or"
-            " 2, and restart. The policy 'Configures LSASS to run as a protected process' does the"
+            "Set the value RunAsPPL under HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa to 1,"
+            " and restart. The policy 'Configures LSASS to run as a protected process' does the"
             " same on newer versions, but Windows Server 2019 and 2022 do not read it. Where a"
             " policy sets the value to 0, change that too. With the value 1 Windows also keeps the"
             " protection in the machine's firmware, and then only a tool from Microsoft takes it"
-            " away. Try it on a few machines first: smart card drivers and password filters that"
-            " Microsoft has not signed no longer load."
+            " away. The value 2 does not do that, but Microsoft writes that only Windows 11 22H2"
+            " and later enforce it. Try it on a few machines first: smart card drivers and"
+            " password filters that Microsoft has not signed no longer load."
         ),
         references=(_LSA_PAGE,),
         nb=LocalizedText(
@@ -177,13 +178,15 @@ _TEXTS: dict[str, _Text] = {
                 " etter omstart."
             ),
             remediation=(
-                "Sett verdien RunAsPPL under HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa til 1"
-                " eller 2, og start på nytt. Policyen 'Configures LSASS to run as a protected"
-                " process' gjør det samme på nyere versjoner, men Windows Server 2019 og 2022"
-                " leser den ikke. Setter en policy verdien til 0, må den også endres. Med verdien 1"
-                " lagrer Windows beskyttelsen også i maskinens fastvare, og da kan bare et verktøy"
-                " fra Microsoft fjerne den. Prøv det på noen få maskiner først: smartkortdrivere og"
-                " passordfiltre som Microsoft ikke har signert, lastes ikke lenger."
+                "Sett verdien RunAsPPL under HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa til"
+                " 1, og start på nytt. Policyen 'Configures LSASS to run as a protected process'"
+                " gjør det samme på nyere versjoner, men Windows Server 2019 og 2022 leser den"
+                " ikke. Setter en policy verdien til 0, må den også endres. Med verdien 1 lagrer"
+                " Windows beskyttelsen også i maskinens fastvare, og da kan bare et verktøy fra"
+                " Microsoft fjerne den. Verdien 2 gjør ikke det, men Microsoft skriver at bare"
+                " Windows 11 22H2 og nyere håndhever den. Prøv det på noen få maskiner først:"
+                " smartkortdrivere og passordfiltre som Microsoft ikke har signert, lastes ikke"
+                " lenger."
             ),
         ),
     ),
@@ -273,13 +276,17 @@ def same_setting(f: Finding, other: Finding) -> bool:
     return f.host == other.host and pair in ({p, c} for p, c in NETWORK_CHECKS.items())
 
 
-def told_by_login(f: Finding, findings: Iterable[Finding]) -> bool:
+def told_by_login(f: Finding, findings: Iterable[Finding], runs: Iterable[CheckRun]) -> bool:
     """Whether ``f`` of a network check is the one that a login's finding is the same as: a
     setting is the host's, and the check can have a finding on each of several ports. The one
-    on the port that Windows uses itself, else on the lowest. ``findings``: all of its scan."""
-    ports = [g.port or 0 for g in findings if (g.host, g.plugin_id) == (f.host, f.plugin_id)]
+    on the port that Windows uses itself, else on the lowest. ``findings``: all of its scan.
+    ``runs``: those of the login's scan. A port that answered there is not the one: the login
+    has a finding only because another port did not answer."""
+    about = (f.host, f.plugin_id)
+    answered = {r.port for r in runs if (r.host, r.plugin_id) == about and r.status == "ran"}
+    ports = {g.port or 0 for g in findings if (g.host, g.plugin_id) == about} - answered
     usual = _USUAL_PORT.get(f.plugin_id)
-    return f.port == (usual if usual in ports else min(ports, default=f.port))
+    return bool(ports) and f.port == (usual if usual in ports else min(ports))
 
 
 def subject(plugin_id: str) -> str:

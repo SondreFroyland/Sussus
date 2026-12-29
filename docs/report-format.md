@@ -327,6 +327,8 @@ The diff decides them by the SSH rules S1-S5, SM, SU, SC, SW, SW1, WU and SE in
 `setting_not_read` (with the values as detail), `setting_unclear` (the values contradict each other),
 `setting_not_judged` (still weak, but the new scan ended before its findings were made),
 `setting_other_machine` (the new login reached another machine),
+`setting_two_machines` (still weak, and the old scan showed two machines at the address, so that the
+network's answer may be from the other),
 `setting_not_set` (the value is no longer there), `server_refuses` (the setting is as weak as before, and
 the server refused the network check), `replaced`). Under SC an
 sshd finding closes when the files or `sshd -T` were checked, and `sudo-nopasswd-all` only

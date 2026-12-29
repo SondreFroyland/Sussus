@@ -567,10 +567,10 @@ _EN: dict[str, str] = {
         "finding does not mean that a host is up to date."
     ),
     "ssh_windows_settings_text": (
-        "At level config Sussus also read ten named settings on a Windows host, from the registry: "
-        "of SMBv1 file sharing, of Remote Desktop and its login, and of the protection of the "
-        "login process (LSA). They say how the host is set up, not what is in force: some take "
-        "effect only after a restart. Other settings were not checked."
+        "At level config Sussus also asks a Windows host for ten named settings, from the "
+        "registry: of SMBv1 file sharing, of Remote Desktop and its login, and of the protection "
+        "of the login process (LSA). They say how the host is set up, not what is in force: some "
+        "take effect only after a restart. Other settings are not checked."
     ),
     "wset_smb1": "SMBv1",
     "wset_smb1_weak": "SMBv1: installed and not switched off",
@@ -907,6 +907,10 @@ _EN: dict[str, str] = {
     "reason_setting_other_machine": (
         "The new scan's login reached another machine at the address: what it read says nothing "
         "of this one"
+    ),
+    "reason_setting_two_machines": (
+        "The setting is still weak. The old scan showed two machines at the address, so the "
+        "network check's answer may be from the other one"
     ),
     # appendix
     "app_notes": "Scan notes",
@@ -1483,10 +1487,10 @@ _NB: dict[str, str] = {
         "ikke er noe funn, betyr ikke at en maskin er oppdatert."
     ),
     "ssh_windows_settings_text": (
-        "På nivå config leste Sussus også ti navngitte innstillinger på en Windows-maskin, fra "
+        "På nivå config spør Sussus også en Windows-maskin om ti navngitte innstillinger, fra "
         "registeret: for fildelingen SMBv1, for Eksternt skrivebord og innloggingen dit, og for "
         "beskyttelsen av innloggingsprosessen (LSA). De sier hvordan maskinen er satt opp, ikke "
-        "hva som gjelder akkurat nå: noen virker først etter omstart. Andre innstillinger ble "
+        "hva som gjelder akkurat nå: noen virker først etter omstart. Andre innstillinger blir "
         "ikke kontrollert."
     ),
     "wset_smb1": "SMBv1",
@@ -1829,6 +1833,10 @@ _NB: dict[str, str] = {
     "reason_setting_other_machine": (
         "Innloggingen i den nye skanningen nådde en annen maskin på adressen: det den leste, sier "
         "ikke noe om denne"
+    ),
+    "reason_setting_two_machines": (
+        "Innstillingen er fortsatt svak. Den gamle skanningen viste to maskiner på adressen, så "
+        "svaret på nettverkssjekken kan være fra den andre"
     ),
     "app_notes": "Merknader fra skanningen",
     "app_notes_none": "Det er ikke registrert merknader.",

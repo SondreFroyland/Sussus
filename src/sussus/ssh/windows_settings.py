@@ -68,11 +68,14 @@ class Answer:
     error_text: int | None = None  # ``CommandOutput.error_text``
 
 
-def settings_record(answers: Mapping[str, Answer]) -> dict[str, dict[str, Any]]:
+def settings_record(answers: Mapping[str, Answer], shown: str = "") -> dict[str, dict[str, Any]]:
     """The record of one login, once its last command has run: an absent key is known from
-    the error text of an absent value, which can come later."""
-    values = [a for a in answers.values() if a.run.exit_status == 0 and a.run.error is None]
-    only_reg = bool(values) and all(a.text.upper().startswith(_A_KEY) for a in values)
+    the error text of an absent value, which can come later. ``shown``: a value that ``reg.exe``
+    gave earlier in the login. The first settings are absent on most hosts, and a login that
+    ends there has no other answer to tell the shell by."""
+    values = [shown] if shown else []
+    values += [a.text for a in answers.values() if a.run.exit_status == 0 and a.run.error is None]
+    only_reg = bool(values) and all(text.upper().startswith(_A_KEY) for text in values)
     absent = {
         a.error_text
         for a in answers.values()
@@ -172,9 +175,13 @@ class _Values:
         return None
 
     def policy_or(self, policy: str, command: str) -> int | None:
-        """The policy's value when there is one, else the local one."""
+        """The policy's value when there is one, else the local one. When the policy was not
+        read the local value does not count, but it is noted when it was not read either."""
         value = self.get(policy)
-        return self.get(command) if value is None and policy not in self.not_read else value
+        if value is not None:
+            return value
+        local = self.get(command)
+        return None if policy in self.not_read else local
 
     def service_off(self, command: str) -> bool:
         """The service is disabled or not installed."""

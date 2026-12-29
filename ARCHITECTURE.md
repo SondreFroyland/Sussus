@@ -4555,6 +4555,17 @@ Fixed in the lab:
 - **What is not known says why and where**: the host's row names each value that was not read, the change table no longer says that a check did not run when it did, and a setting that broke off no longer hides that the host's updates are open.
 - **The weekly check passed when only LSA protection was weak**, which both sides read from the same registry value.
 
+**The fixes were reviewed once more**: 12 further faults, three of them Medium.
+
+- **The login's finding was paired with the wrong server.** Beside two Remote Desktop servers, one repaired and one silent, it stood for the repaired one, so the repair was not shown and a return was not told. A port that answered in the login's own scan is left out now.
+- **`sussus scan` said "could not be computed" and listed nothing** when the database was unreadable, although the settings' findings had been made and stored. It lists them now, and it and the notice say what is missing.
+- **The advice on LSA protection offered the value 2 to every release.** Microsoft writes that only Windows 11 22H2 and later enforce it.
+- **Two machines at one address**: what the older scan alone knew of them was not used, and a scheduled scan told a weakness again after a night when the login had reached the other.
+- **A Windows host with another SSH server than Microsoft's** was called another machine.
+- The rest was about what the report says of a login that ended early.
+
+After these fixes every pair of 480 states of a host with two Remote Desktop ports was compared: no finding was lost or listed twice, and no repair or return on a port was missed where the network showed no version.
+
 One report was refuted: a triage decision on the login's finding also keeps the network's finding out of the next notice. That follows from counting the two as one weakness, and `windows-eol` works the same way. The report still lists the network's finding as open.
 
 **Not verified.** A real machine with the SMBv1 server: GitHub's do not have its files. Windows Server 2016 and 2019, Windows 10, a domain member, settings from Intune, and a shell with a profile that prints.

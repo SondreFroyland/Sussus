@@ -18,8 +18,10 @@ from sussus.ssh.inventory import LOGGED_IN
 from sussus.ssh.windows_settings import (
     LSA_PLUGIN_ID,
     NLA_PLUGIN_ID,
+    SETTINGS,
     SMB1_PLUGIN_ID,
     judge,
+    not_run,
     settings_of,
     value_name,
 )
@@ -195,7 +197,7 @@ def settings_lines(lang: Lang, record: dict[str, Any], report: ReportData) -> li
 
 def unread_settings_hosts(report: ReportData) -> list[str]:
     """Hosts where a login read the settings to the end and could not judge them all. Where a
-    command broke off, the gap of the login names it."""
+    command broke off, or the login ended before the settings, the login's own gap names it."""
     hosts = {host.address for host in report.hosts}
     return [
         str(record["host"])
@@ -203,6 +205,7 @@ def unread_settings_hosts(report: ReportData) -> list[str]:
         if record.get("host") in hosts
         and record.get("status") == LOGGED_IN
         and not any(_dict(run).get("error") for run in record.get("commands") or [])
+        and settings_of(record) != not_run()
         and settings_gaps(record)
     ]
 
@@ -223,14 +226,10 @@ def shown_cves(lang: Lang, f: Finding, report: ReportData) -> str:
 
 
 def open_windows_hosts(report: ReportData) -> list[str]:
-    """Hosts with a whole Windows inventory that still left the updates open, wholly or in
-    part. A setting that broke off after the inventory says nothing of the updates."""
+    """Hosts whose updates were left open, wholly or in part, and whose login has no gap that
+    says so. The gap of a setting that broke off says nothing of the updates."""
     records = {str(r.get("host")): r for r in report.ssh_hosts}
-    named = {
-        gap.host
-        for gap in report.ssh_gaps
-        if not records.get(gap.host, {}).get("inventory_complete")
-    }
+    named = {g.host for g in report.ssh_gaps if g.reason.partition(":")[0] not in SETTINGS}
     findings = [item.finding for item in report.all_findings()]
     return [
         host.address

@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 from markupsafe import escape
 
+from sussus.cli.main import _report_findings
 from sussus.discovery.models import Host, Service
 from sussus.findings.models import CheckRun, Confidence, Evidence, Finding, Severity
 from sussus.matching.windows import RDP_CHECK, SMBV1_CHECK, VIA_PLUGIN_ID
@@ -30,7 +31,7 @@ from sussus.report.verdict import host_verdicts
 from sussus.report.windows import open_windows_hosts, unread_settings_hosts
 from sussus.scan.runner import ScanSummary
 from sussus.schedule import model
-from sussus.service.scan import finalize_findings
+from sussus.service.scan import NOT_COMPARED, finalize_findings
 from sussus.service.schedule import HELD_BACK, _news
 from sussus.ssh.inventory import CommandRun, SshHostResult
 from sussus.ssh.windows import INVENTORY, WindowsInfo
@@ -228,6 +229,28 @@ async def test_level_config_reads_the_settings_after_the_inventory() -> None:
     stage, conn = windows_stage(outputs)  # level inventory
     assert settings_of((await stage.run(host())).record()) is None
     assert conn.ran == list(INVENTORY)
+
+
+@pytest.mark.parametrize("name", MACHINES)
+@pytest.mark.parametrize("banner", [b"", b"\r\n"])
+async def test_a_login_cut_before_the_first_value_keeps_what_it_read(
+    name: str, banner: bytes
+) -> None:
+    """The driver and SMB1 are absent on these machines, so the login ends with no setting that
+    has a value. The build number, read before them, shows that the shell adds nothing."""
+    outputs: dict[str, Any] = recorded(name) | recorded_settings(name)
+    status, said, *more = outputs["win-build"]
+    outputs["win-build"] = (status, banner + said, *more)
+    outputs["win-smb-service"] = SshFailure("timeout", "win-smb-service")
+    stage, _ = windows_stage(outputs, level="config")
+    record = (await stage.run(host())).record()
+    read = settings_of(record)
+    assert read is not None and read["win-smb-service"]["reason"] == "timeout"
+    if banner:
+        assert read["win-smb1-driver"] == {"state": "not_read", "reason": "unclear"}
+    else:
+        assert read["win-smb1-driver"]["state"] == read["win-smb1"]["state"] == "absent"
+        assert judge(read)[SMB1_PLUGIN_ID].why == "not_installed"
 
 
 async def test_a_settings_command_that_breaks_off_leaves_the_updates_judged() -> None:
@@ -531,7 +554,9 @@ def test_the_last_step_of_a_scan(tmp_path: Path, with_database: bool) -> None:
     assert before in [f.evidence.summary for f in store.findings(scan)]
 
 
-def test_an_unreadable_database_does_not_cost_the_settings(tmp_path: Path) -> None:
+def test_an_unreadable_database_does_not_cost_the_settings(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     path, db_path = tmp_path / "e.sqlite", tmp_path / "v.sqlite"
     db_path.write_bytes(b"not a database at all, but long enough to be read as one" * 20)
     store = EngagementStore(path)
@@ -546,6 +571,12 @@ def test_an_unreadable_database_does_not_cost_the_settings(tmp_path: Path) -> No
     assert result.error is not None
     assert {f.plugin_id for f in result.findings} == set(SETTINGS_PLUGIN_IDS)
     assert {f.plugin_id for f in store.findings(scan)} == set(SETTINGS_PLUGIN_IDS)
+    # The terminal lists them, and says what is not among them.
+    _report_findings(summary, scan, path, db_path)
+    printed = capsys.readouterr().out
+    assert f"{NOT_COMPARED}: {result.error}" in printed
+    assert "Findings   : 3 (2 medium, 1 low)" in printed
+    assert "SMBv1 turned on" in printed and "could not be computed" not in printed
 
 
 # -- coverage, the assessment and the report ----------------------------------------------
@@ -656,11 +687,13 @@ def test_a_login_that_broke_off_among_the_settings(tmp_path: Path, lang: Lang) -
     # The inventory was not whole either: a settings command says nothing of that.
     refused = windows(settings(smb1_driver=UNREAD), address="192.0.2.11") | open_
     refused["inventory_complete"] = False
-    store, scan = stored(tmp_path, record, refused)
+    # Both in one login: the gap names the settings command, so the updates need their own line.
+    both = record | {"host": "192.0.2.12", "inventory_complete": False}
+    store, scan = stored(tmp_path, record, refused, both)
     report = build_report(store, scan, lang=lang, plugins={}, now=NOW)
     # The gap names the command that broke off; that the updates are open is a gap of its own.
     assert {g.host: g.reason for g in report.ssh_gaps}[ADDRESS] == "win-smb1: timeout"
-    assert open_windows_hosts(report) == [ADDRESS]
+    assert open_windows_hosts(report) == [ADDRESS, "192.0.2.12"]
     assert unread_settings_hosts(report) == ["192.0.2.11"]
     page = render_html(report)
     row = page.split(f'<td class="mono">{ADDRESS}</td>')[-1].split("</tr>")[0]
@@ -672,14 +705,24 @@ def test_a_login_that_broke_off_among_the_settings(tmp_path: Path, lang: Lang) -
         t(lang, "wset_not_run", what=t(lang, "wset_nla")),
     ):
         assert str(escape(text)) in row
+    # Two of ten were read here: the text says what Sussus asks for, not that it read them.
     assert str(escape(t(lang, "ssh_windows_settings_text"))) in page
+    assert not {"read", "leste"} & set(t(lang, "ssh_windows_settings_text").split())
 
 
-def test_the_report_does_not_say_that_it_read_what_it_did_not(tmp_path: Path) -> None:
-    store, scan = stored(tmp_path, windows(not_run()))
-    page = render_html(build_report(store, scan, lang="en", plugins={}, now=NOW))
+async def test_the_report_does_not_say_that_it_read_what_it_did_not(tmp_path: Path) -> None:
+    # Git Bash as the SSH server's shell: the login ends at the first command.
+    stage, conn = windows_stage(recorded("server2025") | {"win-build": (127, b"")}, level="config")
+    record = (await stage.run(host())).record()
+    assert conn.ran == ["win-build"]
+    store, scan = stored(tmp_path, record)
+    report = build_report(store, scan, lang="en", plugins={}, now=NOW)
+    page = render_html(report)
     assert "Remote Desktop: not known, the login ended before it was read" in page
     assert str(escape(t("en", "ssh_windows_settings_text"))) not in page
+    # One cause, one line under Coverage gaps: the login's own.
+    assert len(report.ssh_gaps) == 1
+    assert unread_settings_hosts(report) == open_windows_hosts(report) == []
 
 
 # -- the diff -----------------------------------------------------------------------------
@@ -719,13 +762,22 @@ def only(old: ScanSnapshot, new: ScanSnapshot, plugin_id: str) -> DiffEntry:
         (windows(settings(rdp=0)), "closed", "check_ran", ""),
         (windows(settings(rdp=0, nla=None)), "closed", "setting_not_set", ""),
         (windows(settings(rdp=0, nla=UNREAD, nla_policy=UNREAD)), "not_retested",
+         "setting_not_read", r"Windows NT\Terminal Services\UserAuthentication,"
+         r" Terminal Server\WinStations\RDP-Tcp\UserAuthentication"),
+        # The policy decides when there is one: the local value was not needed.
+        (windows(settings(rdp=0, nla=UNREAD, nla_policy=1)), "closed", "check_ran", ""),
+        (windows(settings(rdp=0, nla=1, nla_policy=UNREAD)), "not_retested",
          "setting_not_read", r"Windows NT\Terminal Services\UserAuthentication"),
         (windows(settings(rdp=0, nla=UNREAD)), "not_retested", "setting_not_read",
          r"Terminal Server\WinStations\RDP-Tcp\UserAuthentication"),
         (windows(None), "not_retested", "config_not_checked", "level config not run"),
         # A Linux host has the address now, and level config read it.
-        (windows(None) | {"platform": "posix", "config": {"sshd": {"checked": True}}},
-         "not_retested", "setting_other_machine", ""),
+        (windows(None) | {"platform": "posix", "kernel": "6.1.0-28-amd64",
+         "config": {"sshd": {"checked": True}}}, "not_retested", "setting_other_machine", ""),
+        # The same host with Cygwin's SSH server, for all that the login knows.
+        (windows(None) | {"platform": "posix", "config": {"sshd": {"checked": False,
+         "reason": "a Windows host (uname: CYGWIN_NT-10.0-20348)"}}}, "not_retested",
+         "config_not_checked", "a Windows host (uname: CYGWIN_NT-10.0-20348)"),
         (windows(not_run()) | {"status": "auth_failed"}, "not_retested", "login_failed",
          "auth_failed"),
         (None, "not_retested", "ssh_not_run", ""),
@@ -784,6 +836,19 @@ def test_the_newer_login_reached_another_machine() -> None:
     # Both show another build: the host was upgraded, or replaced.
     upgraded = scan("new", windows(settings(), build=26100), [version(26100)])
     assert only(old, upgraded, LSA_PLUGIN_ID).change is Change.CLOSED
+    # Two machines in the older scan alone. The newer login reached the other one.
+    two = scan("old", windows(ALL_WEAK), [version(26100)])
+    for network_version in ([version(26100)], []):
+        other = scan("new", windows(settings(), build=26100), network_version)
+        for plugin_id in SETTINGS_PLUGIN_IDS:
+            entry = only(two, other, plugin_id)
+            assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "setting_other_machine")
+    # It reached the first one again: weak still, and what the network says may be the other's.
+    for seen, runs in (([], [run(RDP_CHECK)]), ([network(RDP_CHECK)], [run(RDP_CHECK)])):
+        entry = only(two, scan("new", windows(ALL_WEAK), seen, runs), NLA_PLUGIN_ID)
+        assert (entry.change, entry.reason) == (Change.NOT_RETESTED, "setting_two_machines")
+    entry = only(two, scan("new", windows(settings())), NLA_PLUGIN_ID)
+    assert (entry.change, entry.reason) == (Change.CLOSED, "check_ran")
     # The older login was at another machine than the network finding of today.
     old = scan("old", windows(settings(**WEAK_SMB1), build=26100))
     seen = [network(SMBV1_CHECK), version(20348)]
@@ -857,6 +922,7 @@ def test_a_setting_is_one_of_the_servers_findings(ports: tuple[int, ...], same: 
 # -- schedules ----------------------------------------------------------------------------
 
 
+# The settings, or the login's whole record; the network's findings; its check runs.
 type Night = tuple[dict[str, Any], list[Finding], list[CheckRun]]
 
 
@@ -870,7 +936,7 @@ def nights(tmp_path: Path, *said: Night) -> list[Any]:
         store.update_scan_info(now, schedule="n", vulndb=[], checks_enabled=True)
         services = tuple(Service(port=p, name="x") for p in {r.port or 0 for r in runs})
         store.save_host(now, Host(address=ADDRESS, services=services))
-        record = windows(settings(**values))
+        record = values if "host" in values else windows(settings(**values))
         made = settings_findings([record], seen, runs, NOW).changed
         store.save_findings(now, [*seen, *made])
         store.save_check_runs(now, runs)
@@ -924,6 +990,65 @@ def test_a_second_server_without_nla_is_told_after_the_login_s_finding(tmp_path:
         (WEAK_NLA, seen, [run(RDP_CHECK, port=port) for port in ports]),
     )
     assert told == [[(RDP_CHECK, 3390)], []]
+
+
+def rdp(**ports: str) -> tuple[list[Finding], list[CheckRun]]:
+    """What the check for NLA said on each port: found, refused or silent."""
+    said = {int(name.removeprefix("p")): answer for name, answer in ports.items()}
+    seen = [network(RDP_CHECK, port=port) for port, a in said.items() if a == "found"]
+    return seen, [run(RDP_CHECK, "no_result" if a == "silent" else "ran", p) for p, a in
+                  said.items()]  # fmt: skip
+
+
+def test_a_server_that_answered_is_not_the_one_the_login_tells_of(tmp_path: Path) -> None:
+    """Two port forwards to Remote Desktop. A login's finding beside a port that asked for the
+    login first can only be about the other one."""
+    weak = windows(settings(**WEAK_NLA))
+    both, repaired = rdp(p3389="found", p3390="found"), rdp(p3389="refused", p3390="silent")
+    changes = {
+        (e.finding.plugin_id, e.finding.port): (e.change.value, e.reason)
+        for e in diff_scans(scan("1", weak, *both), scan("2", weak, *repaired)).entries
+    }
+    assert changes == {
+        (RDP_CHECK, 3389): ("closed", "check_ran"),
+        (NLA_PLUGIN_ID, None): ("unchanged", ""),
+    }
+    back = {(e.finding.plugin_id, e.finding.port): e.change for e in
+            diff_scans(scan("2", weak, *repaired), scan("3", weak, *both)).entries}  # fmt: skip
+    assert back == {(RDP_CHECK, 3389): Change.NEW, (RDP_CHECK, 3390): Change.UNCHANGED}
+    # The repaired one is told when it is weak again; the other never changed.
+    assert nights(tmp_path, (weak, *both), (weak, *repaired), (weak, *both)) == [
+        [],
+        [(RDP_CHECK, 3389)],
+    ]
+
+
+def test_a_night_at_another_machine_repairs_nothing(tmp_path: Path) -> None:
+    weak, other = windows(ALL_WEAK), windows(settings(), build=26100)
+    seen = [version(20348)]  # the network shows the first machine every night
+    assert nights(tmp_path, (weak, seen, []), (other, seen, []), (weak, seen, [])) == [[], []]
+    # The network showed the other one too: the address had another machine that night.
+    folder = tmp_path / "moved"
+    folder.mkdir()
+    moved = [version(26100)]
+    told = nights(folder, (weak, seen, []), (other, moved, []), (weak, seen, []))
+    assert {plugin_id for plugin_id, _ in told[1]} >= set(SETTINGS_PLUGIN_IDS)
+
+
+def test_what_the_network_saw_repaired_is_told_when_a_login_reads_it_again(tmp_path: Path) -> None:
+    weak = windows(settings(**WEAK_NLA))
+    failed = windows(None) | {"status": "auth_failed", "windows": None}
+    unread = windows(settings(rdp=0, nla=UNREAD))
+    found, refused, silent = (rdp(p3389=a) for a in ("found", "refused", "silent"))
+    for number, night in enumerate((failed, unread)):
+        folder = tmp_path / str(number)
+        folder.mkdir()
+        told = nights(folder, (weak, *found), (night, *refused), (weak, *silent))
+        assert told == [[], [(NLA_PLUGIN_ID, None)]], number
+    # Nobody answered that night: nothing says that it was repaired.
+    folder = tmp_path / "silent"
+    folder.mkdir()
+    assert nights(folder, (weak, *found), (failed, *silent), (weak, *silent)) == [[], []]
 
 
 @pytest.mark.parametrize(

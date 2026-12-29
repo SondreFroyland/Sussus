@@ -149,9 +149,9 @@ class SshStage:
                     if session.platform == "windows":
                         if config:
                             result.config = {"settings": not_run()}
-                        await self._windows(session, result)
+                        shown = await self._windows(session, result)
                         if config:
-                            await self._windows_settings(session, result)
+                            await self._windows_settings(session, result, shown)
                     else:
                         await self._inventory(session, result)
                         if config:
@@ -233,12 +233,15 @@ class SshStage:
                 config["sudo"] = sudo_parts
             raise
 
-    async def _windows(self, session: Session, result: SshHostResult) -> None:
+    async def _windows(self, session: Session, result: SshHostResult) -> str:
+        """The inventory. Returns what ``reg.exe`` printed for the build number."""
+
         async def answer(command_id: str) -> str:
             data = await self._run(session, result, command_id)
             return data.decode("utf-8", "replace") if result.commands[-1].succeeded else ""
 
-        build = parse_build(await answer("win-build"))
+        shown = await answer("win-build")
+        build = parse_build(shown)
         if build is None:
             run = result.commands[-1]
             result.notes.append(
@@ -274,8 +277,9 @@ class SshStage:
         unread = [command for command, name in NEEDED.items() if getattr(info, name) is None]
         if unread:
             result.notes.append(f"no answer from {', '.join(unread)}")
+        return shown
 
-    async def _windows_settings(self, session: Session, result: SshHostResult) -> None:
+    async def _windows_settings(self, session: Session, result: SshHostResult, shown: str) -> None:
         answers: dict[str, Answer] = {}
         try:
             for command_id in SETTINGS:
@@ -287,7 +291,7 @@ class SshStage:
                 text = output.stdout.decode("utf-8", "replace")
                 answers[command_id] = Answer(result.commands[-1], text, output.error_text)
         finally:
-            result.config = {"settings": settings_record(answers)}
+            result.config = {"settings": settings_record(answers, shown)}
 
     async def _inventory(self, session: Session, result: SshHostResult) -> None:
         run = await self._run(session, result, "os-release")

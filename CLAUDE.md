@@ -414,7 +414,7 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   the owner answers questions 1 to 3 explicitly: `sshd_config` on Windows, all of part B, the PrintNightmare rule.
   After a change to what the confirmation of an SSH login lists, raise `LOGIN_LIST` in `schedule/model.py`.
   Weekly check green on Server 2022 and 2025 (2026-12-29); its machines cannot get the SMBv1 server, so
-  `windows-smb1-on` was never seen on a real one. Reviewed adversarially (38 fixes).
+  `windows-smb1-on` was never seen on a real one. Reviewed adversarially (38 fixes), and the fixes once more (12).
   Facts: `docs/data-sources.md`,
   "MSRC (Windows updates)", "Windows over SSH", "Windows settings" and "Windows editions and channel
   releases".

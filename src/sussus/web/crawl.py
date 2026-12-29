@@ -195,19 +195,24 @@ class Frontier:
             return "variants"
         return None
 
-    def may_fetch_sitemap(self, url: WebUrl) -> bool:
-        """Whether a sitemap named in robots.txt (or the default) may be
-        fetched: same origin, a path ending in ``.xml``, and nothing
-        ``refusal`` refuses (``Sitemap: /actuator/heapdump;.xml`` would
-        write a heap dump). A refusal is counted and audited like a link's."""
+    def may_fetch_source(self, url: WebUrl) -> bool:
+        """Whether a link source the crawler asks for on its own (robots.txt, a
+        sitemap) may be fetched: same origin, and nothing ``refusal``
+        refuses, the engagement's ``exclude`` included. A refusal is counted
+        and audited like a link's."""
         if url.origin != self.target.origin or url in self.seen:
             return False
         reason = self.target.refusal(url)
         if reason is not None:
             self.seen.add(url)
             self._skip(url, reason)
-            return False
-        return url.path.lower().endswith(".xml")
+        return reason is None
+
+    def may_fetch_sitemap(self, url: WebUrl) -> bool:
+        """``may_fetch_source`` for a sitemap named in robots.txt (or the
+        default), which must also have a path ending in ``.xml``
+        (``Sitemap: /actuator/heapdump;.xml`` would write a heap dump)."""
+        return self.may_fetch_source(url) and url.path.lower().endswith(".xml")
 
     def learn(self, page: Page) -> None:
         """A page of HedgeDoc or CodiMD: from here on ``new`` directly below it is
@@ -371,7 +376,8 @@ async def _seed_from_well_known(
 ) -> None:
     origin = frontier.target.origin
     seeds: list[str] = []
-    robots = await get(WebUrl(origin, "/robots.txt", ()), 64 * 1024)
+    robots_url = WebUrl(origin, "/robots.txt", ())
+    robots = await get(robots_url, 64 * 1024) if frontier.may_fetch_source(robots_url) else None
     if robots is not None and robots.status == 200:
         seeds += robots_paths(decode_body(robots.body, robots.header("content-type")))
     sitemaps = [s for s in seeds if s.endswith(".xml")] or ["/sitemap.xml"]

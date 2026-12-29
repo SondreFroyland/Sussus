@@ -327,3 +327,38 @@ async def test_robots_sitemaps_are_judged_like_links(tmp_path: Path) -> None:
     assert [(s["url"], s["reason"]) for s in skipped] == [
         ("http://www.lab.test/actuator%3Bx/heapdump%3Bx.xml", "debug_endpoint")
     ]
+
+
+@pytest.mark.parametrize(
+    ("exclude", "sent", "refused"),
+    [
+        # The default sitemap is still asked for: nothing excludes it.
+        (("/robots.txt",), ["/sitemap.xml", "/"], ["/robots.txt"]),
+        (("/robots",), ["/sitemap.xml", "/"], ["/robots.txt"]),
+        (("/%72obots.txt",), ["/sitemap.xml", "/"], ["/robots.txt"]),
+        (("/robots.txt", "/sitemap.xml"), ["/"], ["/robots.txt", "/sitemap.xml"]),
+        # The whole origin: nothing at all is sent.
+        (("/",), [], ["/", "/robots.txt", "/sitemap.xml"]),
+        # Another path excluded: robots.txt is read as before.
+        (("/go",), ["/robots.txt", "/sitemap.xml", "/"], ["/go", "/go-home"]),
+    ],
+)
+async def test_an_excluded_robots_txt_is_never_requested(
+    tmp_path: Path, exclude: tuple[str, ...], sent: list[str], refused: list[str]
+) -> None:
+    """The crawler asks for robots.txt on its own, not because a page linked to
+    it. The engagement's ``exclude`` holds there too, and the skip is audited."""
+    backend, ctx, audit = setup(tmp_path)
+    await crawl(
+        ctx,
+        site_target(exclude=exclude, max_depth=0),
+        transport_errors=TRANSPORT_ERRORS,
+        on_skip=ctx.audit_skip,
+        budget_error=WebBudgetError,
+    )
+    audit.close()
+    assert [r.url.raw_path.decode() for r in backend.http_requests] == sent
+    skipped = events(tmp_path / "audit.jsonl", "web_link_skipped")
+    assert sorted(s["url"] for s in skipped if s["reason"] == "excluded") == [
+        f"http://www.lab.test{path}" for path in refused
+    ]

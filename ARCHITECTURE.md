@@ -3814,6 +3814,16 @@ A login that did not happen or did not finish keeps its own reason; a host has a
 
 **Checked.** A passive crawl of HedgeDoc 1.12.3 leaves no empty note, and `/new` is in the audit log as skipped (`deny_list`). Not run: a crawl of TeamCity, Jellyfin, ActiveMQ, FreshRSS or n8n; their paths are unit tests.
 
+### An excluded robots.txt is not requested (2026-12-28)
+
+**Why.** `web.targets[].exclude` lists path prefixes that are never requested. The crawler asks for `/robots.txt` on its own when the target's base path is `/`, and it did so without looking at `exclude`. The default `/sitemap.xml` and the sitemaps named in robots.txt were already held against it. An `exclude` of `/`, which covers everything, still sent that one request.
+
+- **One rule for both.** `Frontier.may_fetch_source` judges robots.txt and the sitemaps with `deny_reason`, as a link is judged. An excluded one is counted and leaves an audit record `web_link_skipped` with the reason `excluded`.
+- **The sitemap is still asked for** when only `/robots.txt` is excluded: nothing excludes it.
+- The other parts of the web stage that choose an address (the probes, the form submitter, the contained browser) were read again and already use `exclude`.
+
+**Checked.** `tests/scope/test_web_crawl_scope.py`: five `exclude` lists that failed on the old code, and one that leaves robots.txt alone. `sussus scan` with the connect engine against a local web server, old and new code: with `/robots.txt` excluded the server saw one request for it before and none now, with `/` excluded one request before and none now, and without an `exclude` the same requests as before. Not run: the lab. Its web applications exclude other paths.
+
 ### Programs that NVD lists under several names (2026-12-27)
 
 **Why.** Sussus looked up one name per web program. RabbitMQ is `vmware:rabbitmq` in 6 CVEs and `broadcom:rabbitmq_server` in 80. CVE-2026-21589 (KEV) names only the Data Center editions of Confluence, Jira and Bitbucket.

@@ -141,7 +141,7 @@ _EN: dict[str, str] = {
     "act_gone": "No longer found, since {date}:",
     "act_unseen": "Asked for in the scan of {date}, and not looked at this time:",
     "act_unseen_note": (
-        "The host, the port or the login gave no answer, so this is still open as far as anybody "
+        "This scan did not look for it or got no answer, so it is still open as far as anybody "
         "knows."
     ),
     "act_done_all": "all {n} hosts",
@@ -1475,8 +1475,8 @@ _NB: dict[str, str] = {
     "act_gone": "Ikke funnet lenger, siden {date}:",
     "act_unseen": "Listen fra skanningen {date} ba om dette, og denne gangen ble det ikke sett på:",
     "act_unseen_note": (
-        "Verten, porten eller innloggingen svarte ikke, så så langt noen vet, er dette fortsatt "
-        "åpent."
+        "Denne skanningen så ikke etter det eller fikk ikke svar. Så langt noen vet, er det "
+        "fortsatt åpent."
     ),
     "act_done_all": "alle {n} vertene",
     "act_done_some": "{n} av {of} verter",

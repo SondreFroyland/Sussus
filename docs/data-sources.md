@@ -1218,6 +1218,12 @@ OpenVPN 2.7.1001.
 | `Hotfix 4325 for SQL Server 2022 (KB5125472) (64-bit)` | 16.0.4325.4 | after a cumulative update. `SQL Server 2022 Database Engine Services` stays at 16.0.1000.6 |
 | `Microsoft 365 Apps for enterprise - en-us`, `Microsoft Office LTSC Professional Plus 2024 - en-us` | 16.0.20625.20254, 16.0.17932.21236 | equal to `WINWORD.EXE`'s own version right after installation |
 
+Python: a line gets installers for Windows for about 18 months, and only sources after that. The last ones are 3.11.9
+(April 2024), 3.12.10 (April 2025) and 3.13.17. 3.13.18 has none. endoflife.date's `eoasFrom` is the day it ends (2024-04-01,
+2025-04-02, 2026-10-01). `https://www.python.org/downloads/windows/`, the release pages ("binary installers are no
+longer provided"), PEP 664, 693 and 719. Git for Windows: winget's index of December 2026 has 2.50.1, 2.51.2, 2.53.0.3,
+2.55.0.5 and 2.56.1.2, and none of Git's own 2.50.2, 2.51.3, 2.53.1, 2.54.1 or 2.55.1.
+
 TeamCity, Zabbix' agent and Grafana from Chocolatey left no entry. VMware Tools, PaperCut, ScreenConnect and Serv-U
 could not be installed on GitHub's machines. Not tried, so never seen: Veeam Backup & Replication, MOVEit, FortiClient
 EMS, Web Help Desk, Cisco Secure Client, Exchange, SharePoint, Office 2016, 2019 and LTSC 2021. Exchange: a security

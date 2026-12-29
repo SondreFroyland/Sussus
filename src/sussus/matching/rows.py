@@ -125,7 +125,7 @@ def _bounds(text: str) -> dict[str, str] | None:
     return bounds if ends and len(bounds) == len(pairs) else None
 
 
-def _from_the_first(rows: Sequence[Affected]) -> list[Affected]:
+def whole_ranges(rows: Sequence[Affected]) -> list[Affected]:
     """The rows of a record whose ranges are split over two rows each: "from 2.320 to
     unspecified", then "to 2.355" (converted from before the CVE format of 2022).
 
@@ -230,7 +230,7 @@ def standing(rows: Sequence[Affected], version: str) -> list[Affected]:
     lists "up to 8.0.35" beside "up to 8.2.0": 8.0.46 has the fix, and is not one of the
     versions before 8.2.0 that are meant. A row that starts after that fix still counts.
     """
-    rows = _from_the_first([meant(row) for row in rows])
+    rows = whole_ranges([meant(row) for row in rows])
     rows = [_closed(row, rows) if _is_open(row) else row for row in rows]
     line, length = _line(version), len(release_numbers(version) or ())
     ends = _ends_in(rows, line, length)

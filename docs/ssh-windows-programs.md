@@ -1,8 +1,8 @@
 # Authenticated SSH: installed programs on Windows hosts (design note)
 
-Status: **proposal, nothing built.** You have said yes to reading the names and versions of installed programs, and to
-building both phases once this note is merged (phase 1: 35 programs from other vendors, phase 2: Microsoft's own). So
-the merge starts the build. Five questions are left. Start with them, in section 11. Section 8 helps with questions 1
+Status: **being built** (phase 1: 35 programs from other vendors, phase 2: Microsoft's own; section 9). Steps 1a and 1b
+are done: the repairs of the network scan (5.1) and the comparison (5.4). Nothing reads a host's list before step 1c.
+You have said yes to reading the names and versions of installed programs. Five questions are left. Start with them, in section 11. Section 8 helps with questions 1
 and 2, section 2 with question 4, and the table of 35 programs in section 4 with question 5. Section 1 says why this
 is worth doing.
 
@@ -305,10 +305,36 @@ before release.
   for a version out of support, where the data does not settle it; the prototype said "out of support" each time.
 
 The prototype is about 1800 lines and is not copied into Sussus. The comparison is written anew with the ten rules.
-The trial's 707 cases (309 verdicts, 369 readings of a name and version, 29 pieces of advice) and its known faults are
-kept in `tests/cases/windows_programs/`. A case becomes a test when its program is built: 93 verdicts and 64 readings
-are for programs outside phase 1. Where a case needs a rule that is not worth its price, the answer becomes "not
-settled".
+The trial's cases and its known faults are kept in `tests/cases/windows_programs/`, with more that were written for
+the programs of phase 1. A case becomes a test when its program is built.
+
+### 5.4 As built
+
+The comparison is in `matching/windows_programs.py` (the table of 35 programs), `program_flaws.py` (what the data says
+of a program), `program_verdict.py` (the ten rules) and `program_advice.py` (which release to update to). 451 answers
+and 300 readings are tests. As with the prototype, the newest version that the data names gets no hit for 30 of the 35
+programs. Reading all flaws of all 35 and judging three versions of each takes 14 seconds. It was reviewed
+adversarially (35 findings, 31 held). What differs from the rules above, or is added to them:
+
+- **Rule 4 goes both ways.** A supported line that a vendor's record passes over, between two lines that it names, is
+  "possible". An ended one is judged by the ranges around it.
+- **When the vendor writes "everything before the fix", and NVD's range starts in a later line than the installed one,
+  the answer is "not settled"** (OpenVPN 2.5 and CVE-2024-5594).
+- **The text can say in which release a flaw came in**, where the ranges say "all of the line" (Node.js 24.17, and a
+  flaw in "24.x since 24.22.0"). Older releases of that line are then "possible".
+- **CISA's rows count for Acrobat, as "possible"**, when only they reach the installed track.
+- **Another product under the same name does not count:** MySQL Cluster, Shell, Connectors and Installer under
+  `oracle:mysql`, and a package for Ruby or Node.js that is called like the program.
+- **Git for Windows is one line in the advice.** Git's own maintenance releases (2.50.2) are never made for Windows,
+  so its support dates are not used, and the advice is the newest fix.
+- **Python: a line that gets sources only has no advice in it.** The last installers for Windows are 3.11.9, 3.12.10 and
+  3.13.17. The advice goes to a line that still gets them. The end-of-life finding still goes by the end of all support.
+- **Jenkins' long-term releases before 2.346 are ended lines.** The end-of-life data has a row "2" for the weekly
+  releases, and it is not about them.
+- **The newest release of a supported line can have flaws that a later line has fixed** (OpenVPN 2.6.24: two that are
+  fixed in 2.7.10). It is still not "outdated". The advice module can say it, for the text in the report.
+- **Without the end-of-life data the advice stays in the installed line**, because nothing else says which lines are out.
+- **At most 50 versions of one program are compared.** The rest is "too many", for a list that somebody filled.
 
 ## 6. When something could not be read
 
@@ -418,7 +444,6 @@ Apps per channel: it is made for people, and one build on it was wrong.
 
 - **No complete run.** The commands, the list and the comparison were tried apart. Sussus itself has not read a list
   from a host.
-- **The rules in 5.2 alone** were not run. The prototype has more of them.
 - **The vendors' records came through NVD's files.** The CVE List itself could not be downloaded in the trial.
   Everything in section 5 is run again on a database with it before release.
 - **The cases are partly the testers' own.** Agents read the flaws' texts and records and wrote the expected answers.

@@ -172,7 +172,9 @@ schedule** (same profile and ports, so coverage noise stays out), writes the HTM
 and decides whether to notify. The previous run is the last one that got as far as its notice:
 what a run found that died before that (the machine restarted, the disk was full) is still new
 to the next one, whose notice says how many runs did not finish. When no run before it got that
-far, there is nothing to compare with: nothing is told as new, and the notice says so.
+far, there is nothing to compare with: nothing is told as new, and the notice says so. What
+another schedule or a scan by hand found in between does not count as told: that notice may have
+had a higher `min_severity`, or there was none. What `sussus watch` told does count.
 
 - **notify** on: a new finding at or above `min_severity` (triaged findings excepted);
   a finding that came back after being closed; a new host or a new open port; a run that

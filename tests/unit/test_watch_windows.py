@@ -1290,6 +1290,7 @@ VLC = ("VLC media player", "3.0.20")
 IN_PUTTY = nvd("putty", "putty", end_excl="0.80")
 FIXED_AT_ONCE = nvd("putty", "putty", end_excl="0.79")
 VENDOR_ROW = cna("putty", "putty", "putty", start_incl="0", end_excl="0.80")
+VENDOR_FIXED_IT = cna("putty", "putty", "putty", start_incl="0", end_excl="0.78")
 CHROMES_OWN_ROW = cna("chrome", "google", "chrome", start_incl="0", end_excl="143.0.7499.110")
 MAYBE_IN_PUTTY = replace(IN_PUTTY, conditional=True, platforms="apple:macos")
 IN_CHROME = nvd("google", "chrome", end_excl="143.0.7499.110")
@@ -1859,3 +1860,69 @@ def test_a_program_that_was_updated_or_removed_is_no_longer_watched(world: World
     assert len(world.look(4).found) == 1  # that scan did not read the list
     world.scan(5, HOST, ssh=(with_programs(PUTTY_FIXED),))
     assert world.look(6).found == []
+
+
+@pytest.mark.parametrize("watched", [True, False])
+def test_an_exploited_flaw_that_is_only_possible_is_told_beside_a_sure_one(
+    world: World, watched: bool
+) -> None:
+    # The finding names its sure flaws and only counts the possible ones.
+    world.cve(ONE, IN_PUTTY, score=5.0)
+    world.cve(TWO, UP_TO_IT, score=9.8)  # the vendor says that 0.78 has the fix
+    with world.db.transaction():
+        world.db.upsert_cves("cvelist", [CveRecord(TWO, affected=(VENDOR_FIXED_IT,))])
+    world.synced("cvelist")
+    first = program_night(world, 0, PUTTY)
+    assert program_finding(world, first).cve == (ONE,)
+    exploited(world, TWO)
+    if watched:
+        assert flaws(world.look(0.5)) == [(TWO, Step.EXPLOITED, "new", Doubt.NOT_SURE)]
+        assert flaws(world.look(0.6)) == []
+    second = program_night(world, 1, PUTTY)
+    told = noted(world, first, second, floor=Severity.CRITICAL)
+    assert told == ([] if watched else [TWO])
+    third = program_night(world, 2, PUTTY)
+    assert noted(world, second, third, floor=Severity.LOW) == []
+
+
+@pytest.mark.parametrize("info", [{}, {"schedule": "weekly"}])
+def test_what_another_scan_saw_in_between_was_not_told(world: World, info: dict[str, Any]) -> None:
+    # One by hand has no notice, and that of another schedule can have a higher limit.
+    world.cve(ONE, IN_PUTTY, score=9.8)
+    nights = [program_night(world, 0)]
+    world.scan(0.5, HOST, components=(SEEN,), ssh=(with_programs(PUTTY),), info=info)
+    nights.append(program_night(world, 1, PUTTY))
+    assert len(noted(world, *nights)) == 1
+    nights.append(program_night(world, 2, PUTTY))
+    assert noted(world, *nights[-2:]) == []
+
+
+def test_a_program_that_comes_back_on_a_night_with_half_a_list(world: World) -> None:
+    world.cve(ONE, IN_PUTTY, score=9.8)
+    nights = [program_night(world, 0, PUTTY), program_night(world, 1)]
+    nights.append(night(world, 2, list_cut(PUTTY)))
+    assert len(noted(world, *nights[-2:])) == 1
+    nights.append(program_night(world, 3, PUTTY))
+    assert noted(world, *nights[-2:]) == []
+
+
+@pytest.mark.parametrize("result", [with_programs(PUTTY_LATER), list_cut(PUTTY)])
+def test_what_watch_told_holds_for_a_later_version_and_half_a_list(
+    world: World, result: SshHostResult
+) -> None:
+    world.cve("CVE-2020-0001", nvd("putty", "putty", end_excl="0.70"), score=5.0)
+    first = program_night(world, 0, PUTTY)
+    world.cve(ONE, IN_PUTTY, score=9.8)
+    assert flaws(world.look(0.5)) == [(ONE, Step.SERIOUS, "new", None)]
+    assert noted(world, first, night(world, 1, result)) == []
+
+
+def test_a_flaw_that_comes_back_with_the_old_version_is_news(world: World) -> None:
+    # What ``watch`` told of the version in between was another flaw.
+    world.cve(ONE, FIXED_AT_ONCE, score=9.8)
+    program_night(world, 0)
+    program_night(world, 1, PUTTY)
+    between = program_night(world, 2, PUTTY_LATER)
+    world.cve(TWO, IN_PUTTY, score=9.8)
+    assert flaws(world.look(2.5)) == [(TWO, Step.SERIOUS, "new", None)]
+    assert len(noted(world, between, program_night(world, 3, PUTTY))) == 1

@@ -11,6 +11,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from enum import IntEnum, StrEnum
+from typing import Any
 
 from sussus.discovery.models import Host, Service
 from sussus.findings.models import ComponentSeen, Confidence, Finding, Severity
@@ -318,13 +319,18 @@ class HostFacts:
         a fix: the flaws are sure all the same."""
         if finding.confidence is not Confidence.POSSIBLE:
             return True
-        judged = (self.match.programs or {}).get("judged") if self.match is not None else None
-        for one in judged or ():
-            if (one["program"], one["line"]) == program_of(finding):
-                stays = any(p.entry_can_stay for p in PROGRAMS if p.key == one["program"])
-                same = all(port["listed"] for port in one["ports"].values())
-                return bool(one["affected"]) and same and not stays
-        return False
+        if not (one := self.judged(finding)):
+            return False
+        stays = any(p.entry_can_stay for p in PROGRAMS if p.key == one["program"])
+        same = all(port["listed"] for port in one["ports"].values())
+        return bool(one["affected"]) and same and not stays
+
+    def judged(self, finding: Finding) -> dict[str, Any]:
+        """What the host's record says of the installed program whose flaws a finding names."""
+        about = program_of(finding) if finding.plugin_id in PROGRAM_FLAWS else None
+        every = (self.match.programs or {}).get("judged") if self.match is not None else None
+        mine = (one for one in every or () if (one["program"], one["line"]) == about)
+        return next(mine, {})
 
 
 def _stem(package: str) -> str:
@@ -425,6 +431,13 @@ class Judge:
             item = self._limited(finding, cve, step, facts)
             if item.step:
                 found.append(item)
+        # Beside a sure flaw a program's finding only counts the possible ones, and names none.
+        doubt = Doubt.SELF_UPDATING if updates_itself(finding) else Doubt.NOT_SURE
+        found += [
+            Item(cve, Step.EXPLOITED, doubt)
+            for cve in facts.judged(finding).get("possible_exploited") or ()
+            if cve not in finding.cve
+        ]
         return found
 
     def _limited(self, finding: Finding, cve: str, step: Step, facts: HostFacts) -> Item:

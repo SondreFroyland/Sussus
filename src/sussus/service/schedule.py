@@ -67,7 +67,7 @@ from sussus.service.scan import (
 from sussus.ssh.credentials import CredentialsFileError, load_credentials, read_credentials_file
 from sussus.ssh.inventory import LOGGED_IN, SshGap
 from sussus.ssh.windows import NEEDED
-from sussus.ssh.windows_programs import list_of
+from sussus.ssh.windows_programs import PROGRAM_COMMANDS, list_of
 from sussus.store.db import EngagementStore
 from sussus.vulndb.db import VulnDb
 from sussus.vulndb.sync import outdated_text, stale_sources
@@ -330,7 +330,8 @@ def _login_problems(store: EngagementStore, scan: ScanSnapshot) -> dict[str, str
     for host, record in scan.ssh_hosts.items():
         if record.get("status") != LOGGED_IN or record.get("platform") != "windows":
             continue
-        if any(c.get("error") for c in record.get("commands") or []):
+        failed = [c.get("id") for c in record.get("commands") or [] if c.get("error")]
+        if not {*failed} <= {*PROGRAM_COMMANDS}:
             continue  # the gap names the command
         info = record.get("windows") or {}
         unread = [command for command, name in NEEDED.items() if info.get(name) is None]
@@ -340,7 +341,7 @@ def _login_problems(store: EngagementStore, scan: ScanSnapshot) -> dict[str, str
         if unread:
             problems[host] = f"no answer from {', '.join(unread)}"
         elif (programs := list_of(record)) is not None and not programs.read:
-            problems[host] = "the list of installed programs was not read to its end"
+            problems.setdefault(host, "the list of installed programs was not read to its end")
     return problems
 
 
@@ -553,6 +554,10 @@ class _History:
         # A run that died before its notice told nobody anything, and no run told what it
         # held back.
         self._untold = {i: one[HELD_BACK] for i, one in self._infos.items() if HELD_BACK in one}
+        # Nor did a scan outside this schedule tell it anything: its own notice may have had a
+        # higher limit, or none, as after a scan by hand and the first run of a schedule.
+        mine = new.info.get("schedule")
+        self._untold |= {i: None for i, one in self._infos.items() if one.get("schedule") != mine}
         self._told: dict[str, tuple[dict[str, dict[str, Step]], dict[str, set[str]]]] = {}
         self._had: dict[str, dict[str, set[str]]] = {}
         self._programs: dict[str, dict[str, dict[str, Any]]] = {}
@@ -623,7 +628,8 @@ class _History:
             else:
                 other = read_another(finding, record, _login_of(self._store, scan_id, finding.host))
             if other:
-                break
+                # That scan has no finding on the program: only what ``watch`` told of it counts.
+                return scan_id if finding.plugin_id in PROGRAM_FLAWS else first
             first = scan_id
         return first
 
@@ -637,7 +643,9 @@ class _History:
         names = tuple(p.name for p in PROGRAMS if p.key == program[0])
         if any(one.startswith(names) for one in (*then["not_compared"], *then["resembling"])):
             return False
-        now = self._programs_of(self._new.scan.id).get(finding.host) or {"judged": []}
+        # The finding shows that the program is there, also when a list was not read whole.
+        record = self._new.ssh_hosts.get(finding.host) or {}
+        now = (record.get("matching") or {}).get("programs") or {"judged": []}
         had, has = (
             [o["versions"] for o in one["judged"] if (o["program"], o["line"]) == program]
             for one in (then, now)

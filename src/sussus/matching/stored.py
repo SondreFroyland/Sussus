@@ -31,6 +31,7 @@ from sussus.matching.distro import (
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.matcher import (
     PLUGIN_ID,
+    PRODUCT_PLUGIN_ID,
     component_findings,
     exploit_data,
     findings_for_host,
@@ -196,6 +197,29 @@ def match_components(
                 found = kept.model_copy(update={"sites": tuple(sites)})
             out[found.id] = found
     return list(out.values())
+
+
+def listed_versions(
+    db: VulnDb,
+    now: datetime,
+    host: Host,
+    components: Iterable[ComponentSeen],
+    memo: Memo | None = None,
+) -> dict[str, set[str]]:
+    """The versions that a finding holds for, by its id, where ``web-product`` read more than
+    one of a program on a port: two names, two servers. The finding tells of one of them, and
+    not by which name."""
+    read: dict[tuple[str, int | None, str], dict[str, ComponentSeen]] = {}
+    for seen in components:
+        if seen.host == host.address and seen.plugin_id == PRODUCT_PLUGIN_ID and seen.version:
+            read.setdefault((seen.proto, seen.port, seen.product), {})[seen.version] = seen
+    out: dict[str, set[str]] = {}
+    for versions in read.values():
+        if len(versions) > 1:
+            for version, seen in versions.items():
+                for found in match_components(db, now, [host], [seen], None, memo):
+                    out.setdefault(found.id, set()).add(version)
+    return out
 
 
 @cache

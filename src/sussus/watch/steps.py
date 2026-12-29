@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from enum import IntEnum, StrEnum
 
 from sussus.discovery.models import Host, Service
@@ -27,7 +27,7 @@ from sussus.matching.distro import (
 from sussus.matching.eol import PLUGIN_ID as EOL_PLUGIN_ID
 from sussus.matching.eol import packaged_by, versioned_cpes
 from sussus.matching.matcher import PLUGIN_ID as MATCH_PLUGIN_ID
-from sussus.matching.stored import Derived
+from sussus.matching.stored import Derived, listed_versions
 from sussus.matching.windows import EOL_PLUGIN_ID as WINDOWS_EOL_PLUGIN_ID
 from sussus.matching.windows import KEV_OTHER_PLUGIN_ID
 from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV_PLUGIN_ID
@@ -134,10 +134,16 @@ class HostFacts:
     windows_ended: date | None = None  # the day its Windows got its last ordinary updates
     # The versions its checks read, by place, program and name ("" by address).
     versions: dict[tuple[str, int | None, str, str], set[str]] = field(default_factory=dict)
+    # ``listed_versions``, by finding id.
+    listed: Mapping[str, set[str]] = field(default_factory=dict)
 
     @classmethod
     def of(
-        cls, host: Host, derived: Derived, components: Iterable[ComponentSeen] = ()
+        cls,
+        host: Host,
+        derived: Derived,
+        components: Iterable[ComponentSeen] = (),
+        listed: Mapping[str, set[str]] | None = None,
     ) -> HostFacts:
         ended = [
             _day(found[1])
@@ -159,6 +165,7 @@ class HostFacts:
             ),
             windows_ended=max((one for one in ended if one is not None), default=None),
             versions=versions,
+            listed=listed or {},
         )
 
     @property
@@ -218,6 +225,8 @@ class HostFacts:
     def _program(self, finding: Finding) -> tuple[str, set[str]]:
         """The program a finding is about (its CPE's vendor and product) and its version, one
         at each name that shows it."""
+        if finding.id in self.listed:
+            return finding.component, self.listed[finding.id]
         if finding.matched is not None and not finding.sites:
             return finding.component, {finding.matched.version}
         if finding.via:  # what a check read, behind the web server perhaps
@@ -389,13 +398,22 @@ def from_steps(steps: Mapping[str, Iterable[str]]) -> dict[str, Step]:
 
 
 def steps_of(
-    db: VulnDb, hosts: Iterable[Host], derived: Derived, components: Iterable[ComponentSeen]
+    db: VulnDb,
+    now: datetime,
+    hosts: Iterable[Host],
+    derived: Derived,
+    components: Iterable[ComponentSeen],
 ) -> tuple[dict[str, Steps], dict[str, Steps]]:
     """What a scan told, by finding id: what is not news later. The second are those that the
     host's package list decides, which are no news now either."""
     judge = Judge(db)
     components = list(components)
-    facts = {host.address: HostFacts.of(host, derived, components) for host in hosts}
+    facts = {
+        host.address: HostFacts.of(
+            host, derived, components, listed_versions(db, now, host, components)
+        )
+        for host in hosts
+    }
     told: dict[str, Steps] = {}
     decided: dict[str, Steps] = {}
     # Not ``no_update``: a scan only counts those, so nobody has been told about them.

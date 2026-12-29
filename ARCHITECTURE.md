@@ -4320,3 +4320,12 @@ Random servers with a known truth were scanned twice and compared (2 ports, 4 na
 - **`sussus watch` keeps names apart.** Two versions of one product at two names are one finding with both names, as in the scan (`match_components`; only the copies of one check, since a list of names on a finding from `web-product` would make it a program's weakness). Another program at the address does not mean that the one at www is gone. A distribution's package decides only when every name shows its version.
 - **The table of programs** asks the older checks (Jenkins and four more) for their run at the program's own name. The last run on the port used to win.
 - **`--record-dir`** keeps only the status of answers by a name whose start page `web-product` did not get: nobody knows whether that program's pages hold keys.
+
+Two more reviewers read those fixes and found seven errors in them, run again by two verifiers and fixed. One more was refuted: `diff` still calls a program at www closed when www itself sends everyone to another port, since `web-product` does not store where a name led.
+
+- **An exclusion must not hide a failure.** `web-product` stored only the first gap when it named no program, so "/ is excluded" stood for a name that answered 500 as well, and `diff` closed what was there. It ends with the text of an exclusion only when nothing else went wrong at any name (`LeftOut`).
+- **An excluded icon keeps nothing open elsewhere** either. The run then names every path left out, and `diff` judges a finding by its own; "/" among them is a name that was not asked (`site_not_asked`).
+- **An icon after a redirect** is in `evidence.request` with both paths.
+- **`exclude_by_name` is filled for every check**: an operator's own that asks by `hostname=` got the exclusions of the address.
+- **`sussus watch`: another program** is judged by the program's name, not its product (Pi-hole's core is a part, and Jupyter has two products), and where the address sends everyone (`diff.answered_at`). A store from before schema 8 does not say which name it was: any of the port.
+- **`sussus watch`: a package and a container** that `web-product` read at two names share a finding, which tells one version. The package list decided for both, so an exploited vulnerability in the container was never told. `listed_versions` gives every version that the finding holds for.

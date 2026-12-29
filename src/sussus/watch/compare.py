@@ -28,12 +28,15 @@ from sussus.matching.stored import (
     Memo,
     derive,
     fingerprint,
+    listed_versions,
     match_components,
 )
+from sussus.recognition.products import shown_by
 from sussus.report.diff import (
     Change,
     DiffEntry,
     ScanSnapshot,
+    answered_at,
     certainly_probed,
     diff_scans,
     port_it_moved_to,
@@ -473,7 +476,10 @@ def _view(
         checks=read.checks if checked else read.services,
         login=read.login if "login" not in waits else read.services,
     )
-    return _View(snapshot, read, HostFacts.of(host, derived, components), waits, whole.info)
+    facts = HostFacts.of(
+        host, derived, components, listed_versions(db, now, host, components, memo)
+    )
+    return _View(snapshot, read, facts, waits, whole.info)
 
 
 def _ports(snapshot: ScanSnapshot) -> frozenset[int] | None:
@@ -538,20 +544,34 @@ def _taken_over(entry: DiffEntry, newer: ScanSnapshot) -> bool:
 def _another_program(f: Finding, old: ScanSnapshot, new: ScanSnapshot) -> bool:
     """Whether each name that showed the program of ``f`` (its address counts as one) showed
     another one to the newer scan. A name that gave no answer did not."""
-    place = (f.proto, f.port)
-    there: dict[str, set[str]] = {}
+    there: dict[tuple[int | None, str], set[str]] = {}
+    ours = {shown_by(f.component)}  # Pi-hole's core is in no row of its own
     if f.via == PRODUCT_PLUGIN_ID and new.programs:  # it asks by every name in one run
         for p in new.programs:
-            if (p.proto, p.port) == place and p.program:
-                there.setdefault(p.site, set()).add(p.product)
-        at = {p.site for p in old.programs if (p.proto, p.port, p.product) == (*place, f.component)}
+            if p.proto == f.proto and p.program:
+                there.setdefault((p.port, p.site), set()).update((p.program, p.product))
+        was = [
+            p
+            for p in old.programs
+            if (p.proto, p.port) == (f.proto, f.port) and p.product and p.product in ours
+        ]
+        # By its name as well: what Jupyter answers decides which of its products it is.
+        ours |= {p.program for p in was}
+        at = {p.site for p in was}
+        if not at:  # from before the store kept them: at any name of the port
+            shown = {one for (port, _), seen in there.items() if port == f.port for one in seen}
+            return bool(shown) and ours.isdisjoint(shown)
     else:
         for c in new.components:
-            if (c.proto, c.port, c.plugin_id) == (*place, f.via):
+            if (c.proto, c.plugin_id) == (f.proto, f.via):
                 for site in c.sites or ("",):
-                    there.setdefault(site, set()).add(c.product)
-        at = set(f.sites)
-    return all(site in there and f.component not in there[site] for site in at or {""})
+                    there.setdefault((c.port, site), set()).add(shown_by(c.product))
+        at = set(f.sites) or {""}
+    for places in answered_at(f, at, new).values():
+        shown = {one for place in places for one in there.get(place, ())}
+        if not shown or not ours.isdisjoint(shown):
+            return False
+    return True
 
 
 def _something_else(held: _Held, newer: _View) -> bool:

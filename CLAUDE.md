@@ -372,9 +372,9 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   silence from a port with nothing of its own is sent where `engine._shut_out` works out. A check that
   leaves an excluded page out itself ends with `NoResult(excluded_gap([path]), found)`. Not `web-product` and
   the checks of one program: they ask by every name themselves, with one run (the merge with them on 2026-12-28
-  and its review, 24 findings, all fixed: end of the decision log entry). `sites` is empty for a finding by address
+  and its two reviews, 24 and 7 findings, all fixed: end of the decision log entry). `sites` is empty for a finding by address
   only (compare with `f.sites or ("",)`), and always for `web-product`'s (`ProgramSeen` has its names). An
-  exclusion holds for one name: `path_refusal(ctx, path, name)`. Reviewed adversarially four times. Checked with real nginx in
+  exclusion holds for one name: `path_refusal(ctx, path, name)`. Reviewed adversarially five times. Checked with real nginx in
   network namespaces, before and after; no lab host redirects to a name. TLS checks still use the first name
   (decision log entry of that name).
 - Windows over SSH (2026-12-26; design `docs/ssh-windows.md`, approved, all eight questions as

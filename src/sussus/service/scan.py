@@ -1004,8 +1004,6 @@ class ScanSession:
                 host: Host, service: Service, plugin: Plugin, site: str = ""
             ) -> ProbeContext:
                 names = own_names(host)
-                # web-product asks by every name itself.
-                asked = names if plugin.meta.id == PRODUCT_CHECK else ()
                 known = {host.address, *host.hostnames}
                 live = LiveProbeContext(
                     net,
@@ -1016,7 +1014,7 @@ class ScanSession:
                     hostnames=names,
                     nse=nse,
                     web_exclude=eng.web.excluded_at(known, service.port, site),
-                    exclude_by_name={n: eng.web.excluded_at(known, service.port, n) for n in asked},
+                    exclude_by_name={n: eng.web.excluded_at(known, service.port, n) for n in names},
                     site=site,
                 )
                 return live if record_dir is None else RecordingContext(live)
@@ -1178,7 +1176,7 @@ def finalize_findings(
                         runs=runs,
                         ssh_records=ssh_records,
                     )
-                    steps, decided = steps_of(db, summary.hosts, derived, components)
+                    steps, decided = steps_of(db, now, summary.hosts, derived, components)
                 # The host record keeps what matching did, for the report and the diff.
                 for record in ssh_records:
                     match = derived.ssh.get(record["host"])

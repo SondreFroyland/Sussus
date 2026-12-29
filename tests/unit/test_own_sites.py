@@ -116,6 +116,10 @@ def silent(request: httpx.Request) -> httpx.Response:
     raise httpx.ConnectTimeout("no answer")
 
 
+def answers(status: int) -> Site:
+    return lambda _: httpx.Response(status)
+
+
 def to(url: str, status: int = 301) -> Site:
     """A redirect; ``$uri`` stands for the path asked for."""
     return lambda request: httpx.Response(
@@ -174,7 +178,6 @@ async def scan(
             exclude_by_name={
                 name: exclusions.excluded_at({A, *host.hostnames}, service.port, name)
                 for name in host.hostnames
-                if plugin.meta.id == PRODUCT_CHECK
             },
         )
 
@@ -1777,7 +1780,7 @@ async def with_match(server: Server, **more: Any) -> ScanSnapshot:
             component=part.product,
         )
         for part in result.components
-        if part.version < "1.23"
+        if "" < part.version < "1.23"
     ]
     matched = CheckRun(host=A, port=80, plugin_id=MATCH_PLUGIN_ID, status="ran")
     return replace(
@@ -1888,6 +1891,70 @@ async def test_a_name_that_is_never_asked_keeps_no_program_of_the_address_open()
     assert entry(seen, removed, 80, PRODUCT_CHECK).reason == "site_not_asked"
 
 
+SHOP = '<link rel="icon" href="/static/i.png">a shop'
+
+
+def grafana(request: httpx.Request) -> httpx.Response:
+    page = "<title>Grafana</title><script>window.grafanaBootData = {}</script>"
+    return httpx.Response(200, html=page) if request.url.path == "/" else gone(request)
+
+
+def shop(request: httpx.Request) -> httpx.Response:
+    return httpx.Response(200, html=SHOP) if request.url.path == "/" else gone(request)
+
+
+@pytest.mark.parametrize("path", ["/", "/static"])
+@pytest.mark.parametrize("name", [WWW, ""])
+async def test_an_exclusion_does_not_hide_that_another_name_failed(path: str, name: str) -> None:
+    """The run said only what is excluded, and Gitea, which nobody saw again, was closed."""
+    if (path, name) == ("/", ""):
+        return  # an exclusion for the address leaves its start page alone
+    url = f"https://{WWW}:8443/" if name else f"http://{A}/"
+    web = {"targets": [{"url": url, "environment": "test", "exclude": [path]}]}
+
+    async def one(apex: Site) -> ScanSnapshot:
+        others = {(80, ""): gone, (80, WWW): gone} | {(80, name): shop}
+        return await with_match(Server(others | {(80, APEX): apex}), web=web)
+
+    old = await one(gitea("1.22.0"))
+    for unclear in (silent, to("/install"), *map(answers, (500, 503, 520))):
+        new = await one(unclear)
+        assert entry(old, new, 80, PRODUCT_CHECK).change is Change.NOT_RETESTED
+    (run,) = [r for r in new.check_runs if r.plugin_id == PRODUCT_CHECK]
+    assert run.detail == "the start page answered 520"
+    assert entry(old, await one(gone), 80, PRODUCT_CHECK).change is Change.CLOSED
+
+
+@pytest.mark.parametrize("paths_left_out", [["/static"], ["/"], ["/", "/static"]])
+async def test_what_a_name_excludes_keeps_no_program_of_another_name_open(
+    paths_left_out: list[str],
+) -> None:
+    """Another program is still on the port, so the run names each gap."""
+    web = {
+        "targets": [
+            {"url": f"https://{name}:8443/", "environment": "test", "exclude": [path]}
+            for name, path in zip((WWW, OTHER), paths_left_out, strict=False)
+        ]
+    }
+
+    async def one(address: Site) -> ScanSnapshot:
+        sites = {(80, ""): address, (80, WWW): shop, (80, OTHER): shop}
+        names = (WWW, OTHER, APEX)
+        return await with_match(Server(sites | {(80, APEX): grafana}), names=names, web=web)
+
+    old = await one(gitea("1.22.0"))
+    (run,) = [r for r in old.check_runs if r.plugin_id == PRODUCT_CHECK]
+    left_out = {"/static": "/static/i.png"}
+    said = " ; ".join(left_out.get(path, path) for path in paths_left_out)
+    assert (run.status, run.detail) == ("no_result", f"{said} is excluded by the engagement")
+    new = await one(gone)
+    changes = {e.finding.title: e.change for e in diff_scans(old, new).entries}
+    assert changes["Gitea 1.22.0 recognised"] is Change.CLOSED
+    assert changes["Grafana recognised"] is Change.UNCHANGED
+    updated = await one(gitea("1.24.0"))
+    assert entry(old, updated, 80, MATCH_PLUGIN_ID).change is Change.CLOSED
+
+
 async def test_an_exclusion_is_for_the_name_it_was_written_for() -> None:
     """``/login`` of the application at www, and the Gitea at the address leads there."""
     page = gitea("1.22.0")
@@ -1909,7 +1976,10 @@ async def test_an_exclusion_is_for_the_name_it_was_written_for() -> None:
 
 @pytest.mark.parametrize("path", ["/static/i.ico", "/favicon.ico"])
 @pytest.mark.parametrize("name", [WWW, ""])
-async def test_an_icon_that_the_engagement_excludes_is_a_gap(path: str, name: str) -> None:
+@pytest.mark.parametrize("sent_on", [False, True])
+async def test_an_icon_that_the_engagement_excludes_is_a_gap(
+    path: str, name: str, sent_on: bool
+) -> None:
     recording = json.loads((RECORDINGS / "web-product" / "alertmanager.json").read_text("utf-8"))
     (icon,) = [
         base64.b64decode(e["response"]["body"])
@@ -1917,13 +1987,16 @@ async def test_an_icon_that_the_engagement_excludes_is_a_gap(path: str, name: st
         if e["path"] == "/favicon.ico" and e["response"]["status"] == 200
     ]
     start = f'<link rel="icon" href="{path}">Welcome'
-    site = paths(
-        {
-            "/": lambda _: httpx.Response(200, html=start),
-            path: lambda _: httpx.Response(200, content=icon),
-        },
-        gone,
-    )
+    shown = {
+        "/": lambda _: httpx.Response(200, html=start),
+        path: lambda _: httpx.Response(200, content=icon),
+    }
+    asked = f"GET {path}"
+    if sent_on:  # the icon itself is at the excluded path
+        shown |= {path: to("/files/i.ico"), "/files/i.ico": shown[path]}
+        path = "/files/i.ico"
+        asked += f", GET {path}"
+    site = paths(shown, gone)
     server = Server({(80, ""): gone, (80, name): site})
     url = f"http://{name or A}/"
     web = {"targets": [{"url": url, "environment": "test", "exclude": [path]}]}
@@ -1933,7 +2006,7 @@ async def test_an_icon_that_the_engagement_excludes_is_a_gap(path: str, name: st
     result, old = await scan(server, **one)
     (seen,) = result.findings
     host = f" (Host: {name})" if name else ""
-    assert seen.evidence.request == f"GET /, GET {path}{host}"
+    assert seen.evidence.request == f"GET /, {asked}{host}"
     result, new = await scan(server, **one, web=web)
     assert not result.findings
     (run,) = result.checks

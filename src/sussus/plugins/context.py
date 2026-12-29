@@ -199,7 +199,8 @@ class LiveProbeContext:
         one of them, :meth:`http` asks for the site of that name."""
         # Path prefixes never requested because an answer says so, nor with ``site`` at all.
         self.web_exclude = web_exclude
-        # The same for each name that the check itself asks by (``web-product``).
+        # The same for each name that the check itself asks by (``web-product``, the checks of
+        # one program, an operator's own).
         self.exclude_by_name = dict(exclude_by_name or {})
         self.site = site
         self.trail = Trail()

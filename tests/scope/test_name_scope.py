@@ -520,6 +520,52 @@ def test_an_exclusion_holds_for_the_name_and_the_port_it_was_written_for(
     assert programs == {"": "Grafana", NAME: "Grafana", SITE: ""}
 
 
+OWN_CHECK = """
+from sussus.plugins.api import (AppliesTo, Confidence, Observation, Plugin, PluginMeta,
+    ProbeContext, Severity, path_refusal)
+
+class Own(Plugin):
+    meta = PluginMeta(id="own-admin-open", name="Open", category="web", severity=Severity.INFO,
+        description="It is open.", remediation="Close it now.",
+        applies_to=AppliesTo(services=("http",)))
+
+    async def run(self, ctx: ProbeContext) -> list[Observation]:
+        for name in ctx.hostnames:
+            if path_refusal(ctx, "/user/sign_up", name) is None:
+                await ctx.http("GET", "/user/sign_up", hostname=name)
+        return []
+
+PLUGIN = Own()
+"""
+
+
+def test_no_check_that_asks_by_name_asks_for_what_that_name_excludes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nor an operator's own, which got the exclusions of the address for every name."""
+
+    def server(request: httpx.Request) -> httpx.Response:
+        host = request.headers["host"].split(":")[0]
+        version = {SITE: "1.22.0", NAME: "1.22.1"}.get(host, "1.22.2")
+        page = f"<title>Gitea</title>Powered by Gitea<footer>Version: {version}</footer>"
+        return httpx.Response(200 if request.url.path in ("/", "/user/sign_up") else 404, html=page)
+
+    own = tmp_path / "own"
+    own.mkdir()
+    (own / "own_admin.py").write_text(OWN_CHECK, encoding="utf-8")
+    url = f"https://{SITE}:8443/"
+    target = {"url": url, "environment": "test", "exclude": ["/user/sign_up"]}
+    backend = FakeBackend(dns={NAME: [ADDRESS], SITE: [ADDRESS]}, handler=server)
+    options = ("--plugin-dir", str(own), "--trust-plugin-code")
+    records = whole_scan(tmp_path, monkeypatch, backend, (SITE, NAME), options, targets=(target,))
+    asked: dict[str, set[str]] = {}
+    for sent in (r["data"] for r in records if r["event"] == "http_request"):
+        if httpx.URL(sent["url"]).path == "/user/sign_up":
+            asked.setdefault(httpx.URL(sent["url"]).host, set()).add(sent["check"])
+    assert SITE not in asked
+    assert "own-admin-open" in asked[NAME] and any("gitea" in check for check in asked[NAME])
+
+
 def test_a_site_of_an_earlier_scan_is_asked_only_while_it_is_the_hosts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

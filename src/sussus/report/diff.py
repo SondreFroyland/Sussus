@@ -181,8 +181,8 @@ P. A weakness of a recognised web program (docs/web-weaknesses.md, section 7) at
      (``ScanSnapshot.programs``). The newer scan did not ask for one of them, because
      its name was taken out of the scope, say -> not re-tested [``site_not_asked``]:
      another server of the program can be the one it did ask. Where the address was sent
-     says nothing about a program that only a name showed. A name whose start page the
-     engagement excludes is never asked, and keeps nothing open that was seen elsewhere;
+     says nothing about a program that only a name showed. What the engagement excludes
+     at one name keeps nothing open that rests on other paths or was seen elsewhere;
    - ``couchdb-no-auth`` about an open database, when the newer scan found the
      list of databases closed: the check asks for no name it was not given, so
      the database may still be open -> [``check_not_run``];
@@ -289,7 +289,7 @@ from sussus.matching.windows import KEV_OTHER_PLUGIN_ID as WINDOWS_KEV_OTHER_PLU
 from sussus.matching.windows import KEV_PLUGIN_ID as WINDOWS_KEV_PLUGIN_ID
 from sussus.matching.windows import VIA_PLUGIN_ID as WINDOWS_VIA_PLUGIN_ID
 from sussus.matching.windows_host import can_be_build, same_windows
-from sussus.plugins.api import EXCLUDED, NOT_SERVED, excluded_gap, plain_path
+from sussus.plugins.api import EXCLUDED, NOT_SERVED, plain_path
 from sussus.plugins.programs import PRODUCT_CHECK, Outcome
 from sussus.recognition.products import shown_by
 from sussus.scan.plan import PlanError, parse_ports
@@ -664,8 +664,6 @@ def _gone(
         if run.status != "ran" and not (
             _asked_for(run, paths)
             or (run.status == "no_result" and plugin_id == f.via and read_again)
-            # Every other name was looked at; where the program was is judged below.
-            or (plugin_id == PRODUCT_CHECK and run.detail == excluded_gap(["/"]))
         ):
             what = f"{run.status}: {run.detail}" if run.detail else run.status
             return not_retested("check_not_run", prefix + what)
@@ -780,9 +778,14 @@ def _asked_for(run: CheckRun, paths: set[str]) -> bool:
     """Whether a check asked for ``paths``, when it is a gap only because the engagement
     excludes others. An exclusion stays, so this must not keep a finding open for good."""
     held_back = run.detail.removesuffix(EXCLUDED)
-    if not paths or held_back == run.detail:
+    if held_back == run.detail:
         return False
-    return paths.isdisjoint(held_back.split(" ; "))
+    left_out = set(held_back.split(" ; "))
+    if run.plugin_id == PRODUCT_CHECK:
+        # At one of the names, which it did not ask then. ``site_not_asked`` tells whether
+        # the program was there.
+        left_out.discard("/")
+    return not left_out or (bool(paths) and paths.isdisjoint(left_out))
 
 
 def _follow(
@@ -811,6 +814,22 @@ def _follow(
                     seen.add((port, name))
                     todo.append(there)
     return out or run.moved_to[REST]  # a loop of redirects answers nothing
+
+
+def answered_at(
+    f: Finding, sites: Iterable[str], new: ScanSnapshot
+) -> dict[str, set[tuple[int | None, str]]]:
+    """For each of ``sites``, the ports and names whose answers the newer scan's check behind
+    ``f`` got for it: its own, and where the server sends every path of it."""
+    runs = _by_key(new.check_runs, new.programs)
+    out: dict[str, set[tuple[int | None, str]]] = {}
+    for site in sites:
+        out[site] = {(f.port, site)}
+        run = runs.get((f.host, f.proto, f.port, f.via, site))
+        if run is not None and REST in run.moved_to:
+            there = _follow(run, runs)
+            out[site] |= set() if isinstance(there, str) else {(r.port, r.site) for r in there}
+    return out
 
 
 def _places(f: Finding | ComponentSeen) -> set[tuple[int | None, str]]:

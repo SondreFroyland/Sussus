@@ -183,16 +183,20 @@ the scan was resumed is listed there instead. Scans an earlier version made kept
 
 What to do, on which hosts, and what comes first
 ([`report-action-list.md`](report-action-list.md)). Every id in `findings` stands in one place
-only: in one group of one action, among the questions, or among those that ask for nothing.
+only: in one group of one action, among the questions, or in one of the two lists of ids of those
+that ask for nothing.
 
 | Key | Content |
 |---|---|
 | `actions` | the actions, most urgent first, see below |
 | `questions` | choices that can be right ("Anyone can make an account in Gitea"): `[{plugin_id, name, places}]` |
-| `only_seen_finding_ids` | findings that only say what was seen, and those that an SSH login answered |
-| `done` | with `--baseline`: `[{key, name, hosts, of_hosts}]`, the hosts where the earlier scan asked for the action and it was put right, of how many |
+| `only_seen_finding_ids` | findings that only say what was seen |
+| `kept_by_distribution_finding_ids` | matches on the version of a package that its Linux distribution keeps up to date: it fixes flaws without a new version number, and the SSH login compared the package itself |
+| `done` | with `--baseline`: `[{key, name, severity, exploited, hosts, of_hosts, baseline_finding_ids}]`, the hosts where the earlier scan asked for the action and it was put right, of how many. For a `check:` action `name` is mostly what was wrong ("SMB server accepts SMBv1") |
+| `not_retested` | the same for the hosts where the earlier scan asked for the action and this one did not look: the host, the port or the login gave no answer. Still open as far as anybody knows |
 | `found_after_scan` | `{in_actions, only_listed}`: how many of the findings in `since_scan` are in the actions, and how many are not |
 | `gap_hosts` | hosts that may miss something in the list, because the scan did not get to the end there or could not judge all it read |
+| `not_scanned` | addresses that the scan did not get to, or did not finish, and that are not in `hosts`: the list says nothing of them |
 
 Each action:
 
@@ -203,11 +207,13 @@ Each action:
 | `groups` | hosts that are told the same and have the same mark: `kind` (`update`; `move`, the project that comes after the fix; `follow`, there is nothing to install yet; `find`, find out the version first), `advice`, `command` (null when there is none), `notes`, `severity` (the highest among the group's findings, where `unrated` stands between `high` and `medium`), `exploited`, `check_first` (nothing in it is more than possible) and `hosts` |
 
 Each host in a group has `host`, `hostname`, `about` (its release, its packages or its programs,
-where the action does not say it), `state` and `places`. `state` compares with the baseline: `new`
+where the action does not say it), `line` (the program's version line in Windows' list of installed
+programs, `17` or `2019 GDR`, else null), `state` and `places`. `state` compares with the baseline: `new`
 is a host that the earlier scan looked at and had nothing for in this action, `first_scan` a host
 the earlier scan did not have, and `first_login` one where it had no SSH login. It is null for a
 host that had something there before, and in a report without `--baseline`.
-A place has `label`, `port`, `proto`, `web_target`, `finding_ids` (most urgent first),
+A place has `label` (`10.0.0.9:6379`, the web application, or the host's address), `port`, `proto`,
+`web_target`, `finding_ids` (most urgent first),
 `later_finding_ids` (ids in `since_scan`) and `found_after_scan` (the day the newest of those was
 found). `port` is null for what is done to the whole host.
 
@@ -332,7 +338,7 @@ never stored; this is the parsed result:
 | `programs` | only on a Windows host whose login was to read the list of installed programs (absent in records from before 2026-12-29), see below |
 | `commands` | `{id, exit_status, bytes, truncated, error, seconds}` per command run (ids from `sussus.net.ssh.COMMANDS`); `sudo_refused: true` is added when sudo itself refused a sudo command |
 | `notes` | why something was not read |
-| `matching` | what matching against the distribution's advisories did (absent when the scan had no vulnerability database, or the comparison did not run): `release` (`debian:12`, `ubuntu:24.04`, `alpine:3.20`, `rhel:9`, `rocky:9`, `almalinux:8`, or null for a distribution without advisory data), `data` (the local database had advisories for that release), `packages_matched`, `packages_missing_updates`, `no_fix_cves` (CVEs the release's tracker lists without a fix: counted, not findings), `kernel` (the running kernel's image package and version, "" when not found), `kernel_source` and `kernel_sources` (the kernel source matched, and those set aside; none set aside on rpm hosts), `module_packages`, `modules_not_checked` and `unchecked_sources` (RPM module packages judged in their stream, those whose stream was not known, and their source RPMs; `docs/ssh-rpm.md`), `upstream_fixes` (Rocky and AlmaLinux: source packages with a Red Hat fallback finding, `ssh-package-upstream-fix`; null when Red Hat's advisories were not read, `docs/ssh-rhel-fallback.md`), `eol_checked` (whether the end of support could be judged; on Windows `notes` says why not, elsewhere false means that the local database did not have the release's dates; null in a Linux record from before 2026-12-26), `notes`. On Windows `release` is a name like `windows:server-2022`, or null when the release could not be told (`notes` says why), and `data` is true when Microsoft's update data covers the release. Windows hosts also have `updates`, `dotnet`, `programs`, `esu` and `answered`, see below |
+| `matching` | what matching against the distribution's advisories did (absent when the scan had no vulnerability database, or the comparison did not run): `release` (`debian:12`, `ubuntu:24.04`, `alpine:3.20`, `rhel:9`, `rocky:9`, `almalinux:8`, or null for a distribution without advisory data), `data` (the local database had advisories for that release), `packages_matched`, `packages_missing_updates`, `no_fix_cves` (CVEs the release's tracker lists without a fix: counted, not findings), `kernel` (the running kernel's image package and version, "" when not found), `kernel_source` and `kernel_sources` (the kernel source matched, and those set aside; none set aside on rpm hosts), `module_packages`, `modules_not_checked` and `unchecked_sources` (RPM module packages judged in their stream, those whose stream was not known, and their source RPMs; `docs/ssh-rpm.md`), `named_sources` (the source packages that the distribution's advisories say anything about: one that is missing here can be from another repository; absent in a record from before 2026-12-29), `upstream_fixes` (Rocky and AlmaLinux: source packages with a Red Hat fallback finding, `ssh-package-upstream-fix`; null when Red Hat's advisories were not read, `docs/ssh-rhel-fallback.md`), `eol_checked` (whether the end of support could be judged; on Windows `notes` says why not, elsewhere false means that the local database did not have the release's dates; null in a Linux record from before 2026-12-26), `notes`. On Windows `release` is a name like `windows:server-2022`, or null when the release could not be told (`notes` says why), and `data` is true when Microsoft's update data covers the release. Windows hosts also have `updates`, `dotnet`, `programs`, `esu` and `answered`, see below |
 | `package_summary` | only for a host with open `ssh-package-update` findings (`docs/report-package-summary.md`): `packages` (their count), `kev_packages` (package names with a CVE in KEV), `epss_at_least_0_1`, `highest_severity` (null when none is rated), `upstream_fixes` (Red Hat fallback findings, not counted in `packages`), `command` and `security_only` (one command that installs the updates, and whether it installs security updates only), `reboot`, `restart_only` (the updates are installed, and only the restart is left; `command` is then of no use), `top_finding_ids` (the five highest-ranked package findings) |
 | `config` | level config only (null otherwise): `sshd` (`checked`, `reason`; when checked, `values` with the general value of `permitrootlogin`, `passwordauthentication` and `permitemptypasswords`, each `{value, file, line, match, default, unread_before}` (`unread_before`: a file that sshd reads before the value and Sussus could not, or ""), `narrowed` (the same keyword set inside a specific Match block), `unread_includes`, `unreadable`, `notes`) and `world_writable` (`checked`, `reason`, `paths` (at most 200), `count`, `count_at_least` (true when `count` is a lower bound: the output was cut at `max_output` or 10,000 paths were read), `partial`); with `ssh.sudo` also `sudo`: `sshd` (`checked`, `reason`, `values`: the three keywords as `sshd -T` printed them) and `sudoers` (`checked`, `reason`, `grants` (at most 50) of `{users, excluded, hosts, runas, why, certain, notes}`, `count`, `notes`). A Windows host has `settings` instead, see below |
 
@@ -395,7 +401,9 @@ Each object in `judged`:
 | `outdated` | whether there is a `windows-program-outdated` finding |
 | `ports` | the ports where the network scan saw the program with an exact version, `{"5432": {version, listed}}`; `listed` is false when no entry has that version |
 | `possible_exploited` | the CVEs of the exploited flaws that it may have |
-| `advice` | `{version, otherwise, service_pack, later_than, left, exploited}`: the release to update to (for SQL Server with its KB), or with `later_than` the one to look beyond, how many known flaws are left in it, and how many of the exploited ones in the finding it does not have; null when there is none. `otherwise` is "", or the release for those who do not follow the long-term channel (Visual Studio 2026). `service_pack` is null, or the service pack that must be installed first (SQL Server 2016) |
+| `last_of_line` | for a .NET line that is out of support, its last release when an older one is installed, else "" |
+| `old_processors` | the kinds of processor whose version is older than the one in `advice`, when the kinds have different versions: `["x86"]`, else `[]` |
+| `advice` | `{version, otherwise, service_pack, later_than, left, exploited, then}`: the release to update to (for SQL Server with its KB), or with `later_than` the one to look beyond, how many known flaws are left in it, and how many of the exploited ones in the finding it does not have; null when there is none. `otherwise` is "", or the release for those who do not follow the long-term channel (Visual Studio 2026). `service_pack` is null, or the service pack that must be installed first (SQL Server 2016). `then` is null, or `{version, without, exploited}`: a release of a later line, how many it does not have of the flaws that are left, and how many of the exploited ones among them |
 | `later` | for a program that has flaws and is not outdated: `{version, without, exploited}`, the newest release of a later line, how many it does not have of the flaws in `affected` (in `possible` when there are none), and how many of the exploited ones in the finding; null when no later line lacks any. A flaw that the later release may have is not counted |
 
 Authenticated findings are host-level (`port` null) and carry `via` `ssh:<command id>`:
@@ -578,18 +586,22 @@ correctly), comma-separated, with CRLF line endings and RFC 4180 quoting.
 
 `…-actions.csv` has one row per action, host and place, in the order of the list, for a ticket
 system or a spreadsheet. It is written the same way as the findings' file. The engagement, the
-client and the scan stand on every row, so files from several customers can be put together. Compare
-two months by `engagement`, `action`, `host` and `place`.
+client and the scan stand on every row, so files from several customers can be put together. A row
+is recognised from month to month by `engagement`, `action`, `host`, `place`, `line` and `kind`. A
+row that is not there any more says nothing by itself: with `--baseline` the file ends with one row
+per action and host that the earlier scan had and this one does not, with `state` `done` or
+`not_retested`.
 
 | Column | Content |
 |---|---|
 | `engagement`, `client`, `scan_id`, `scan_started_at` | which scan |
 | `action`, `name` | the action's key, and its name in the report's language |
-| `kind`, `severity`, `exploited`, `check_first`, `state` | as in `action_list` above |
-| `advice`, `command` | what to do, notes included, and the command to run on the host |
+| `kind`, `severity`, `exploited`, `check_first`, `state` | as in `action_list` above. `state` can also be `done` (put right since the earlier scan) or `not_retested` (this scan did not look there, so it is still open as far as anybody knows): then `severity` and `exploited` are the earlier scan's |
+| `advice`, `command` | what to do, command and notes included, and the command to run on the host alone |
 | `host`, `hostname`, `about` | the host, and what the action's name does not say of it |
-| `place`, `port`, `proto` | the port or the web application; the host itself when it has one place |
-| `finding_ids` | space-separated, those found after the scan last. At most 1,000, as for `cve` above |
+| `line` | the program's version line in Windows' list of installed programs, which tells two SQL Servers on one host apart |
+| `place`, `port`, `proto` | `10.0.0.9:6379`, the web application, or the host's address for what is done to the whole host |
+| `finding_ids` | space-separated, those found after the scan last. At most 1,000, as for `cve` above. With `state` `done` or `not_retested` the earlier scan's |
 | `found_after_scan` | the day the newest of those was found; empty when the scan itself found all of them |
 
 ### Formula guard

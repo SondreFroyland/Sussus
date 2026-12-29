@@ -179,12 +179,14 @@ def render_html(report: ReportData) -> str:
     """The whole report as one HTML document."""
     lang = report.lang
     actions = build_actions(report)
-    # Where each finding stands in the list: (anchor, name).
+    # Where each finding stands in the list: (anchor, name), or why it does not: ("", text).
     listed = {
         finding_id: (action_anchor(number), action.name)
         for number, action in enumerate(actions.actions, 1)
         for finding_id in finding_ids(action)
     }
+    why = t(lang, "act_kept_article")
+    listed |= {item.finding.id: ("", why) for item in actions.kept}
     context = {
         "lang": lang,
         "t": partial(t, lang),
@@ -614,7 +616,7 @@ def _kev_count(report: ReportData) -> str:
 def _finding(
     report: ReportData, item: ReportFinding, listed: Mapping[str, tuple[str, str]]
 ) -> dict[str, Any]:
-    """``listed``: where each open finding stands in the list of actions, and its name there."""
+    """``listed``: where the open findings stand in the list of actions, or why they do not."""
     lang, f = report.lang, item.finding
     kind = _KIND_LABEL.get(f.plugin_id)
     return {

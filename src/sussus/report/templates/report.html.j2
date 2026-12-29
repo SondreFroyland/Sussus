@@ -280,16 +280,17 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
   <p{% if not loop.first %} class="small"{% endif %}>{{ line }}</p>
   {% endfor %}
   {% if actions.later_only %}<p class="small">{{ actions.later_only }} <a href="#since">{{ t('sec_since') }}</a></p>{% endif %}
-  {% if actions.done %}
+  {% for past in actions.past %}
   <div class="done">
-    <p><strong>{{ actions.done_since }}</strong></p>
+    <p><strong>{{ past.heading }}</strong></p>
     <ul>
-    {% for line in actions.done %}
+    {% for line in past.lines %}
       <li>{{ line }}</li>
     {% endfor %}
     </ul>
+    {% if past.note %}<p class="small">{{ past.note }}</p>{% endif %}
   </div>
-  {% endif %}
+  {% endfor %}
   {% if actions.rows %}
   <p class="small muted">{{ t('act_intro') }}{% if actions.states %} {{ actions.states }}{% endif %}</p>
   <ol class="actions">
@@ -306,7 +307,7 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
         {% if g.folded %}<details class="folded"><summary>{{ g.folded }}</summary>{% endif %}
         <p class="targets">
         {%- for h in g.hosts -%}
-          <span class="target">{% for p in h.places %}<a class="mono" href="#{{ p.anchor }}">{{ p.label }}</a>{% if not loop.last %}, {% endif %}{% endfor %}{% if h.name %} <span class="muted">{{ h.name }}</span>{% endif %}{% if h.about %} <span class="muted">({{ h.about }})</span>{% endif %}{% for mark in h.marks %} <span class="flag">{{ mark }}</span>{% endfor %}</span>{% if not loop.last %} {% endif %}
+          <span class="target">{% for p in h.places %}<a class="mono" href="#{{ p.anchor }}">{{ p.label }}</a>{% if not loop.last %}, {% endif %}{% endfor %}{% if h.name %} <span class="muted">{{ h.name }}</span>{% endif %}{% if h.about %} <span class="muted">({{ h.about }})</span>{% endif %}{% if h.state %} <span class="flag">{{ h.state }}</span>{% endif %}{% if h.found %} <a class="flag" href="#since">{{ h.found }}</a>{% endif %}</span>{% if not loop.last %} {% endif %}
         {%- endfor -%}
         </p>
         {% if g.folded %}</details>{% endif %}
@@ -502,7 +503,7 @@ footer { max-width: 60rem; margin: 0 auto; padding: 1rem 2.5rem 2rem; color: var
       {% endif %}
       {% if f.kind %}<p class="kind">{{ f.kind }}</p>{% endif %}
       <h3>{{ f.heading }}</h3>
-      {% if f.action %}<p class="small"><span class="muted">{{ t('act_link') }}:</span> <a href="#{{ f.action[0] }}">{{ f.action[1] }}</a></p>{% endif %}
+      {% if f.action and f.action[0] %}<p class="small"><span class="muted">{{ t('act_link') }}:</span> <a href="#{{ f.action[0] }}">{{ f.action[1] }}</a></p>{% elif f.action %}<p class="small muted">{{ f.action[1] }}</p>{% endif %}
       {% if f.stored_title %}<p class="stored-title">{{ t('f_stored_title') }}: {{ f.stored_title }}</p>{% endif %}
       <dl class="meta">
         <dt>{{ t('f_priority') }}</dt><dd><strong>{{ f.priority }}</strong></dd>

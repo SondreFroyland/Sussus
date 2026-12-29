@@ -77,28 +77,41 @@ _EN: dict[str, str] = {
     "suppressed_count": "Suppressed by decision",
     # what to do (report/actions.py)
     "sec_actions": "What to do",
-    "act_all": "{actions} cover all {total} open findings.",
-    "act_some": "{actions} cover {covered} of the {total} open findings.",
-    "act_n": "{n} actions",
-    "act_one": "One action",
-    "act_seen": "{n} only say what was seen.",
-    "act_asked": "{n} are questions, below the list.",
+    "act_covers": "Actions: {n}. Open findings that they take care of: {covered} of {total}.",
+    "act_covers_later": "Actions: {n}. All of them come from what became known after the scan.",
+    "act_seen": "Findings that only say what was seen: {n}.",
+    "act_asked": "Questions, below the list: {n}.",
+    "act_kept": (
+        "Version matches on packages that the distribution keeps up to date: {n} ({hosts}). It "
+        "fixes them without a new version number, so the number says nothing. An update that is "
+        "missing stands under “{packages}”."
+    ),
+    "act_kept_article": (
+        "Not in the list of actions: this program is a package of the distribution, which fixes it "
+        "without a new version number. An update that it lacks is a finding of its own."
+    ),
     "act_later": (
-        "{n} findings that became known after the scan are in the list too, marked with the date."
+        "Findings that became known after the scan are in the list too, marked with the date: {n}."
     ),
     "act_later_only": (
-        "{n} more are only told of under “Found after the scan”: an update that came later, or a "
-        "program that has probably updated itself."
+        "Only told of under “Found after the scan”, as an update that came later, or a program "
+        "that has probably updated itself: {n}."
     ),
     "act_none": "No open finding asks for anything to be done.",
     "act_not_safe": (
         "That does not mean that the network is safe: the scan only finds what its checks look for."
     ),
     "act_intro": (
-        "The most urgent comes first. Hosts that are told the same stand together, and each links "
-        "to its finding."
+        "The most urgent comes first: known attacks and the chance of one weigh more than the "
+        "rating. “Exploited” means that attackers use the flaw somewhere, not that this host is "
+        "under attack. “Check first” means that the scan could not be sure. Hosts that are told "
+        "the same stand together, and each links to its finding."
     ),
-    "act_set_aside": "Not in the list, because a decision set them aside: {n} findings.",
+    "act_set_aside": "Findings that a decision set aside, and that are not in the list: {n}.",
+    "act_not_scanned": (
+        "Hosts that the scan did not get to, or did not finish, and that the list says nothing "
+        "of: {n}."
+    ),
     "act_gaps": (
         "The list can lack something on these hosts, because the scan did not get to the end "
         "there or could not judge all it read: {hosts}."
@@ -123,6 +136,12 @@ _EN: dict[str, str] = {
     ),
     "act_accept": 'sussus triage accept engagement.yaml FINDING_ID --reason "..."',
     "act_done": "Done since {date}:",
+    "act_gone": "No longer found, since {date}:",
+    "act_unseen": "Asked for in the scan of {date}, and not looked at this time:",
+    "act_unseen_note": (
+        "The host, the port or the login gave no answer, so this is still open as far as anybody "
+        "knows."
+    ),
     "act_done_all": "all {n} hosts",
     "act_done_some": "{n} of {of} hosts",
     # the rows
@@ -167,8 +186,19 @@ _EN: dict[str, str] = {
     "act_windows_check": (
         "Check that the current Windows updates are installed. It cannot be seen from the network."
     ),
+    "act_compare_packages": (
+        "Compare these packages with the distribution's advisories. Sussus could not compare the "
+        "installed version."
+    ),
+    "act_os_accepted": (
+        "A decision accepts that the support has ended. These findings about the host's own "
+        "packages are open: decide on them too, if the decision holds for them."
+    ),
     "act_windows_more": (
         "The updates alone do not settle this: the finding says what else to look at."
+    ),
+    "act_windows_look": (
+        "Sussus could not tell whether the host has the update: the finding says what to look for."
     ),
     "act_windows_ended": (
         "Support for this Windows has ended. Install the updates that were published until then, "
@@ -191,11 +221,38 @@ _EN: dict[str, str] = {
     "act_last_for_windows": (
         "Version 109 is the last one for this Windows. A newer one needs a later Windows."
     ),
+    "act_to_the_last": (
+        "Update to version 109, the last one for this Windows. A newer one needs a later Windows."
+    ),
+    "act_left": "That release has known flaws too: the finding tells of them.",
+    "act_left_used": (
+        "That release can still have flaws that are used in attacks: limit who and what can reach "
+        "the program too."
+    ),
+    "act_left_used_then": (
+        "That release can still have flaws that are used in attacks. {version} does not have "
+        "them: move on to it."
+    ),
+    "act_some_gone": (
+        "Install {version}: it does not have {n} of the {of} flaws that are used in attacks. No "
+        "release is known to fix the rest: limit who and what can reach the program, or remove it."
+    ),
+    "act_last_of_line": (
+        "Install {version} until you have moved on: it is the last release of that version line."
+    ),
+    "act_remove_old": (
+        "Remove this version when nothing needs it any more: its ordinary support has ended, and "
+        "version {newer} is installed too."
+    ),
+    "act_old_stays": "Then remove the old version: a new one is installed beside it.",
     "act_find_version": (
         "Sussus could not read the version, and known flaws in this program are used in attacks. "
         "Find out which version it is, and update it."
     ),
-    "act_move_on": ("Move on to {version} or later. This version gets no more security updates."),
+    "act_move_on": (
+        "Ordinary support for the installed version has ended: move on to {version} or later, or "
+        "remove the program."
+    ),
     "act_line": (
         "Update to {version} or later, on a version line that still gets security updates."
     ),
@@ -1351,26 +1408,41 @@ _NB: dict[str, str] = {
     "total": "Totalt",
     "suppressed_count": "Undertrykt etter beslutning",
     "sec_actions": "Dette bør gjøres",
-    "act_all": "{actions} dekker alle de {total} åpne funnene.",
-    "act_some": "{actions} dekker {covered} av de {total} åpne funnene.",
-    "act_n": "{n} tiltak",
-    "act_one": "Ett tiltak",
-    "act_seen": "{n} forteller bare hva som ble sett.",
-    "act_asked": "{n} er spørsmål, og står under listen.",
-    "act_later": ("{n} funn som er blitt kjent etter skanningen, er også med, merket med datoen."),
+    "act_covers": "Tiltak: {n}. Åpne funn som de tar seg av: {covered} av {total}.",
+    "act_covers_later": "Tiltak: {n}. Alle kommer av det som ble kjent etter skanningen.",
+    "act_seen": "Funn som bare forteller hva som ble sett: {n}.",
+    "act_asked": "Spørsmål, under listen: {n}.",
+    "act_kept": (
+        "Versjonstreff på pakker som distribusjonen holder oppdatert: {n} ({hosts}). Den retter "
+        "dem uten et nytt versjonsnummer, så nummeret sier ingenting. En oppdatering som mangler, "
+        "står under «{packages}»."
+    ),
+    "act_kept_article": (
+        "Ikke med i tiltakslisten: dette programmet er en pakke fra distribusjonen, som retter den "
+        "uten et nytt versjonsnummer. Mangler den en oppdatering, er det et eget funn."
+    ),
+    "act_later": (
+        "Funn som er blitt kjent etter skanningen, er også med i listen, merket med datoen: {n}."
+    ),
     "act_later_only": (
-        "{n} til er bare nevnt under «Funnet etter skanningen»: en oppdatering som kom senere, "
-        "eller et program som trolig har oppdatert seg selv."
+        "Bare nevnt under «Funnet etter skanningen», som en oppdatering som kom senere eller et "
+        "program som trolig har oppdatert seg selv: {n}."
     ),
     "act_none": "Ingen åpne funn ber om at noe blir gjort.",
     "act_not_safe": (
         "Det betyr ikke at nettverket er trygt: skanningen finner bare det kontrollene ser etter."
     ),
     "act_intro": (
-        "Det som haster mest, står først. Verter som får det samme rådet, står sammen, og hver av "
-        "dem lenker til funnet sitt."
+        "Det som haster mest, står først: kjente angrep og sjansen for et angrep teller mer enn "
+        "alvorlighetsgraden. «Utnyttes» betyr at angripere bruker sårbarheten et sted, ikke at "
+        "denne verten er under angrep. «Sjekk først» betyr at skanningen ikke kunne være sikker. "
+        "Verter som får det samme rådet, står sammen, og hver av dem lenker til funnet sitt."
     ),
-    "act_set_aside": "Ikke med i listen, fordi en beslutning har satt dem til side: {n} funn.",
+    "act_set_aside": "Funn som en beslutning har satt til side, og som ikke er med: {n}.",
+    "act_not_scanned": (
+        "Verter som skanningen ikke kom til, eller ikke ble ferdig med, og som listen ikke sier "
+        "noe om: {n}."
+    ),
     "act_gaps": (
         "Listen kan mangle noe på disse vertene, fordi skanningen ikke kom til slutten der eller "
         "ikke kunne vurdere alt den leste: {hosts}."
@@ -1396,6 +1468,12 @@ _NB: dict[str, str] = {
     ),
     "act_accept": 'sussus triage accept engagement.yaml FUNN_ID --reason "..."',
     "act_done": "Gjort siden {date}:",
+    "act_gone": "Ikke funnet lenger, siden {date}:",
+    "act_unseen": "Listen fra skanningen {date} ba om dette, og denne gangen ble det ikke sett på:",
+    "act_unseen_note": (
+        "Verten, porten eller innloggingen svarte ikke, så så langt noen vet, er dette fortsatt "
+        "åpent."
+    ),
     "act_done_all": "alle {n} vertene",
     "act_done_some": "{n} av {of} verter",
     "act_packages": "Installer pakkeoppdateringene",
@@ -1444,8 +1522,19 @@ _NB: dict[str, str] = {
     "act_windows_check": (
         "Sjekk at de siste Windows-oppdateringene er installert. Det kan ikke ses fra nettverket."
     ),
+    "act_compare_packages": (
+        "Sammenlign disse pakkene med sikkerhetsmeldingene fra distribusjonen. Sussus kunne ikke "
+        "sammenligne den installerte versjonen."
+    ),
+    "act_os_accepted": (
+        "En beslutning godtar at støtten er slutt. Disse funnene om vertens egne pakker er åpne: "
+        "ta en beslutning om dem også, hvis den gjelder for dem."
+    ),
     "act_windows_more": (
         "Oppdateringene alene avgjør ikke dette: funnet sier hva mer du må se på."
+    ),
+    "act_windows_look": (
+        "Sussus kunne ikke se om verten har oppdateringen: funnet sier hva du skal se etter."
     ),
     "act_windows_ended": (
         "Støtten for denne Windows-versjonen er slutt. Installer oppdateringene som kom ut før "
@@ -1468,12 +1557,39 @@ _NB: dict[str, str] = {
     "act_last_for_windows": (
         "Versjon 109 er den siste for denne Windows-versjonen. En nyere krever en nyere Windows."
     ),
+    "act_to_the_last": (
+        "Oppdater til versjon 109, den siste for denne Windows-versjonen. En nyere krever en nyere "
+        "Windows."
+    ),
+    "act_left": "Også den utgaven har kjente sårbarheter: funnet forteller om dem.",
+    "act_left_used": (
+        "Den utgaven kan fortsatt ha sårbarheter som brukes i angrep: begrens også hvem og hva som "
+        "når programmet."
+    ),
+    "act_left_used_then": (
+        "Den utgaven kan fortsatt ha sårbarheter som brukes i angrep. {version} har dem ikke: gå "
+        "videre til den."
+    ),
+    "act_some_gone": (
+        "Installer {version}: den har ikke {n} av de {of} sårbarhetene som brukes i angrep. Ingen "
+        "kjent utgave retter resten: begrens hvem og hva som når programmet, eller fjern det."
+    ),
+    "act_last_of_line": (
+        "Installer {version} til du har gått videre: det er den siste utgaven av den "
+        "versjonslinjen."
+    ),
+    "act_remove_old": (
+        "Fjern denne versjonen når ingenting trenger den lenger: den ordinære støtten er slutt, og "
+        "versjon {newer} er også installert."
+    ),
+    "act_old_stays": "Fjern så den gamle versjonen: en ny blir installert ved siden av den.",
     "act_find_version": (
         "Sussus kunne ikke lese versjonen, og kjente sårbarheter i dette programmet brukes i "
         "angrep. Finn ut hvilken versjon det er, og oppdater det."
     ),
     "act_move_on": (
-        "Gå over til {version} eller nyere. Denne versjonen får ikke flere sikkerhetsoppdateringer."
+        "Den ordinære støtten for den installerte versjonen er slutt: gå over til {version} eller "
+        "nyere, eller fjern programmet."
     ),
     "act_line": (
         "Oppdater til {version} eller nyere, i en versjonslinje som fortsatt får "

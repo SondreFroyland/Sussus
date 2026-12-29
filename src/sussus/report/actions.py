@@ -4,9 +4,9 @@ The report has one article per finding. Who gets it asks what to do, on which ma
 what comes first. Seven hundred missing package updates on eight hosts are one action.
 
 ``build_actions`` puts every open finding in exactly one place: in one group of one action, among
-the questions ("is this meant?"), or among those that only say what was seen. A group is the
-hosts that are told the same and have the same mark, so that a row never calls five hosts urgent
-when two of them are.
+the questions ("is this meant?"), among the version matches on packages that a distribution keeps
+up to date, or among those that only say what was seen. A group is the hosts that are told the
+same and have the same mark, so that a row never calls five hosts urgent when two of them are.
 
 Everything comes from ``ReportData``: nothing is read from the store, from the vulnerability
 database or from a host. An action's ``key`` stays the same from scan to scan.
@@ -18,7 +18,6 @@ import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
-from ipaddress import ip_address
 from typing import Any, Final, Literal
 
 from sussus.discovery.cpe import product_family
@@ -43,16 +42,18 @@ from sussus.matching.versions import compare
 from sussus.matching.windows import EOL_PLUGIN_ID as WINDOWS_EOL_PLUGIN_ID
 from sussus.matching.windows import KEV_OTHER_PLUGIN_ID, KEV_PLUGIN_ID
 from sussus.matching.windows import VIA_PLUGIN_ID as WINDOWS_VERSION_PLUGIN_ID
-from sussus.matching.windows_missing import DOTNET_PLUGIN_ID, UPDATE_PLUGIN_ID
+from sussus.matching.windows_missing import DOTNET_PLUGIN_ID, NEEDS_MORE, UPDATE_PLUGIN_ID
 from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
 from sussus.matching.windows_programs import PROGRAMS, Program
 from sussus.matching.windows_settings import subject as setting_of
 from sussus.report.diff import Change, DiffEntry
+from sussus.report.gaps import by_address
 from sussus.report.i18n import t
 from sussus.report.model import PRODUCT_PLUGIN_ID, ReportData, ReportFinding
-from sussus.report.packages import only_the_kernel, upgrade_command
+from sussus.report.packages import is_kernel, only_the_kernel, unknown_status, upgrade_command
 from sussus.ssh.checks import CONFIG_PLUGIN_IDS as LOGIN_CHECKS
 from sussus.ssh.inventory import LOGGED_IN, SshHostResult
+from sussus.ssh.parse import Package
 from sussus.ssh.windows_settings import SETTINGS_PLUGIN_IDS
 from sussus.watch.compare import Found
 from sussus.watch.steps import Doubt, HostFacts, Step, versions_read
@@ -75,6 +76,8 @@ OPENSSH_WINDOWS = f"{PROGRAM}openssh-windows"
 # Not actions.
 SEEN = "seen"
 QUESTION = "question"
+KEPT = "kept"  # a match on the version of a package that its distribution keeps up to date
+_NO_ACTION = frozenset({SEEN, QUESTION, KEPT})
 
 # What is done to the whole host, whatever port showed it.
 _WHOLE_HOST = frozenset({PACKAGES, PACKAGES_OPEN, WINDOWS_UPDATES, OPERATING_SYSTEM, SELF_UPDATING})
@@ -125,6 +128,9 @@ _NO_QUESTION = frozenset({"portainer-setup-locked"})
 # 7 and Server 2008 R2, Server 2012, 8.1 and Server 2012 R2.
 _ENDED_WITH_109 = frozenset({"edge", "webview2", "chrome"})
 _OLD_WINDOWS = frozenset({7601, 9200, 9600})
+_LAST = "109"
+# Runtimes whose version lines are installed beside each other: a newer one leaves the old.
+_BESIDE = frozenset({"dotnet", "java", "python"})
 
 _BY_KEY: Final[Mapping[str, Program]] = {p.key: p for p in PROGRAMS}
 _RATED = (
@@ -136,6 +142,9 @@ _RATED = (
     Severity.INFO,
 )
 _NAMED = 3  # packages beside a host
+_OS_ENDED = (OS_EOL_PLUGIN_ID, WINDOWS_EOL_PLUGIN_ID)
+_ENDED = " is end-of-life"
+NAMED_SOURCES = "named_sources"  # in a login's ``matching`` record
 
 # Titles and advice of matching/distro.py, eol.py and program_findings.py.
 _CYCLE = re.compile(r"^(.+) (\S+) is end-of-life$")
@@ -165,7 +174,8 @@ _BY_PRODUCT: Final[Mapping[str, str]] = _table_names()
 class Place:
     """One place on a host: the host itself, a port or a web application."""
 
-    label: str
+    label: str  # the host's address alone when the action has one place there
+    full: str  # the same from scan to scan: "10.0.0.9:6379"
     port: int | None
     proto: str  # "" for the host itself, and for a web application
     web_target: str
@@ -180,6 +190,7 @@ class HostRow:
     host: str
     hostname: str
     about: str  # its release, its packages or its programs, where the action does not say it
+    line: str  # the version line in Windows' list of programs: "17", "2019 GDR"
     state: State
     places: tuple[Place, ...]  # most urgent first
 
@@ -234,13 +245,22 @@ class Question:
 
 
 @dataclass(frozen=True, slots=True)
-class Done:
-    """What the earlier scan asked for and this one does not, because it was put right."""
+class Past:
+    """What the earlier scan asked for and this one does not: because it was put right, or
+    because this scan did not look there."""
 
     key: str
     name: str
     hosts: tuple[str, ...]
     of: int  # how many hosts had it
+    severity: Severity  # the highest one, then
+    exploited: bool
+    finding_ids: Mapping[str, tuple[str, ...]]  # the earlier scan's, by host
+
+    @property
+    def weakness(self) -> bool:
+        """Whether the name says what was wrong, and not what to do."""
+        return self.key.startswith(CHECK) and self.key.removeprefix(CHECK) not in LOGIN_CHECKS
 
 
 @dataclass(frozen=True, slots=True)
@@ -248,7 +268,10 @@ class ActionList:
     actions: tuple[Action, ...]
     questions: tuple[Question, ...]
     seen: tuple[ReportFinding, ...]  # the open findings that ask for nothing
-    done: tuple[Done, ...]
+    # And the matches on the version of a distribution's own package.
+    kept: tuple[ReportFinding, ...]
+    done: tuple[Past, ...]
+    not_retested: tuple[Past, ...]  # still open as far as anybody knows
     # Findings made after the scan: how many are in the list, and how many are only told of
     # in the section about them.
     later: int = 0
@@ -266,9 +289,9 @@ class ActionList:
 def _record_facts(
     host: Host, record: Mapping[str, Any] | None, components: Iterable[ComponentSeen]
 ) -> HostFacts:
-    """What ``sussus watch`` knows of a host, from a scan's own record of it. The record does
-    not say which packages the distribution's advisories name: those that matching set
-    aside are left out, and that a package is the distribution's own shows in its release."""
+    """What ``sussus watch`` knows of a host, from a scan's own record of it. A record from
+    before 2026-12-29 does not say which packages the distribution's advisories name: then all
+    but those that matching set aside may be (``_Side.by_packages``)."""
     facts = HostFacts(
         services={(s.proto, s.port): s for s in host.services},
         versions=versions_read(host.address, components),
@@ -278,10 +301,15 @@ def _record_facts(
     login = SshHostResult.load(dict(record))
     matching = _dict(record.get("matching"))
     unchecked = {str(name) for name in matching.get("unchecked_sources") or []}
-    names = {name for p in login.packages for name in (p.name, p.source)}
+    named = matching.get(NAMED_SOURCES)
+    names = named if isinstance(named, list) else [n for p in login.packages for n in _names(p)]
     facts.login = login
-    facts.match = HostMatch(data=matching.get("data") is True, covered=names - unchecked)
+    facts.match = HostMatch(data=matching.get("data") is True, covered={*names} - unchecked)
     return facts
+
+
+def _names(package: Package) -> tuple[str, str]:
+    return package.name, package.source
 
 
 def _dict(value: object) -> dict[str, Any]:
@@ -301,13 +329,14 @@ class _Side:
     ) -> None:
         self.hosts = {host.address: host for host in hosts}
         self.records = {str(record.get("host")): record for record in records}
-        self.linux_ended: set[str] = set()
-        self.windows_ended: set[str] = set()
+        # Out of support, a decision or not: host -> the release.
+        self.linux_ended: dict[str, str] = {}
+        self.windows_ended: dict[str, str] = {}
         for f in findings:
             if f.plugin_id == OS_EOL_PLUGIN_ID:
-                self.linux_ended.add(f.host)
+                self.linux_ended[f.host] = f.title.removesuffix(_ENDED)
             elif f.plugin_id == WINDOWS_EOL_PLUGIN_ID:
-                self.windows_ended.add(f.host)
+                self.windows_ended[f.host] = f.title.removesuffix(_ENDED)
         self._components = components
         self._program_checks = program_checks
         self._facts: dict[str, HostFacts] = {}
@@ -353,13 +382,16 @@ class _Side:
         facts = self.facts(f.host)
         if facts is None:
             return ""
-        if facts.decided_by_packages(f):
-            # The package is in the state its distribution keeps it in: when one is missing,
-            # that is a finding of its own. After the end of support nobody keeps it.
-            return OPERATING_SYSTEM if f.host in self.linux_ended else SEEN
-        if facts.packaged(f) and not facts.package_list:
-            return PACKAGES
-        return ""  # with a login: in a container, or from another repository
+        decided = facts.decided_by_packages(f)
+        if not decided and (facts.package_list or not facts.packaged(f)):
+            return ""  # with a login: in a container, or from another repository
+        if f.host in self.linux_ended:
+            return OPERATING_SYSTEM  # after the end of support nobody keeps the package
+        # The package is in the state its distribution keeps it in: when an update is missing,
+        # that is a finding of its own. An older record does not say that the distribution's
+        # advisories name it, and it may come from another repository.
+        matching = _dict(self.records.get(f.host, {}).get("matching"))
+        return KEPT if decided and isinstance(matching.get(NAMED_SOURCES), list) else PACKAGES
 
 
 def _program_key(f: Finding) -> Subject:
@@ -413,6 +445,7 @@ class _Part:
     command: str = ""
     notes: tuple[str, ...] = ()
     about: tuple[str, ...] = ()
+    lines: tuple[str, ...] = ()  # of the program, in Windows' list
 
     @property
     def mark(self) -> Mark:
@@ -462,7 +495,7 @@ class _Builder:
         since = self.report.since
         for one in since.found if since is not None else ():
             finding = _after_the_scan(one)
-            if finding is None or self.side.subject(finding) in (SEEN, QUESTION):
+            if finding is None or self.side.subject(finding) in _NO_ACTION:
                 self.later_only += 1
                 continue
             self.later += 1
@@ -495,6 +528,11 @@ class _Builder:
     def _packages(self, host: str, items: list[_Item]) -> list[_Part]:
         record = self.side.records.get(host, {})
         matching = _dict(record.get("matching"))
+        # No command answers whether an update is missing.
+        if unknown := tuple(i for i in items if unknown_status(i.finding)):
+            rest = self._packages(host, left) if (left := _without(items, unknown)) else []
+            text, about = self.t("act_compare_packages"), self._package_names(unknown)
+            return [_Part(PACKAGES, host, "find", text, unknown, about=about), *rest]
         packages = [i for i in items if i.finding.plugin_id == PACKAGE_PLUGIN_ID]
         reboot = [i for i in items if i.finding.plugin_id == REBOOT_PLUGIN_ID]
         if not packages and not reboot:
@@ -506,7 +544,7 @@ class _Builder:
             ordered = (*reboot, *(i for i in items if i not in reboot))  # it links to the restart
             return [_Part(PACKAGES, host, "update", self.t("act_restart"), ordered)]
         command, _ = upgrade_command(str(fmt or ""), str(matching.get("release") or ""))
-        restart = reboot or any(kernel and _package(i) == kernel for i in packages)
+        restart = reboot or any(is_kernel(title, kernel, fmt) for title in titles)
         notes = []
         if command.startswith("apt-get"):
             notes.append(self.t("act_kept_back"))
@@ -522,23 +560,36 @@ class _Builder:
             (UPSTREAM_PLUGIN_ID, self.t("act_upstream")),
         ):
             if mine := tuple(i for i in items if i.finding.plugin_id == plugin_id):
-                names = tuple(dict.fromkeys(filter(None, map(_package, mine))))
-                about = names[:_NAMED]
-                if more := len(names) - _NAMED:
-                    about = (*about, self.t("since_more", n=more)) if more > 0 else about
+                about = self._package_names(mine)
                 parts.append(_Part(PACKAGES_OPEN, host, "follow", text, mine, about=about))
         return parts
+
+    def _package_names(self, items: Iterable[_Item]) -> tuple[str, ...]:
+        names = tuple(dict.fromkeys(filter(None, map(_package, items))))
+        more = len(names) - _NAMED
+        return (*names[:_NAMED], self.t("since_more", n=more)) if more > 0 else names
 
     # Windows.
 
     def _windows(self, host: str, items: list[_Item]) -> list[_Part]:
-        return [_Part(WINDOWS_UPDATES, host, "update", self._windows_text(host, items), (*items,))]
+        # The host has the update for these, and Microsoft asks for a setting or the like too.
+        asked = {advice for _, advice in NEEDS_MORE.values()}
+        more = tuple(i for i in items if i.finding.remediation in asked)
+        parts = []
+        if rest := _without(items, more):
+            text = self._windows_text(host, rest)
+            parts.append(_Part(WINDOWS_UPDATES, host, "update", text, (*rest,)))
+        if more:
+            parts.append(_Part(WINDOWS_UPDATES, host, "update", self.t("act_windows_more"), more))
+        return parts
 
     def _windows_text(self, host: str, items: list[_Item]) -> str:
-        if host in self.side.windows_ended:
-            return self.t("act_windows_ended")
         # What the login read goes before what became known later: "at least" holds for both.
         own = [i for i in items if i.finding.plugin_id in (UPDATE_PLUGIN_ID, DOTNET_PLUGIN_ID)]
+        if host in self.side.windows_ended:
+            waits = any("waits for a restart" in i.finding.remediation for i in own)
+            first = f"{self.t('act_windows_restart')} " if waits else ""
+            return first + self.t("act_windows_ended")
         read = [i for i in own if i.found is None] or own
         fixes = [fix_of(i.finding) for i in read]
         if fixes and all(key == "windows_restart" for key, _ in fixes) and len(own) == len(items):
@@ -550,13 +601,16 @@ class _Builder:
             return self.t("act_windows")
         matching = _dict(self.side.records.get(host, {}).get("matching"))
         judged = _dict(matching.get("updates")).get("checked")
-        return self.t("act_windows_more" if judged else "act_windows_check")
+        return self.t("act_windows_look" if judged else "act_windows_check")
 
     def _operating_system(self, host: str, items: list[_Item]) -> list[_Part]:
-        titles = (i.finding.title for i in items if i.finding.plugin_id != MATCH_PLUGIN_ID)
-        ended = [title.removesuffix(" is end-of-life") for title in titles]
-        text = self.t("act_os_advice")
-        return [_Part(OPERATING_SYSTEM, host, "move", text, (*items,), about=tuple(ended[:1]))]
+        ended = [i.finding for i in items if i.finding.plugin_id in _OS_ENDED]
+        side, text = self.side, self.t("act_os_advice")
+        release = side.linux_ended.get(host) or side.windows_ended.get(host)
+        about = (release or ended[0].title.removesuffix(_ENDED),) if release or ended else ()
+        # A decision holds for the finding it is about, and these are open.
+        notes = () if ended else (self.t("act_os_accepted"),)
+        return [_Part(OPERATING_SYSTEM, host, "move", text, (*items,), notes=notes, about=about)]
 
     def _ssh(self, host: str, items: list[_Item]) -> list[_Part]:
         by_port: dict[int | None, list[_Item]] = {}
@@ -614,11 +668,16 @@ class _Builder:
                 shown = f.matched.version if f.matched is not None else ""
                 ports.setdefault((f.proto, f.port, shown), []).append(item)
         parts: list[_Part] = []
+        # Two SQL Servers on one host, or two versions of Java: which one is told what.
+        several = len({*judged, *listed}) > 1 or bool(ports)
         for line, some in listed.items():
-            mine = self._in_the_list(key, host, some, judged.get(line, {}), used)
-            # Two SQL Servers on one host: which one is told what.
-            named = len(listed) > 1 and bool(line)
-            parts += [replace(p, about=(line,)) if named and not p.about else p for p in mine]
+            one = judged.get(line, {})
+            newer = self._newer_beside(key, line, judged)
+            kinds = " + ".join(str(kind) for kind in one.get("old_processors") or [])
+            which = " ".join(filter(None, (line if several else "", kinds)))
+            for part in self._in_the_list(key, host, some, one, newer, used):
+                named = part.about or ((which,) if which else ())
+                parts.append(replace(part, about=named, lines=(line,) if line else ()))
         # An end of life on a port says no version: it belongs with what the port shows.
         for place, some in _with_versions(ports).items():
             parts += self._on_a_port(key, host, some, place)
@@ -630,9 +689,25 @@ class _Builder:
         ones = map(_dict, _dict(matching.get("programs")).get("judged") or [])
         return {str(one.get("line")): one for one in ones if one.get("program") == key}
 
+    def _newer_beside(self, key: Subject, line: str, judged: Mapping[str, dict[str, Any]]) -> str:
+        """The newest version line of a runtime that the host has too, and that still gets
+        updates: then the old one is what is left to remove."""
+        if key.removeprefix(PROGRAM) not in _BESIDE:
+            return ""
+        kept = [other for other, one in judged.items() if one.get("support") == "supported"]
+        later = [other for other in kept if compare(other, line) == 1]
+        return max(later, key=_by_number, default="")
+
     def _in_the_list(
-        self, key: Subject, host: str, items: list[_Item], one: dict[str, Any], used: bool
+        self,
+        key: Subject,
+        host: str,
+        items: list[_Item],
+        one: dict[str, Any],
+        newer: str,
+        used: bool,
     ) -> list[_Part]:
+        """``one``: what the login's record says of the version line."""
         program = _BY_KEY.get(key.removeprefix(PROGRAM))
         ended = [i for i in items if i.finding.plugin_id in (PROGRAM_EOL_PLUGIN_ID, EOL_PLUGIN_ID)]
         none = [i for i in items if i.finding.plugin_id == PROGRAM_NO_UPDATE_PLUGIN_ID]
@@ -645,9 +720,11 @@ class _Builder:
         else:
             ended += seen_on_port
         if program is not None and program.key in _ENDED_WITH_109 and self._old_windows(host):
-            text = self.t("act_last_for_windows")
-            return [_Part(key, host, "move", text, (*items,))]
+            older = any(compare(str(v), _LAST) == -1 for v in one.get("versions") or [])
+            text = self.t("act_to_the_last" if older else "act_last_for_windows")
+            return [_Part(key, host, "update" if older else "move", text, (*items,))]
         fix, text = self._fix([i for i in fixes if program_of(i.finding) is not None])
+        text += self._left_in(one, fix)
         if program is not None and program.updates_itself and not used and not ended:
             name = f"{program.name} {fix[1]}" if fix and fix[0] == "at_least" else program.name
             return [
@@ -657,8 +734,24 @@ class _Builder:
         if none:
             parts.append(_Part(key, host, "follow", self._no_update(one), (*none,)))
         way_on = next((w for i in ended if (w := _way_on(i.finding))), "")
-        parts += self._fix_and_move(key, host, fixes, ended, fix, text, way_on)
+        last = str(one.get("last_of_line") or "")
+        parts += self._fix_and_move(key, host, fixes, ended, fix, text, way_on, newer, last)
         return parts
+
+    def _left_in(self, one: Mapping[str, Any], fix: tuple[str, str] | None) -> str:
+        """That the release the finding asks for has known flaws too. ``fix`` can be from a
+        finding made after the scan, which the login's record says nothing of."""
+        advice = _dict(one.get("advice"))
+        version = str(advice.get("version") or "")
+        if fix is None or not version or version not in fix[1] or advice.get("later_than"):
+            return ""
+        used = int(one.get("exploited") or 0) - int(advice.get("exploited") or 0)
+        then = _dict(advice.get("then"))
+        if used > 0 and int(then.get("exploited") or 0) >= used:
+            return f" {self.t('act_left_used_then', version=then.get('version'))}"
+        if used > 0:
+            return f" {self.t('act_left_used')}"
+        return f" {self.t('act_left')}" if advice.get("left") else ""
 
     def _fix(self, items: Iterable[_Item]) -> tuple[tuple[str, str] | None, str]:
         """The fix that takes care of the most, and what to say."""
@@ -681,35 +774,58 @@ class _Builder:
         fix: tuple[str, str] | None,
         text: str,
         way_on: str,
+        newer: str = "",
+        last: str = "",
     ) -> list[_Part]:
         """This week's fix and then the project. One of them when the fix is on a line that
-        still gets updates, or when no release of the ended line fixes the flaws."""
+        still gets updates, or when no release of the ended line fixes the flaws. ``newer``: a
+        later line that is installed already. ``last``: the ended line's last release, for a
+        program that stays on it until what needs it has been changed."""
         if not ended:
             return [_Part(key, host, "update", text, (*fixes,))] if fixes else []
-        move = self._move_on(way_on)
+        move = self._move_on(way_on, newer)
+        if last and fixes:
+            return [
+                _Part(key, host, "update", self.t("act_last_of_line", version=last), (*fixes,)),
+                _Part(key, host, "move", move, (*ended,)),
+            ]
+        if last:
+            move += f" {self.t('act_last_of_line', version=last)}"
         if not fixes:
             return [_Part(key, host, "move", move, (*ended,))]
         if fix is None or fix[0] == "later_than":
             return [_Part(key, host, "move", move, (*fixes, *ended))]
         if way_on and _reaches(fix[1], way_on):
+            if newer:
+                return [_Part(key, host, "move", move, (*fixes, *ended))]
+            beside = key.removeprefix(PROGRAM) in _BESIDE
+            text += f" {self.t('act_old_stays')}" if beside else ""
             return [_Part(key, host, "update", text, (*fixes, *ended))]
         return [
             _Part(key, host, "update", text, (*fixes,)),
             _Part(key, host, "move", move, (*ended,)),
         ]
 
-    def _move_on(self, way_on: str) -> str:
+    def _move_on(self, way_on: str, newer: str) -> str:
+        if newer:
+            return self.t("act_remove_old", newer=newer)
         return (
             self.t("act_move_on", version=way_on) if way_on else _sentence(self.t("fix_supported"))
         )
 
     def _no_update(self, one: dict[str, Any]) -> str:
-        """No release fixes every exploited flaw, but one may fix those that are."""
+        """No release fixes every exploited flaw, but one may fix those that are, or some."""
         used = int(one.get("exploited") or 0) or len(one.get("possible_exploited") or [])
+        some, version = 0, ""
         for there, key in (("advice", "wprog_update"), ("later", "wprog_move_line")):
             release = _dict(one.get(there))
-            if used and release.get("exploited") == used:
+            gone = int(release.get("exploited") or 0)
+            if used and gone == used:
                 return self.t(key, version=release.get("version"))
+            if gone > some:
+                some, version = gone, str(release.get("version"))
+        if some:
+            return self.t("act_some_gone", version=version, n=some, of=used)
         return _sentence(self.t("fix_not_released"))
 
     def _old_windows(self, host: str) -> bool:
@@ -761,11 +877,16 @@ def _with_versions(
     return out
 
 
+def _without(items: Iterable[_Item], some: Iterable[_Item]) -> list[_Item]:
+    ids = {i.finding.id for i in some}
+    return [i for i in items if i.finding.id not in ids]
+
+
 def _package(item: _Item) -> str:
     title = item.finding.title
     if (name := finding_package(title)) is not None:
         return name
-    # "Exploited, no update yet: linux (installed 6.1.94-1)"
+    # "Exploited, no update yet: linux (installed 6.1.94-1)", "Security update status unknown: "
     return title.partition(": ")[2].partition(" (")[0]
 
 
@@ -852,7 +973,8 @@ def _merged(parts: Iterable[_Part]) -> list[_Part]:
         else:
             items = sorted((*kept.items, *part.items), key=lambda i: i.rank)
             about = tuple(sorted({*kept.about, *part.about}, key=_by_number))
-            out[same] = replace(kept, items=tuple(items), about=about)
+            lines = tuple(sorted({*kept.lines, *part.lines}, key=_by_number))
+            out[same] = replace(kept, items=tuple(items), about=about, lines=lines)
     return list(out.values())
 
 
@@ -863,35 +985,37 @@ def _by_number(text: str) -> tuple[tuple[int, str], ...]:
     )
 
 
-def _by_address(part: _Part) -> tuple[int, int, str]:
-    try:
-        address = ip_address(part.host)
-    except ValueError:
-        return 0, 0, part.host
-    return address.version, int(address), ""
+type _Where = tuple[str, int | None, str]  # protocol, port and web application
 
 
-def _places(part: _Part) -> tuple[Place, ...]:
-    """Each place once, with its most urgent finding: the first of its own. What a login
-    read, and what is done to the whole host, has the host as its place."""
-    by_place: dict[tuple[str, int | None, str], list[_Item]] = {}
+def _where(part: _Part, f: Finding) -> _Where:
+    """What a login read, and what is done to the whole host, has the host as its place."""
+    if part.key not in _WHOLE_HOST and not f.via.startswith("ssh:"):
+        if f.web_target:
+            return "", None, f.web_target
+        if f.port is not None:
+            return f.proto, f.port, ""
+    return "", None, ""
+
+
+def _places(part: _Part, alone: bool) -> tuple[Place, ...]:
+    """Each place once, with its most urgent finding: the first of its own. ``alone``: the
+    whole action has one place on the host."""
+    by_place: dict[_Where, list[_Item]] = {}
     for item in part.items:
-        f = item.finding
-        where = ("", None, f.web_target) if f.web_target else (f.proto, f.port, "")
-        if part.key in _WHOLE_HOST or f.via.startswith("ssh:"):
-            where = ("", None, "")
-        by_place.setdefault(where, []).append(item)
-    alone, places = len(by_place) == 1, []
+        by_place.setdefault(_where(part, item.finding), []).append(item)
+    places = []
     for (proto, port, web_target), some in by_place.items():
         f = some[0].finding
         named = {i.finding.only_at for i in some}
-        label = part.host
-        if not alone and proto + web_target:
-            label = _place_label(f) + (named.pop() if len(named) == 1 else "")
+        full = part.host
+        if proto + web_target:
+            full = _place_label(f) + (named.pop() if len(named) == 1 else "")
         later = [i for i in some if i.found is not None]
         places.append(
             Place(
-                label=label,
+                label=part.host if alone else full,
+                full=full,
                 port=port,
                 proto=proto,
                 web_target=web_target,
@@ -915,12 +1039,14 @@ def _rank(parts: Iterable[_Part]) -> tuple[tuple[float, int], int]:
 def build_actions(report: ReportData) -> ActionList:
     builder = _Builder(report)
     by_subject: dict[Subject, dict[str, list[_Item]]] = {}
-    seen, asked = [], []
+    seen, kept, asked = [], [], []
     where = {item.finding.id: item for item in report.findings}
     for item in builder.items():
         subject = builder.side.subject(item.finding)
         if subject == SEEN:
             seen.append(where[item.finding.id])
+        elif subject == KEPT:
+            kept.append(where[item.finding.id])
         elif subject == QUESTION:
             asked.append(item)
         else:
@@ -930,7 +1056,10 @@ def build_actions(report: ReportData) -> ActionList:
             items.sort(key=lambda i: i.rank)  # what was found after the scan is among them
     earlier = _Earlier(report, builder)
     rows: dict[str, dict[_GroupKey, list[_Part]]] = {}
+    spots: dict[tuple[str, str], set[_Where]] = {}  # an action's places on a host
     for part in _merged(builder.parts(by_subject)):
+        there = {_where(part, item.finding) for item in part.items}
+        spots.setdefault((part.key, part.host), set()).update(there)
         group = (part.kind, part.mark, part.advice, part.command, part.notes)
         rows.setdefault(part.key, {}).setdefault(group, []).append(part)
 
@@ -947,7 +1076,10 @@ def build_actions(report: ReportData) -> ActionList:
         name = _name(builder, key, items, {kind for (kind, *_), _ in ordered})
         groups = []
         for (kind, (severity, exploited, check_first), advice, command, notes), parts in ordered:
-            told = [_host_row(earlier, builder.side, p) for p in sorted(parts, key=_by_address)]
+            told = [
+                _host_row(earlier, builder.side, p, len(spots[p.key, p.host]) == 1)
+                for p in sorted(parts, key=lambda p: by_address(p.host))
+            ]
             mark = (severity, exploited, check_first)
             groups.append(Group(kind, advice, command, notes, *mark, tuple(told)))
         actions.append(Action(key, name, tuple(groups)))
@@ -955,21 +1087,23 @@ def build_actions(report: ReportData) -> ActionList:
         tuple(actions),
         _questions(asked),
         tuple(seen),
-        earlier.done(),
+        tuple(kept),
+        *earlier.past(),
         builder.later,
         builder.later_only,
     )
 
 
-def _host_row(earlier: _Earlier, side: _Side, part: _Part) -> HostRow:
+def _host_row(earlier: _Earlier, side: _Side, part: _Part, alone: bool) -> HostRow:
     host = side.hosts.get(part.host)
     names = [name for i in part.items if (name := i.finding.hostname)]
     return HostRow(
         host=part.host,
         hostname=names[0] if names else next(iter(host.hostnames if host else ()), ""),
         about=", ".join(part.about),
+        line=", ".join(part.lines),
         state=earlier.state(part),
-        places=_places(part),
+        places=_places(part, alone),
     )
 
 
@@ -982,8 +1116,9 @@ def _questions(items: list[_Item]) -> tuple[Question, ...]:
             plugin_id,
             name,
             tuple(
-                Place(_place_label(f) + f.only_at, f.port, f.proto, f.web_target, (f.id,))
+                Place(label, label, f.port, f.proto, f.web_target, (f.id,))
                 for f in findings
+                for label in (_place_label(f) + f.only_at,)
             ),
         )
         for (plugin_id, name), findings in by_name.items()
@@ -997,9 +1132,11 @@ def _name(builder: _Builder, key: Subject, items: Sequence[_Item], kinds: Iterab
         plugin_id = key.removeprefix(CHECK)
         if plugin_id in LOGIN_CHECKS:
             return builder.t(f"act_name_{plugin_id}")
-        # Two checks of one weakness share a row, which has the name of the one in its key.
-        own = next((i.name for i in items if i.finding.plugin_id == plugin_id), items[0].name)
-        return builder.report.check_names.get(plugin_id, own)
+        # Two checks of one weakness share a row. The network's name holds for every server,
+        # the one of a setting that a login read for Windows alone.
+        by_network = (i for i in items if i.finding.plugin_id not in SETTINGS_PLUGIN_IDS)
+        one = next(by_network, items[0])
+        return builder.report.check_names.get(one.finding.plugin_id, one.name)
     some = set(kinds)
     how = next((kind for kind in ("update", "find", "move") if kind in some), "follow")
     return builder.t(f"act_{how}", name=_program_name(builder, key, items))
@@ -1060,7 +1197,7 @@ class _Earlier:
             report.program_checks,
         )
         for f, entry in entries:
-            if (subject := self._side.subject(f)) not in (SEEN, QUESTION):
+            if (subject := self._side.subject(f)) not in _NO_ACTION:
                 self._asked.setdefault(subject, {}).setdefault(f.host, []).append(entry)
 
     def state(self, part: _Part) -> State:
@@ -1078,30 +1215,52 @@ class _Earlier:
             return "first_login"
         return "new"
 
-    def done(self) -> tuple[Done, ...]:
-        """The hosts where nothing is left of an action, and ``diff`` says that it was put
-        right. A host that was down, or that the data now says something else of, is not one."""
+    def past(self) -> tuple[tuple[Past, ...], tuple[Past, ...]]:
+        """The hosts where nothing is left of an action: because ``diff`` says that it was put
+        right, and because this scan did not look (the host was down, or the port or the login
+        gave no answer). What the data now says something else of is neither."""
         side, still = self._builder.side, set()
         for item in self._builder.report.all_findings():  # a decision does not put it right
             still.add((side.subject(item.finding), item.finding.host))
-        out = []
+
+        def put_right(entries: list[DiffEntry]) -> bool:
+            closed = all(e.change is Change.CLOSED for e in entries)
+            return closed and any(e.reason in FIXED for e in entries)
+
+        def not_looked_at(entries: list[DiffEntry]) -> bool:
+            return any(e.change is Change.NOT_RETESTED for e in entries)
+
+        out: tuple[list[Past], list[Past]] = ([], [])
         for subject, hosts in self._asked.items():
-            put_right = tuple(
-                host
-                for host, entries in hosts.items()
-                if (subject, host) not in still
-                and all(e.change is Change.CLOSED for e in entries)
-                and any(e.reason in FIXED for e in entries)
-            )
-            if put_right:
-                items = [
-                    _Item(e.finding, self._title(e.finding), "")
-                    for host in put_right
-                    for e in hosts[host]
-                ]
-                name = _name(self._builder, subject, items, ("update",))
-                out.append(Done(subject, name, put_right, len(hosts)))
-        return tuple(sorted(out, key=lambda d: (d.key.startswith(CHECK), -len(d.hosts), d.name)))
+            for some, holds in zip(out, (put_right, not_looked_at), strict=True):
+                there = {
+                    host: entries
+                    for host, entries in hosts.items()
+                    if (subject, host) not in still and holds(entries)
+                }
+                if there:
+                    some.append(self._past(subject, there, len(hosts)))
+        done, unseen = out
+        done.sort(key=lambda p: (p.weakness, -len(p.hosts), p.name))
+        unseen.sort(key=lambda p: (not p.exploited, _RATED.index(p.severity), p.name))
+        return tuple(done), tuple(unseen)
+
+    def _past(self, subject: Subject, hosts: Mapping[str, list[DiffEntry]], of: int) -> Past:
+        items = [
+            _Item(e.finding, self._title(e.finding), "")
+            for entries in hosts.values()
+            for e in entries
+        ]
+        severity, exploited, _ = _Part(subject, "", "update", "", tuple(items)).mark
+        return Past(
+            key=subject,
+            name=_name(self._builder, subject, items, ("update",)),
+            hosts=tuple(sorted(hosts, key=by_address)),
+            of=of,
+            severity=severity,
+            exploited=exploited,
+            finding_ids={h: tuple(e.finding.id for e in some) for h, some in hosts.items()},
+        )
 
     def _title(self, f: Finding) -> str:
         return self._builder.report.check_names.get(f.plugin_id, f.title)
@@ -1147,11 +1306,22 @@ def actions_record(actions: ActionList) -> dict[str, Any]:
             for q in actions.questions
         ],
         "only_seen_finding_ids": [item.finding.id for item in actions.seen],
-        "done": [
-            {"key": d.key, "name": d.name, "hosts": list(d.hosts), "of_hosts": d.of}
-            for d in actions.done
-        ],
+        "kept_by_distribution_finding_ids": [item.finding.id for item in actions.kept],
+        "done": [_past_record(p) for p in actions.done],
+        "not_retested": [_past_record(p) for p in actions.not_retested],
         "found_after_scan": {"in_actions": actions.later, "only_listed": actions.later_only},
+    }
+
+
+def _past_record(past: Past) -> dict[str, Any]:
+    return {
+        "key": past.key,
+        "name": past.name,
+        "severity": past.severity.value,
+        "exploited": past.exploited,
+        "hosts": list(past.hosts),
+        "of_hosts": past.of,
+        "baseline_finding_ids": [i for host in past.hosts for i in past.finding_ids[host]],
     }
 
 
@@ -1160,6 +1330,7 @@ def _host_record(row: HostRow) -> dict[str, Any]:
         "host": row.host,
         "hostname": row.hostname or None,
         "about": row.about or None,
+        "line": row.line or None,
         "state": row.state or None,
         "places": [_place_record(place) for place in row.places],
     }
@@ -1167,7 +1338,7 @@ def _host_record(row: HostRow) -> dict[str, Any]:
 
 def _place_record(place: Place) -> dict[str, Any]:
     return {
-        "label": place.label,
+        "label": place.full,
         "port": place.port,
         "proto": place.proto or None,
         "web_target": place.web_target or None,

@@ -59,10 +59,12 @@ five hosts are urgent when two are:
   Server 2012 (R2). The same goes for WebView2 and Chrome, which also ended with 109 there.
 - The apt group has one more line: "If apt says 'kept back', or the old kernel runs after the restart
   too, the package is on hold or the kernel's metapackage is missing."
-- Above the list, how much it covers: "22 actions cover all 780 open findings", or how many of the
-  others only say what was seen and how many are questions.
-- Below it: how many findings a triage decision set aside, which hosts have a coverage gap, and
-  what the scan's profile turned off. **A short or empty list must not read as a safe network.**
+- Above the list, how much it covers: "Actions: 22. Open findings that they take care of: 780 of
+  780", and how many of the others only say what was seen, are questions, or are about packages that
+  a distribution keeps up to date.
+- Below it: whether the scan was stopped and how many hosts it never got to, how many findings a
+  triage decision set aside, which hosts have a coverage gap, and what the scan's profile turned
+  off. **A short or empty list must not read as a safe network.**
 
 ### 2.2 What is one action
 
@@ -89,6 +91,12 @@ five hosts are urgent when two are:
 - **This week's fix and the project are two groups, the fix first.** Java 17.0.9 is told "update to
   17.0.21.1", and then "move on to 21 or later". When the fix is itself on a line that is still
   supported, there is no project: PostgreSQL 14.10 is told "to 15.20", and nothing more.
+- **Runtimes are installed beside each other** (.NET, Java, Python), so a newer one leaves the old and
+  its flaws in place. A .NET 8.0.20 is told "install 8.0.34 until you have moved on", and then to
+  move on. When the host has a newer line already, what is left is to remove the old one. The
+  version line is named as soon as the host has more than one, also when the others are in order.
+- **A release that still has a flaw that is used in attacks** is not the whole answer. The row says so,
+  and names the later line that does not have it.
 - **A host whose system gets no more updates** still has the old ones to install: EternalBlue was
   fixed in 2017. Its group says "install the updates that were published until support ended, and
   keep the host apart until it is replaced". The advice to turn off SMBv1 is kept. A Linux host out
@@ -106,9 +114,14 @@ already has (`HostFacts` in `watch/steps.py`), for `cve-version-match` and `soft
 - **Without a login** the host is one group under "Install the package updates": "check that the
   distribution's updates are installed; the version number does not show it".
 - **With a login** the finding asks for nothing more when the host's own package has the version that
-  is shown, comes from the distribution, and the distribution still publishes updates. It is
-  counted among those that only say what was seen. Otherwise (nginx in a container, or from
-  nginx.org) it stays a program.
+  is shown, comes from the distribution, and the distribution still publishes updates. Those are
+  counted by themselves above the list, with their hosts, and each finding says why the list does
+  not ask for it. Otherwise (nginx in a container, or from nginx.org) it stays a program.
+- **That a package comes from the distribution** is known from its advisories, which must name the
+  package. A build from EPEL looks the same by its version number alone.
+- **After the distribution's own end of support** nobody keeps the package. The finding then belongs
+  to "Replace the operating system", also when a decision accepts the end of support itself: the
+  row says that the findings are open.
 
 ### 2.4 Findings that ask for nothing, and questions
 
@@ -154,12 +167,16 @@ largest rows are there every month:
 
 > Done since 1 December: Install the package updates (7 of 8 hosts). Update PuTTY (all 3 hosts).
 > No longer found: SMB server accepts SMBv1 (192.0.2.21).
+> Asked for on 1 December, and not looked at this time: Redis accepts commands without
+> authentication (Critical): 192.0.2.30.
 
 - A host is **done** in an action when the earlier scan had findings there, the new one has none for
   the same action, and `diff` closed them for a reason that means fixed: the check ran again, the
   port is closed, the program was updated or removed, the setting was changed. The reasons that only
   mean that the data or the wording changed do not count. A test holds every reason to one of the
-  two lists. A host that was down is not done.
+  two lists.
+- **A host that was down is not done**, and its rows are gone from the list. They stand in a list of
+  their own, so that nobody closes a ticket because a machine was switched off.
 - A host is marked **new** in a row when the earlier scan looked at it and had nothing for that action.
   A host that the earlier scan did not have is marked "scanned for the first time".
 - A host that got last month's updates and lacks this month's is neither. The list does not show that.
@@ -172,7 +189,9 @@ largest rows are there every month:
 - **CSV:** the findings' file gets a column `action` at the end. A second file, `…-actions.csv`, has
   one row per action, host and place, for a ticket system or a spreadsheet. It has the engagement,
   the client, the scan's id and date, the host's name and the action's key too, so that several
-  customers' files can be put together and next month's rows recognised. `sussus report` and the web
+  customers' files can be put together and next month's rows recognised: a row's place, port and
+  version line are the same whether or not the host has other rows. With an earlier scan the file
+  ends with what is done and what nobody looked at. `sussus report` and the web
   UI write it, and scheduled scans too, which today write only the HTML report.
 - **HTML:** each finding's article links to its action.
 - Nothing changes in the database, in the finding ids or in `diff`, and nothing more is read from

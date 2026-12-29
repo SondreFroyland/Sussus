@@ -807,6 +807,7 @@ def test_every_finding_has_evidence_source_and_confidence(
     placed = [p for _, g in groups for row in g["hosts"] for p in row["places"]]
     placed += [p for q in listed["questions"] for p in q["places"]]
     ids = [i for p in placed for i in p["finding_ids"]] + listed["only_seen_finding_ids"]
+    ids += listed["kept_by_distribution_finding_ids"]
     assert sorted(ids) == sorted(f["id"] for f in findings)
     with capsys.disabled():
         print(f"\n{len(findings)} findings, {len(listed['actions'])} actions:")

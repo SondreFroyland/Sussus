@@ -16,7 +16,7 @@ from typing import Any
 
 from sussus.findings.models import Severity
 from sussus.report.actions import actions_record, build_actions, finding_ids
-from sussus.report.gaps import gap_hosts
+from sussus.report.gaps import gap_hosts, not_scanned
 from sussus.report.model import ReportData, ReportFinding
 from sussus.report.packages import package_summaries
 from sussus.report.programs import program_rows
@@ -169,7 +169,8 @@ def report_to_dict(report: ReportData) -> dict[str, Any]:
             for host in report.hosts
         ],
         # What to do with them (report/actions.py).
-        "action_list": actions_record(build_actions(report)) | {"gap_hosts": gap_hosts(report)},
+        "action_list": actions_record(build_actions(report))
+        | {"gap_hosts": gap_hosts(report), "not_scanned": not_scanned(report)},
         "findings": [_finding(rf, report.lang) for rf in report.findings],
         # Findings a triage decision held on: recorded by the scan, set aside by
         # a decision. Same shape as ``findings``.
@@ -259,6 +260,7 @@ ACTIONS_CSV_HEADER = (
     "host",
     "hostname",
     "about",
+    "line",
     "place",
     "port",
     "proto",
@@ -358,13 +360,15 @@ def to_csv(report: ReportData) -> str:
 
 
 def to_actions_csv(report: ReportData) -> str:
-    """One row per action, host and place, in the order of the list. Written as ``to_csv``."""
+    """One row per action, host and place, in the order of the list, and then what the earlier
+    scan asked for and this one does not. Written as ``to_csv``."""
     out = io.StringIO()
     writer = csv.writer(out, lineterminator="\r\n")
     writer.writerow(ACTIONS_CSV_HEADER)
     scan, engagement = report.scan, report.engagement
     client = engagement.info.client if engagement is not None else ""
-    for action in build_actions(report).actions:
+    actions = build_actions(report)
+    for action in actions.actions:
         for group in action.groups:
             for row in group.hosts:
                 for place in row.places:
@@ -380,16 +384,45 @@ def to_actions_csv(report: ReportData) -> str:
                         "true" if group.exploited else "false",
                         "true" if group.check_first else "false",
                         row.state,
-                        " ".join([group.advice, *group.notes]),
+                        group.text,
                         group.command,
                         row.host,
                         row.hostname,
                         row.about,
-                        place.web_target or place.label,
+                        row.line,
+                        place.full,
                         place.port,
                         place.proto,
                         _ids((*place.finding_ids, *place.later_ids)),
                         "" if place.found is None else place.found.isoformat(),
                     ]
                     writer.writerow([guard_cell(cell) for cell in cells])
+    for state, some in (("done", actions.done), ("not_retested", actions.not_retested)):
+        for past in some:
+            for host, ids in past.finding_ids.items():
+                cells = [
+                    scan.engagement_id,
+                    client,
+                    scan.id,
+                    scan.started_at,
+                    past.key,
+                    past.name,
+                    "",
+                    past.severity.value,
+                    "true" if past.exploited else "false",
+                    "",
+                    state,
+                    "",
+                    "",
+                    host,
+                    "",
+                    "",
+                    "",
+                    host,
+                    None,
+                    "",
+                    _ids(ids),
+                    "",
+                ]
+                writer.writerow([guard_cell(cell) for cell in cells])
     return out.getvalue()

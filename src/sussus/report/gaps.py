@@ -5,6 +5,7 @@ for the sentence below the list of actions: a short list must not read as a safe
 from __future__ import annotations
 
 from dataclasses import dataclass
+from ipaddress import ip_address
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -16,6 +17,7 @@ from sussus.report.model import ReportData, shown_at
 from sussus.report.windows import open_windows_hosts, openssh_gaps, unread_settings_hosts
 
 MAX_SITES_SHOWN = 3  # per port: a target can name a new one in every answer
+_HOST_STAGES = ("discovery", "ports")  # of the scan's tasks (scan/runner.py)
 
 type GapKind = Literal["scan", "checks", "web", "ssh", "openssh"]
 
@@ -28,6 +30,15 @@ class HostGap:
     hosts: tuple[str, ...]  # none: a web application whose host the scan did not find
     reason: str  # in the report's language
     label: str = ""  # the web application's, or the server's port
+
+
+def by_address(host: str) -> tuple[int, int, str]:
+    """The order of a list of hosts: 10.0.0.9 before 10.0.0.11."""
+    try:
+        address = ip_address(host)
+    except ValueError:
+        return 0, 0, host
+    return address.version, int(address), ""
 
 
 def host_gaps(report: ReportData) -> list[HostGap]:
@@ -65,8 +76,15 @@ def gap_hosts(report: ReportData) -> list[str]:
     (as in the host assessment), or something that was read was not judged."""
     found = {host for gap in host_gaps(report) for host in gap.hosts}
     found |= {r.host for r in gaps_of(report.check_runs) if r.status in ("no_result", "error")}
-    known = [host.address for host in report.hosts if host.address in found]
-    return known + sorted(found.difference(known))
+    return sorted(found, key=by_address)
+
+
+def not_scanned(report: ReportData) -> list[str]:
+    """The addresses that the scan was to look at and did not finish, and that have no entry
+    of their own as a host: nothing else in the report names them."""
+    known = {host.address for host in report.hosts}
+    left = {t.target for t in report.tasks if t.status != "done" and t.stage in _HOST_STAGES}
+    return sorted(left - known, key=by_address)
 
 
 def untested_web(report: ReportData) -> int:

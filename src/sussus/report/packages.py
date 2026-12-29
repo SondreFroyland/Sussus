@@ -14,7 +14,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from sussus.findings.models import Severity
+from sussus.findings.models import Finding, Severity
 from sussus.matching.distro import (
     PACKAGE_PLUGIN_ID,
     REBOOT_PLUGIN_ID,
@@ -34,6 +34,10 @@ RATED = (Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM, Severity.LOW)
 # Titles of matching/distro.py.
 _FIXED_IN = re.compile(r"\(installed \S+, fixed in (\S+)\)")
 _KERNEL_INSTALLED = re.compile(r"^Reboot pending: kernel (\S+) installed, ")
+_UNKNOWN = "Security update status unknown: "
+# Alpine's kernels: the source packages of its index for 3.22 (linux-virt is built from
+# linux-lts). Sussus does not see which of them runs.
+_APK_KERNELS = frozenset({"linux-lts", "linux-edge", "linux-rpi", "linux-openpax"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,6 +109,18 @@ def only_the_kernel(packages: Iterable[str], reboot: str, kernel: str, fmt: obje
     return True
 
 
+def is_kernel(title: str, kernel: str, fmt: object) -> bool:
+    """Whether a package finding is about a kernel, which runs only after a restart.
+    ``kernel``: the source package of the one that runs, from the login's record."""
+    name = finding_package(title)
+    return name in _APK_KERNELS if fmt == "apk" else bool(kernel) and name == kernel
+
+
+def unknown_status(f: Finding) -> bool:
+    """Whether Sussus could not compare the installed version with the advisories."""
+    return f.plugin_id == PACKAGE_PLUGIN_ID and f.title.startswith(_UNKNOWN)
+
+
 def package_summaries(report: ReportData) -> list[PackageSummary]:
     """One summary per SSH host with open package findings, in host order."""
     by_host: dict[str, list[ReportFinding]] = {}
@@ -115,7 +131,11 @@ def package_summaries(report: ReportData) -> list[PackageSummary]:
     for record in report.ssh_hosts:
         host = str(record.get("host") or "")
         items = by_host.get(host, [])
-        packages = [i for i in items if i.finding.plugin_id == PACKAGE_PLUGIN_ID]
+        packages = [
+            i
+            for i in items
+            if i.finding.plugin_id == PACKAGE_PLUGIN_ID and not unknown_status(i.finding)
+        ]
         if not packages:
             continue
         matching = record.get("matching") if isinstance(record.get("matching"), dict) else {}
@@ -145,7 +165,7 @@ def package_summaries(report: ReportData) -> list[PackageSummary]:
                 command=command,
                 security_only=security_only,
                 reboot=bool(reboot)
-                or any(kernel_source and finding_package(t) == kernel_source for t in titles),
+                or any(is_kernel(t, kernel_source, record.get("package_format")) for t in titles),
                 restart_only=bool(reboot)
                 and only_the_kernel(titles, reboot[0], kernel_source, record.get("package_format")),
                 top=tuple(packages[:LISTED]),
@@ -156,10 +176,12 @@ def package_summaries(report: ReportData) -> list[PackageSummary]:
 
 def keeps_article(item: ReportFinding, top_ids: set[str]) -> bool:
     """Whether a finding keeps its open article in the HTML findings section:
-    everything but a package finding, an outdated program on a Windows host or a version
+    everything but a missing package update, an outdated program on a Windows host or a version
     match that is not in KEV, has an EPSS below EPSS_OPEN and is not in the report's top
     list."""
     f = item.finding
     if f.plugin_id not in (PACKAGE_PLUGIN_ID, OUTDATED_PLUGIN_ID) and f.matched is None:
+        return True
+    if unknown_status(f):
         return True
     return f.kev or (f.epss or 0) >= EPSS_OPEN or f.id in top_ids

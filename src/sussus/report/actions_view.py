@@ -2,15 +2,31 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 from sussus.findings.models import Severity
-from sussus.report.actions import Action, ActionList, Done, Group, HostRow, Place
-from sussus.report.gaps import by_profile, checks_off, gap_hosts, untested_web
-from sussus.report.i18n import format_count, format_date, format_datetime, severity_label, t
+from sussus.report.actions import Action, ActionList, Group, HostRow, Past, Place
+from sussus.report.gaps import (
+    by_address,
+    by_profile,
+    checks_off,
+    gap_hosts,
+    not_scanned,
+    untested_web,
+)
+from sussus.report.i18n import (
+    format_count,
+    format_date,
+    format_datetime,
+    severity_label,
+    status_label,
+    t,
+)
 from sussus.report.model import Lang, ReportData
 
 MAX_HOSTS_OPEN = 10  # a larger group is folded, unless it is urgent
+MAX_HOSTS_NAMED = 10  # in a sentence
 
 
 def action_anchor(number: int) -> str:
@@ -28,8 +44,7 @@ def actions_view(report: ReportData, actions: ActionList) -> dict[str, Any]:
         if actions.later_only
         else "",
         "states": t(lang, "act_states", date=since) if since and marked else "",
-        "done_since": t(lang, "act_done", date=since) if actions.done else "",
-        "done": [_done(lang, one) for one in actions.done],
+        "past": _past(lang, actions, since),
         "rows": [_row(lang, n, action) for n, action in enumerate(actions.actions, 1)],
         "questions": [
             {"name": q.name, "places": [_place(p) | {"id": p.finding_ids[0]} for p in q.places]}
@@ -37,7 +52,12 @@ def actions_view(report: ReportData, actions: ActionList) -> dict[str, Any]:
         ],
         "accept": t(lang, "act_accept"),
         "limits": limits,
-        "see_gaps": bool(gap_hosts(report) or untested_web(report) or not report.check_runs),
+        "see_gaps": bool(
+            gap_hosts(report)
+            or untested_web(report)
+            or not_scanned(report)
+            or not report.check_runs
+        ),
     }
 
 
@@ -48,20 +68,23 @@ def _day(lang: Lang, when: str) -> str:
 def _covers(report: ReportData, actions: ActionList) -> list[str]:
     """How much the list covers, and what the rest of the open findings are."""
     lang, total, n = report.lang, len(report.findings), len(actions.actions)
-    said = t(lang, "act_one") if n == 1 else t(lang, "act_n", n=n)
     if not n:
         first = f"{t(lang, 'act_none')} {t(lang, 'act_not_safe')}"
-    elif actions.covered == total:
-        first = t(lang, "act_all", actions=said, total=format_count(lang, total))
+    elif not actions.covered:
+        first = t(lang, "act_covers_later", n=n)
     else:
         covered = format_count(lang, actions.covered)
-        first = t(lang, "act_some", actions=said, covered=covered, total=format_count(lang, total))
+        first = t(lang, "act_covers", n=n, covered=covered, total=format_count(lang, total))
     rest = []
     if actions.seen:
         rest.append(t(lang, "act_seen", n=format_count(lang, len(actions.seen))))
     if asked := sum(len(q.places) for q in actions.questions):
         rest.append(t(lang, "act_asked", n=asked))
     out = [" ".join([first, *rest])]
+    if kept := actions.kept:
+        hosts = _hosts(lang, [item.finding.host for item in kept])
+        many, name = format_count(lang, len(kept)), t(lang, "act_packages")
+        out.append(t(lang, "act_kept", n=many, hosts=hosts, packages=name))
     if actions.later:
         out.append(t(lang, "act_later", n=format_count(lang, actions.later)))
     return out
@@ -70,8 +93,14 @@ def _covers(report: ReportData, actions: ActionList) -> list[str]:
 def _limits(report: ReportData) -> list[str]:
     """Why a short list is no proof of a safe network."""
     lang, out = report.lang, []
+    if report.scan.status != "completed":
+        out.append(
+            t(lang, "risk_not_completed", status=status_label(lang, "status", report.scan.status))
+        )
+    if left := not_scanned(report):
+        out.append(t(lang, "act_not_scanned", n=format_count(lang, len(left))))
     if hosts := gap_hosts(report):
-        out.append(t(lang, "act_gaps", hosts=", ".join(hosts)))
+        out.append(t(lang, "act_gaps", hosts=_hosts(lang, hosts)))
     if web := untested_web(report):
         out.append(t(lang, "act_gaps_web", n=web))
     if checks_off(report):
@@ -82,12 +111,44 @@ def _limits(report: ReportData) -> list[str]:
     return out
 
 
-def _done(lang: Lang, one: Done) -> str:
+def _hosts(lang: Lang, hosts: Sequence[str]) -> str:
+    """Their addresses, each once: the first ones, and how many there are more."""
+    some = sorted(set(hosts), key=by_address)
+    shown, more = some[:MAX_HOSTS_NAMED], len(some) - MAX_HOSTS_NAMED
+    if more > 0:
+        shown.append(t(lang, "since_more", n=format_count(lang, more)))
+    return ", ".join(shown)
+
+
+def _past(lang: Lang, actions: ActionList, since: str) -> list[dict[str, Any]]:
+    """What the earlier scan asked for, in three lists: a row whose name is a weakness is not
+    "done", and what nobody looked at is neither."""
+    lists: tuple[tuple[str, str, list[str]], ...] = (
+        ("act_done", "", [_done(lang, one) for one in actions.done if not one.weakness]),
+        ("act_gone", "", [_done(lang, one) for one in actions.done if one.weakness]),
+        ("act_unseen", "act_unseen_note", [_unseen(lang, one) for one in actions.not_retested]),
+    )
+    return [
+        {"heading": t(lang, key, date=since), "lines": lines, "note": t(lang, note) if note else ""}
+        for key, note, lines in lists
+        if lines
+    ]
+
+
+def _done(lang: Lang, one: Past) -> str:
     if len(one.hosts) < one.of:
-        return f"{one.name}: {t(lang, 'act_done_some', n=len(one.hosts), of=one.of)}"
+        said = t(lang, "act_done_some", n=len(one.hosts), of=one.of)
+        return f"{one.name}: {said} ({_hosts(lang, one.hosts)})"
     if one.of > 1:
         return f"{one.name}: {t(lang, 'act_done_all', n=one.of)}"
     return f"{one.name}: {one.hosts[0]}"
+
+
+def _unseen(lang: Lang, one: Past) -> str:
+    mark = severity_label(lang, one.severity)
+    if one.exploited:
+        mark += f", {t(lang, 'act_exploited')}"
+    return f"{one.name} ({mark}): {_hosts(lang, one.hosts)}"
 
 
 def _row(lang: Lang, number: int, action: Action) -> dict[str, Any]:
@@ -119,13 +180,12 @@ def _group(lang: Lang, group: Group) -> dict[str, Any]:
 
 
 def _host(lang: Lang, row: HostRow) -> dict[str, Any]:
-    marks = [t(lang, f"act_{row.state}")] if row.state else []
-    if row.found is not None:
-        marks.append(t(lang, "act_found", date=format_date(lang, row.found)))
     return {
         "name": row.hostname,
         "about": row.about,
-        "marks": marks,
+        "state": t(lang, f"act_{row.state}") if row.state else "",
+        # What is new in it stands in the section about what became known later.
+        "found": t(lang, "act_found", date=format_date(lang, row.found)) if row.found else "",
         "places": [_place(place) for place in row.places],
     }
 

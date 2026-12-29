@@ -438,7 +438,9 @@ Design and rationale: `ARCHITECTURE.md` (section 17 is the running decision log)
   schema 6: `program_fix`, `program_cve`), one judge per program in `matching/microsoft/`, two more commands
   (`win-sql-builds`, `win-office-build`), `LOGIN_LIST` 3, so 14 commands at level `inventory`. `msrc` is not in
   `READERS`: without its rows only these programs are `no_msrc`. A .NET is one program with `parts`. Exchange and
-  SharePoint wait for a real entry. SQL Server and Office LTSC were never read on a real host. Reviewed adversarially
+  SharePoint wait for a real entry. Merged as PR #67 (2026-12-29): lab job green on `wsl-lab` (02000f2: 34 passed, 4 skipped,
+  pytest 21 minutes) and the weekly job `windows` on Server 2022 and 2025, where Edge, WebView2, .NET, Visual Studio and
+  PowerShell equal their own files. SQL Server and Office LTSC were never read on a real host. Reviewed adversarially
   (39 findings), and the corrections three times more (11, 15 and 6). `_keep_lost` in `vulndb/sources/msrc.py` goes by
   version line and flaw, never by a count of rows; the record's `behind` says which lists must be read before a program
   counts as updated, and `watch` remembers those that no login has read since (`owed` in `watch/compare.py`).

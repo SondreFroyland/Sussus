@@ -81,6 +81,10 @@ host outweighs a domain controller with EternalBlue in the "High" tile.
 
   Every command except dnf's and zypper's `patch` is marked as installing every pending
   update.
+- Since 2026-12-29 (`docs/report-action-list.md`) the summary says "restart only" when the
+  update is installed and the old kernel still runs, and a finding whose status is unknown
+  ("version not comparable") is not counted: it does not say that an update is missing.
+  "Top findings" in the summary is now the first rows of the list of what to do.
 - The Red Hat fallback findings (`docs/ssh-rhel-fallback.md`) are named in the summary
   but not counted with the package updates. They are never folded.
 - "Then reboot" appears with `kernel-reboot-pending` or a finding for the running kernel's

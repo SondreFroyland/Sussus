@@ -1,8 +1,7 @@
 # Report: one list of what to do (design note)
 
-Status: **built, 2026-12-29** (section 7 says how it came to differ from the proposal), after two
-rounds of readers who tried the proposal on real reports (section 6). The owner has not answered the
-questions in section 4 yet. The list is built as recommended there.
+Status: **built, 2026-12-29** (section 7: as built, and what was tried). The owner has not answered
+the questions in section 4 yet. The list is built as recommended there.
 
 ## 1. The problem
 
@@ -244,12 +243,11 @@ Not proposed: boxes to tick, who does what, and deadlines. That is a ticket syst
 
 ## 5. Not verified
 
-- **The reports counted here have ten kinds of finding.** None has a missing Windows update, an
-  operating system out of support, a version match over the network, a web program, a question, or
-  anything from `sussus watch`. Those rules have been tried on made-up reports only. The lab has such
-  hosts, and its report will be counted while building.
-- The apt command on other versions of apt than 2.8.4, until the weekly check has run it on Debian 12
-  and 13 and Ubuntu 22.04 and 24.04. Debian 11 and Ubuntu 20.04 are not among its machines.
+- **No real host has shown these rows:** a missing Windows update, an operating system out of support,
+  a program that a distribution keeps up to date, and what `sussus watch` found. They have been
+  tried on made-up reports only. (The lab has web programs and version matches over the network.)
+- The printed command on Debian 11, Ubuntu 20.04, Alpine and SUSE. Debian 12 and 13 and Ubuntu 22.04
+  and 24.04 have run it (section 7).
 - How a list with several hundred hosts prints.
 
 ## 6. What the readers changed
@@ -266,3 +264,47 @@ owner. The largest: Grafana behind Ubuntu's nginx disappeared from the list; Tom
 because the port and Windows' list were mixed; "done" was said only when an action was done on every
 host, which package updates never are; a host without October's updates left the list when
 November's came; and the weekly check's new step could not fail.
+
+## 7. As built
+
+- `report/actions.py` makes the list from the report's data: a subject for each finding (`_Side`),
+  what each host is told (`_Builder`), groups and rows, and the comparison with an earlier scan
+  (`_Earlier`). `report/actions_view.py` has the sentences around it, and `report/gaps.py` the
+  hosts with a coverage gap, for that section and for the sentence below the list.
+- **When `diff` gets a new reason** it must be put in `FIXED` or `_NOT_FIXED` there. A test fails until
+  it is.
+- **Four things are recorded with the scan that were not before**, because only the comparison with the
+  vulnerability data knows them: which source packages the distribution's advisories name
+  (`named_sources`), a .NET line's last release (`last_of_line`), which kinds of processor have the
+  old version (`old_processors`), and the later release without the flaws that an update leaves
+  (`advice.then`). A report of an older scan says less there: a distribution's package is then
+  "check that the distribution's updates are installed" and not left out.
+- `sussus watch`'s findings that the list leaves out are counted above it.
+
+**Tried on real reports:**
+
+| Report | Findings | Actions |
+|---|---|---|
+| The weekly check's eight machines, as they were downloaded (2026-12-29) | 716 | 5 |
+| The same four Debian and Ubuntu machines after the printed command | 16 | 3 |
+| ... and after the restart | 8 | 2 |
+| The lab, scanned with Nmap | 216 | 43 |
+
+After the command the row said "Restart the host. The update is installed, and the old kernel still
+runs", and after the restart it was gone. On none of the four did apt have an update left for a
+package that Sussus still named.
+
+**What readers found in the code.** Two tried to break the list with reports of their own, one by the
+rules and one as the person who gets it. All 27 findings held, and each has a test. The worst:
+
+- A program from EPEL or nginx.org counted as the distribution's own, and an exploited Critical flaw in
+  it was not in the list.
+- .NET 8.0.20 with an exploited flaw was sent to .NET 10. That is installed beside it, and the program
+  that needs 8.0 goes on running with the flaw. The last release of the old line fixes it.
+- "Exploited: update to 2.6.24", where 2.6.24 has the exploited flaw too.
+- Critical hosts that were switched off this month were gone from the list, and from the file for the
+  ticket system, without a word.
+- A scan that was stopped with 49 hosts left said "one action covers all open findings".
+- "Done since 1 December: Redis accepts commands without authentication".
+- A row in the file had other values in its columns when the host got one more server, so next month's
+  row was not recognised.

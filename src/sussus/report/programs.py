@@ -268,6 +268,9 @@ def program_rows(report: ReportData) -> list[ProgramRow]:
     for one in report.programs:
         if one.program:
             named.setdefault((one.host, one.proto, one.port), set()).add(one.site)
+    versions: dict[tuple[str, str, int | None, str], set[str]] = {}  # with matches, by program
+    for key in (*matched, *suppressed):
+        versions.setdefault(key[:4], set()).add(key[4])
     rows = []
     for key in dict.fromkeys([*matched, *suppressed, *seen]):
         places = seen.get(key, [])
@@ -275,8 +278,8 @@ def program_rows(report: ReportData) -> list[ProgramRow]:
         port_check = PORT_CHECKS.get(name) if places else None
         weak = [
             item
-            for item in report.all_findings()
-            if (item.finding.host, item.finding.proto, item.finding.port) == key[:3]
+            for item in report.found_on(key[0])
+            if (item.finding.proto, item.finding.port) == key[1:3]
             and _says_of(item.finding, places, port_check, named.get(key[:3], set()))
         ]
         if port_check is not None:
@@ -292,7 +295,7 @@ def program_rows(report: ReportData) -> list[ProgramRow]:
             shown = "open"
         access_sites = tuple(p.site for p, word in zip(places, words, strict=True) if word == shown)
         # A vulnerability of two versions on one port is one finding, counted for one of them.
-        shared = any(other[:4] == key[:4] and other != key for other in (*matched, *suppressed))
+        shared = bool(versions.get(key[:4], set()) - {key[4]})
         rows.append(
             ProgramRow(
                 *key[:3],

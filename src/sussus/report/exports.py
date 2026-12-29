@@ -164,7 +164,7 @@ def report_to_dict(report: ReportData) -> dict[str, Any]:
         },
         "hosts": [
             host.model_dump(mode="json")
-            | {"finding_ids": [f.id for f in every if f.host == host.address]}
+            | {"finding_ids": [rf.finding.id for rf in report.found_on(host.address)]}
             | ({"verdict": verdicts[host.address].record()} if host.address in verdicts else {})
             for host in report.hosts
         ],

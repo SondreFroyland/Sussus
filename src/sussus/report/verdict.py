@@ -194,6 +194,13 @@ def counted_runs(runs: list[CheckRun], info: dict[str, Any]) -> list[CheckRun]:
     return [run for run in runs if run.plugin_id not in notes]
 
 
+def _by_host[T: (Finding, CheckRun)](items: Iterable[T]) -> dict[str, list[T]]:
+    found: dict[str, list[T]] = {}
+    for item in items:
+        found.setdefault(item.host, []).append(item)
+    return found
+
+
 def assess_hosts(
     hosts: list[Host],
     findings: list[Finding],
@@ -209,16 +216,19 @@ def assess_hosts(
     ``since``: what became known after the scan. It counts, and its number and date stand
     beside the other reasons (docs/new-cves.md section 6)."""
     later = [] if since is None else since.later()
-    now = counted(open_findings(findings, triage), later)
-    gaps = gaps_of(runs)
+    everything = _by_host([*findings, *later])
+    now = _by_host(counted(open_findings(findings, triage), later))
+    gaps = _by_host(gaps_of(runs))
     logins = {str(record.get("host")): record for record in ssh_hosts}
     rows = []
     for host in hosts:
         # Of all findings, also those set aside: a decision answers what a check could not.
         dismissed = () if since is None else since.dismissed
-        untold = windows_gaps(host, logins.get(host.address), [*findings, *later], dismissed)
-        assessment = assess(host, now, gaps, stages, ssh, untold)
-        after = sum(any(f is one for one in later) for f in weighed(host, now))
+        address = host.address
+        found = now.get(address, [])
+        untold = windows_gaps(host, logins.get(address), everything.get(address, []), dismissed)
+        assessment = assess(host, found, gaps.get(address, []), stages, ssh, untold)
+        after = sum(any(f is one for one in later) for f in weighed(host, found))
         if since is not None and after:
             day = since.compared_at.date().isoformat()
             reason = Reason("since_scan", after, (day,))

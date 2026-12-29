@@ -8,7 +8,7 @@ words.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -178,6 +178,13 @@ class ReportData:
     components: list[ComponentSeen] = field(default_factory=list)
     # What ``sussus watch`` found on this scan's data afterwards; None: never compared.
     since: SinceScan | None = None
+    # By host, made when they are first asked for: the tables have a row for each host.
+    _by_host: dict[str, list[ReportFinding]] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
+    _runs: dict[str, list[CheckRun]] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
 
     def count(self, severity: Severity) -> int:
         """Open findings of this severity. Suppressed ones are counted apart."""
@@ -189,6 +196,19 @@ class ReportData:
     def all_findings(self) -> list[ReportFinding]:
         """Everything the scan found, open first; what JSON and CSV must carry."""
         return [*self.findings, *self.suppressed]
+
+    def found_on(self, host: str) -> Sequence[ReportFinding]:
+        """Everything the scan found on a host, open first."""
+        if not self._by_host:
+            for item in self.all_findings():
+                self._by_host.setdefault(item.finding.host, []).append(item)
+        return self._by_host.get(host, ())
+
+    def runs_on(self, host: str) -> Sequence[CheckRun]:
+        if not self._runs:
+            for run in self.check_runs:
+                self._runs.setdefault(run.host, []).append(run)
+        return self._runs.get(host, ())
 
 
 def shown_at(host: str, port: int | None, proto: str) -> str:

@@ -60,6 +60,7 @@ class Line:
     program: tuple[object, ...] = ()
     without_cve: str = "update"  # what an entry without a CVE is: also ``end_of_life``, ``openssh``
     words: str = ""  # the name's key in ``report/i18n.py``, when it is one to translate
+    no_version: int = 0  # of these the sources name no version, so the fix says nothing of them
 
     @property
     def new(self) -> bool:
@@ -84,7 +85,10 @@ class Line:
 
     def fix_text(self, lang: Lang = "en") -> str:
         key, value = self.fix
-        return t(lang, f"fix_{key}", value=value)
+        text = t(lang, f"fix_{key}", value=value)
+        if not self.no_version:
+            return text
+        return t(lang, "prog_no_version", version=text, n=self.no_version)
 
 
 def lines(found: Iterable[Found]) -> list[Line]:
@@ -109,18 +113,22 @@ def lines(found: Iterable[Found]) -> list[Line]:
             key=lambda t: (-t.item.step, not t.new, t.in_kev_since is None, t.item.cve),
         )
         first = max(group, key=lambda one: one.step)
+        # A flaw whose sources name no version has no advice: the others' is the line's.
+        named = [one for one in group if _fix(one.finding) != _NOT_NAMED]
+        advice = max(named or group, key=lambda one: one.step)
         out.append(
             Line(
                 step=ordered[0].item.step,
                 name=_name(first.finding),
                 places=tuple(dict.fromkeys(_place(one.finding) for one in group)),
                 told=tuple(ordered),
-                fix=_fix(first.finding),
+                fix=_fix(advice.finding),
                 read=min(one.read for one in group),
                 ids=tuple(one.finding.id for one in group),
                 program=_program(first.finding),
                 without_cve=_without_cve(first.finding),
                 words=_IN_WORDS.get(first.finding.plugin_id, ""),
+                no_version=len(group) - len(named) if named else 0,
             )
         )
     return sorted(out, key=lambda line: (-line.step, not line.new, line.places, line.name))
@@ -167,12 +175,15 @@ def _place(f: Finding) -> str:
     return f"{host}:{f.port}" + ("" if f.proto == "tcp" else f"/{f.proto}")
 
 
+_NOT_NAMED = ("not_named", "")
+
+
 def _fix(f: Finding) -> tuple[str, str]:
     if f.matched is not None:
         clean = f.matched.clean_version
         if clean.startswith("> "):
             return "later_than", clean[2:]
-        return ("at_least", clean) if clean else ("not_named", "")
+        return ("at_least", clean) if clean else _NOT_NAMED
     _, _, command = f.remediation.partition("for example: ")
     if command:
         return "command", command.partition(". If not,")[0].removesuffix(".")

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterator
 from contextlib import closing
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -2045,6 +2046,29 @@ def test_a_schedule_is_silent_where_the_package_list_decides(world: World) -> No
 
 
 # -- in words --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("nameless", [1, 2])
+def test_the_advice_is_that_of_the_flaws_that_have_one(world: World, nameless: int) -> None:
+    """The one that is exploited names no version: nobody says which release is without it."""
+    grafana_scan(world)
+    for number in range(1, 5):
+        anything = replace(BEFORE_954, end_excl="")
+        row = anything if number <= nameless else BEFORE_954
+        world.cve(f"CVE-2026-100{number}", row, score=9.8)
+    world.exploited("CVE-2026-1001")
+    result = world.look(1)
+    advice = f"update to 9.5.4 or later, but {nameless} name no version"
+    assert advice in render(result)
+    (line,) = to_dict(result)["programs"]
+    assert line["fix"] == advice
+
+
+def test_no_advice_when_no_flaw_of_the_program_names_a_version(world: World) -> None:
+    grafana_scan(world)
+    world.cve("CVE-2026-1001", replace(BEFORE_954, end_excl=""), score=9.8)
+    text = render(world.look(1))
+    assert "no fixed release is named" in text and "name no version" not in text
 
 
 def test_programs_are_counted_and_not_lines(world: World) -> None:

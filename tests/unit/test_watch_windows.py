@@ -8,6 +8,7 @@ import shutil
 from collections.abc import Iterable, Iterator
 from dataclasses import replace
 from datetime import UTC, date, datetime
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -32,7 +33,7 @@ from sussus.report.since import SinceScan, counted, since_scan
 from sussus.report.verdict import host_verdicts
 from sussus.scan.runner import ScanSummary
 from sussus.service.scan import finalize_findings
-from sussus.service.schedule import HELD_BACK
+from sussus.service.schedule import HELD_BACK, _History
 from sussus.ssh.inventory import CommandRun, SshHostResult
 from sussus.store.db import EngagementStore
 from sussus.vulndb.db import VulnDb
@@ -1133,6 +1134,30 @@ def test_a_new_flaw_of_a_server_from_the_network(world: World, own: bool) -> Non
     # Night 4 finds Windows' own server where GitHub's was, which was told as High already.
     assert [fresh for fresh, _ in said] == [[]] * 5
     assert [worse for _, worse in said] == [[], [([flaw], False)] if own else [], [], [], []]
+
+
+def test_guesses_stay_answered_after_a_night_without_a_database(world: World) -> None:
+    """That night logged in, and the next one could not."""
+    seen, last = SEEN.model_copy(update={"version": "10.0.14393"}), ""
+    good, info = login(14393, 9784), {"schedule": "nightly"}
+    for when, (result, with_data) in enumerate(((good, True), (good, False), (FAILED, True))):
+        scan = world.scan(
+            when, HOST, components=(seen,), ssh=(result,), with_data=with_data, info=info
+        )
+        if last:
+            assert noticed(world, last, scan) == ([], [])
+        last = scan
+    assert finding_of(world, last, KEV_PLUGIN_ID) is not None
+
+
+def test_a_server_without_named_flaws_costs_no_walk_through_every_scan(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It is so every night, and there can be hundreds of scans."""
+    scans = [openssh_night(world, when, GITHUB) for when in range(4)]
+    monkeypatch.setattr(_History, "same_since", lambda *_: pytest.fail("read every scan"))
+    for one in pairwise(scans):
+        assert noticed(world, *one) == ([], [])
 
 
 def test_a_login_of_a_resumed_scan_answers_the_guesses_of_a_newer_one(world: World) -> None:

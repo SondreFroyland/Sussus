@@ -4104,11 +4104,12 @@ Those fixes reviewed again, by two reviewers and two verifiers: all nine finding
 **The fixes reviewed** (2026-12-29) by three readers, with every finding run by another one on the code before and after. Seventeen held, and two of them mattered:
 
 - **A run without a database hid a flaw that had entered KEV.** Its findings have no steps, and the next run took everything as told. The next run now compares with the last one before it that kept its steps. A finding that was new in the run without a database is told as exploited by the next one, because that run could not know it.
+  The first version of this fix told an accepted risk as exploited again after such a night. A run without a database, or whose comparison failed, had also always been taken as proof that matches by version were gone, so the next run told every one as new. It now says nothing about findings that only the database makes (`_standing`). A scan of another host does not say that a finding was gone either (`last_that_kept`).
 - **A login that could not name the flaws of an OpenSSH server for Windows silenced them in `watch`**: a login to another port of the host, or one that did not read whether it is a server or a client. A finding without flaws now stands only for the login's own port, and only when the login shows a build from GitHub.
 
 The others: a flaw is news again when the host lacks it again after a newer build, .NET Framework or OpenSSH server; a new flaw that the network names of a server from GitHub is held back also when the finding is known; another host key ends what the old login said of the server; an ordinary host's update is not dated by a hotpatch, and an update that two months name as often is of the later one; a High flaw stays sure when NVD is missing; `diff` finds when `watch` told of an update also when the login did not read the package list. A report and a diff read one state of the store (`EngagementStore.snapshot`): they could take a host's record from before the matching and its findings from after it.
 
-Checked with random nights and random `watch` runs on the old and the new code: the only differences were fewer repeats and the news that had been lost.
+Checked with random nights and random `watch` runs on the old and the new code: the only differences were fewer repeats and the news that had been lost. In 110 random sequences where a quarter of the runs had no database, the notices told 362 things instead of 577, and nothing was lost.
 
 Left as they are: a flaw that enters KEV on a night without a login is told from the network although the last login's build has the fix (`docs/scheduled-scans.md`), and a database that has lost one of Microsoft's months can tell a flaw of the OpenSSH server once more.
 

@@ -153,8 +153,10 @@ class World:
         store.close()
         if finished:
             summary = ScanSummary(scan_id=scan, status="completed", engine="nmap", hosts=[*hosts])
-            database = self.db.path if with_data else self.path.parent / "none.sqlite"
-            assert scan_service.finalize_findings(summary, scan, self.path, database).error is None
+            none = self.path.parent / "none.sqlite"  # a test can put a damaged one there
+            database = self.db.path if with_data else none
+            done = scan_service.finalize_findings(summary, scan, self.path, database)
+            assert (done.error is None) is (with_data or not none.exists())
         return scan
 
     def look(self, when: float, tell: bool = True) -> Comparison:
@@ -1088,22 +1090,27 @@ def test_a_schedule_does_not_repeat_what_watch_told(world: World) -> None:
     assert noticed(world, new, third) == ([], [])
 
 
-@pytest.mark.parametrize("kind", ["package", "check"])
-def test_a_night_without_a_database_keeps_what_was_told(world: World, kind: str) -> None:
+@pytest.mark.parametrize("damaged", [False, True])
+@pytest.mark.parametrize("kind", ["package", "check", "version"])
+def test_a_night_without_a_database_keeps_what_was_told(
+    world: World, kind: str, damaged: bool
+) -> None:
     """The flaw enters KEV around it: told once by the first run that can know. A check's own
-    finding is there on that night too, and a package's is not."""
+    finding is there on that night too, and the others are not."""
     flaw = "CVE-2026-1001"
-    world.cve(flaw, score=5.0)
+    world.cve(flaw, *((BEFORE_954,) if kind == "version" else ()), score=9.8)
     advisories(world.db, dsa("openssl", flaw, 1, "3.0.16-1"))
-    package = kind == "package"
+    if damaged:
+        (world.path.parent / "none.sqlite").write_bytes(b"not a database" * 100)
 
     def run(when: float, with_data: bool = True) -> str:
         return world.scan(
             when,
             SMB,
-            findings=() if package else (of_check(flaw),),
+            findings=(of_check(flaw),) if kind == "check" else (),
+            components=(grafana(port=445),) if kind == "version" else (),
             runs=SMB_CHECK,
-            ssh=(inventory([OPENSSL]),) if package else (),
+            ssh=(inventory([OPENSSL]),) if kind == "package" else (),
             with_data=with_data,
             info={"schedule": "nightly"},
         )
@@ -1132,6 +1139,32 @@ def test_a_finding_that_was_new_without_a_database(world: World, before: bool) -
     assert noticed(world, second, third) == ([], [([flaw], True)] if before else [])
     fourth = world.scan(3, SMB, findings=(mine,), runs=SMB_CHECK, info=info)
     assert noticed(world, third, fourth) == ([], [])
+
+
+@pytest.mark.parametrize("decided", [False, True])
+@pytest.mark.parametrize("kind", ["check", "version"])
+def test_what_was_told_as_exploited_is_not_told_again(
+    world: World, kind: str, decided: bool
+) -> None:
+    """After a night without a database, also when the last scan before it was of another host."""
+    flaw, info = "CVE-2026-1001", {"schedule": "nightly"}
+    world.cve(flaw, *((BEFORE_954,) if kind == "version" else ()), score=9.8)
+    world.exploited(flaw)
+    mine = {"findings": (of_check(flaw),)} if kind == "check" else {}
+    seen = {"components": (grafana(port=445),)} if kind == "version" else {}
+
+    def run(when: float, with_data: bool = True) -> str:
+        return world.scan(when, SMB, runs=SMB_CHECK, with_data=with_data, info=info, **mine, **seen)  # type: ignore[arg-type]
+
+    scans = [world.scan(0, SMB, runs=SMB_CHECK, info=info), run(1)]
+    (told,), worse = noticed(world, *scans)  # type: ignore[arg-type]
+    assert worse == []
+    if decided:
+        world.triage(told, "accepted_risk")
+    world.scan(1.5, web(address="10.0.0.6"))
+    for when, with_data in ((2, False), (3, True), (4, False), (5, True)):
+        scans.append(run(when, with_data))
+        assert noticed(world, scans[-2], scans[-1]) == ([], [])
 
 
 def test_an_accepted_risk_that_comes_back_exploited_is_told(world: World) -> None:

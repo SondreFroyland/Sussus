@@ -637,7 +637,7 @@ def _ssh_run(
     **matching: Any,
 ) -> ScanSnapshot:
     scan = store.create_scan(engagement_id="E", engagement_sha256="x", operator="o", engine="c")
-    store.update_scan_info(scan, schedule="nightly")
+    store.update_scan_info(scan, schedule="nightly", vulndb=[])
     store.save_host(scan, Host(address=SSH_HOST, services=(Service(port=22, name="ssh"),)))
     store.save_findings(scan, findings)
     record: dict[str, object] = {
@@ -706,7 +706,7 @@ def _told(store: EngagementStore, new: ScanSnapshot) -> list[str]:
 
 def _away(store: EngagementStore) -> ScanSnapshot:
     scan = store.create_scan(engagement_id="E", engagement_sha256="x", operator="o", engine="c")
-    store.update_scan_info(scan, schedule="nightly")
+    store.update_scan_info(scan, schedule="nightly", vulndb=[])
     return ScanSnapshot.from_store(store, scan)
 
 
@@ -963,7 +963,7 @@ def _named_run(
     answer (None), an address out of scope ("") or one that may be down. ``judged``: the login
     was compared with Microsoft's data."""
     scan = store.create_scan(engagement_id="E", engagement_sha256="x", operator="o", engine="c")
-    store.update_scan_info(scan, schedule="nightly")
+    store.update_scan_info(scan, schedule="nightly", vulndb=[])
     if listed:
         names = {} if leads_to is None else {NAME: [leads_to] if leads_to else []}
         plan = {"targets": [{"hosts": [NAME.upper()]}]}
@@ -1067,7 +1067,7 @@ def test_a_linux_login_that_broke_off_makes_nothing_look_new(tmp_path: Path) -> 
 
     def run(findings: list[Finding], broken: str = "") -> ScanSnapshot:
         scan = store.create_scan(engagement_id="E", engagement_sha256="x", operator="o", engine="c")
-        store.update_scan_info(scan, schedule="nightly")
+        store.update_scan_info(scan, schedule="nightly", vulndb=[])
         store.save_host(scan, Host(address=SSH_HOST, services=(Service(port=22, name="ssh"),)))
         store.save_findings(scan, findings)
         ids = ("os-release", "dpkg", "world-writable")

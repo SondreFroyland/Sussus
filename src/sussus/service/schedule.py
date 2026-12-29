@@ -21,6 +21,7 @@ from typing import Any
 from sussus.audit.log import AuditError, AuditLog
 from sussus.engagement.models import EngagementError, LoadedEngagement, load_engagement
 from sussus.findings.models import Finding, Severity
+from sussus.matching.stored import MATCHED_PLUGIN_IDS
 from sussus.matching.windows_gaps import read_another
 from sussus.matching.windows_openssh import PLUGIN_ID as OPENSSH_PLUGIN_ID
 from sussus.report.diff import (
@@ -410,7 +411,7 @@ def _news(
     other = {f.id for f in told}
     servers = [f for f in new.findings if f.plugin_id == OPENSSH_PLUGIN_ID and f.host in due]
     for f in servers:
-        if f.id not in other and _answered_by_login(store, engagement_id, name, new, f):
+        if f.cve and f.id not in other and _answered_by_login(store, engagement_id, name, new, f):
             standing[f.id] = "held"
     return told, [f.id for f in new.findings if standing.get(f.id) == "held"]
 
@@ -474,7 +475,7 @@ def _urgency(
         told = count_from(run, what, *names)
         if not history.kept_steps(run):
             # Made without a database, or before the steps were kept (store schema 9).
-            earlier, had = history.last_that_kept(run, {what, *names})
+            earlier, had = history.last_that_kept(run, finding, {what, *names})
             if earlier is None:
                 told = now.get(what, {}) | told  # told, unless something says at which step
             elif had:
@@ -484,7 +485,9 @@ def _urgency(
         before[what] = told
         kept.add(what)
         # One login names fewer flaws of the same Windows than another, and older data does.
-        if what != finding.id and (told.keys() == {""} or notice.Urgency(before, now).worse(what)):
+        # A finding without flaws that was told is not worse whatever that walk finds.
+        unnamed = bool(finding.cve) and told.keys() == {""}
+        if what != finding.id and (unnamed or notice.Urgency(before, now).worse(what)):
             before[what] = count_from(history.same_since(finding), what)
     return notice.Urgency(before, now, compared, decided_by(store, new.scan.id), kept)
 
@@ -513,9 +516,15 @@ class _History:
     def kept_steps(self, run: str) -> bool:
         return "matching" in self._infos[run]
 
-    def last_that_kept(self, run: str, names: Set[str]) -> tuple[str | None, bool]:
-        """The last scan before ``run`` that kept its steps and could tell of a finding, and
-        whether it had it. Not one that held it back, or that died before its notice."""
+    def last_that_kept(
+        self, run: str, finding: Finding, names: Set[str]
+    ) -> tuple[str | None, bool]:
+        """The last scan before ``run`` that kept its steps and could tell of ``finding``, and
+        whether it had it, also under other ``names``. Not one that held it back, or that died
+        before its notice. One without it can tell only when the check ran there: a scan of
+        another host cannot."""
+        asked = (finding.host, finding.proto, finding.port, finding.plugin_id, "ran")
+        without = None
         for scan_id in reversed(self.scans[: self.scans.index(run)]):
             held = self._untold.get(scan_id, ())
             if held is None or not self.kept_steps(scan_id):
@@ -525,9 +534,14 @@ class _History:
                 for f in self._store.findings(scan_id):
                     had.setdefault(thing(f), set()).add(f.id)
             ids = {one for name in names for one in self._had[scan_id].get(name, ())}
-            if not ids or not ids <= set(held):
-                return scan_id, bool(ids)
-        return None, False
+            if ids and not ids <= set(held):
+                return scan_id, True
+            if not ids:
+                without = without or scan_id
+                runs = self._store.check_runs(scan_id)
+                if asked in {(r.host, r.proto, r.port, r.plugin_id, r.status) for r in runs}:
+                    break
+        return without, False
 
     def same_since(self, finding: Finding) -> str:
         """The first scan after the last one that showed another build of the Windows host,
@@ -584,6 +598,8 @@ def _standing(
         if held.issuperset(g.id for g in same):
             return ""
         return "news" if new_names(f, same) else "known"
+    if f.plugin_id in MATCHED_PLUGIN_IDS and run.info.get("vulndb") is None:
+        return ""  # it had no database, or the comparison with it failed
     if held_back(f, run, new) and _login_due(f.host, run, due):
         return "held"
     if not f.via.startswith("ssh:") and f.plugin_id != OPENSSH_PLUGIN_ID:
